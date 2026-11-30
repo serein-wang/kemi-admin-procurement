@@ -46,10 +46,12 @@ test("事前申请和报销创建页都有请购同款项次，报销仍保留�
     assert.match(html, /function renderPreLines/);
     assert.match(html, /function appendPurchaseFields/);
     assert.match(html, /金额按各栏数量 × 预估单价合计/);
-    assert.match(html, /appendLineImages\(compact, pre\.lines\)/);
-    assert.match(html, /appendLineImages\(block, pre\.lines\)/);
-    assert.match(html, /appendItemImages\(compact, expense\.lines\)/);
-    assert.match(html, /appendItemImages\(block, expense\.lines\)/);
+    assert.match(html, /appendPurchaseDetail\(compact, pre\)/);
+    assert.match(html, /appendPurchaseDetail\(block, pre,/);
+    assert.match(html, /appendExpenseDetail\(compact, expense\)/);
+    assert.match(html, /appendExpenseDetail\(block, expense,/);
+    assert.match(html, /appendThumbGroup\(box, "贴图", line && line\.images\)/);
+    assert.match(html, /appendItemImages\(parent, \[line\]\)/);
     assert.match(html, /itemImages: invoicePayload\(line\.itemImages\)/);
     assert.match(html, /addExpCreateLine\(pre\.id\)/);
     assert.match(html, /textContent = "加一栏"/);
