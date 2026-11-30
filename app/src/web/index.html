@@ -440,9 +440,12 @@
           <label>部门</label>
           <input name="deptId" value="D-ADMIN" required />
           <p class="hint">币种固定为 CNY。</p>
-          <label>金额</label>
-          <input name="amount" value="80.00" required />
-          <div class="row"><button type="submit">创建事前草稿</button></div>
+          <p class="hint">金额按各栏数量 × 预估单价合计。</p>
+          <div id="pre-lines"></div>
+          <div class="row">
+            <button type="button" id="pre-add">加一栏</button>
+            <button type="submit">创建事前草稿</button>
+          </div>
         </form>
       </div>
     </section>
@@ -901,7 +904,7 @@
 
     function compactDocLine(kind, doc) {
       if (!doc) return "";
-      if (kind === "PR") return prLineDetail(doc.lines);
+      if (kind === "PR" || kind === "PRE") return prLineDetail(doc.lines);
       if (kind === "PREPAY") {
         const contract = typeof doc.contractNo === "string" ? doc.contractNo.trim() : "";
         return contract ? "合同 " + contract : "";
@@ -912,6 +915,8 @@
         if (purpose) bits.push(purpose);
         const invoices = Array.isArray(doc.invoiceNos) ? doc.invoiceNos.filter(Boolean) : [];
         if (invoices.length) bits.push("发票 " + invoices.join(","));
+        const itemLine = prLineDetail(doc.lines);
+        if (itemLine) bits.push(itemLine);
         return bits.join(" · ");
       }
       return "";
@@ -1346,7 +1351,9 @@
       }
       for (const pre of selectedPath === "reimburse" ? (workspace.pres || []) : []) {
         if (docListedInTodos(todos, pre.id)) {
-          mountDoc("PRE", pre.status, renderCompactDoc("PRE", pre));
+          const compact = renderCompactDoc("PRE", pre);
+          appendLineImages(compact, pre.lines);
+          mountDoc("PRE", pre.status, compact);
           continue;
         }
         const block = document.createElement("div");
@@ -1370,20 +1377,23 @@
           actions.append(button("取消事前", "pre-cancel", pre.id, "ghost"));
         }
         if (pre.status === "approved" && me && me.id === pre.applicantId) {
-          const amount = document.createElement("input");
-          amount.placeholder = "报销金额";
-          amount.value = pre.amount;
-          amount.dataset.field = "exp-amount";
-          amount.dataset.id = pre.id;
           const account = document.createElement("input");
           account.placeholder = "员工收款账户";
           account.value = "62220001";
           account.dataset.field = "exp-account";
           account.dataset.id = pre.id;
-          actions.append(amount, account, button("提报销草稿", "exp-create", pre.id));
+          actions.append(account, button("提报销草稿", "exp-create", pre.id));
         }
         block.append(title, meta);
         appendRejectReason(block, pre);
+        const preLineDetail = prLineDetail(pre.lines);
+        if (preLineDetail) {
+          const detail = document.createElement("div");
+          detail.className = "meta";
+          detail.textContent = preLineDetail;
+          block.append(detail);
+        }
+        appendLineImages(block, pre.lines);
         appendDetail(block, pre.consumedByExpenseId && pre.status !== "cancelled" ? ["关联报销 " + pre.consumedByExpenseId] : []);
         if (pre.status === "approved" && me && me.id === pre.applicantId) mountExpCreate(block, pre);
         block.append(actions);
@@ -1393,6 +1403,7 @@
         if (docListedInTodos(todos, expense.id)) {
           const compact = renderCompactDoc("EXP", expense);
           appendLineImages(compact, expense.lines, "发票附件");
+          appendItemImages(compact, expense.lines);
           mountDoc("EXP", expense.status, compact);
           continue;
         }
@@ -1442,7 +1453,15 @@
           expenseDetail.unshift("事前 " + expense.preApprovalId);
         }
         appendDetail(block, expenseDetail);
+        const expenseLineDetail = prLineDetail(expense.lines);
+        if (expenseLineDetail) {
+          const detail = document.createElement("div");
+          detail.className = "meta";
+          detail.textContent = expenseLineDetail;
+          block.append(detail);
+        }
         appendLineImages(block, expense.lines, "发票附件");
+        appendItemImages(block, expense.lines);
         block.append(actions);
         mountDoc("EXP", expense.status, block);
       }
@@ -1535,6 +1554,14 @@
         fail.textContent = error.message;
         result.append(fail);
       }
+    }
+
+    function appendItemImages(parent, lines) {
+      const wrapped = [];
+      for (const line of lines || []) {
+        wrapped.push({ images: line && line.itemImages ? line.itemImages : [] });
+      }
+      appendLineImages(parent, wrapped, "贴图");
     }
 
     function appendLineImages(parent, lines, altLabel) {
@@ -1668,26 +1695,6 @@
       rememberPath(null);
       notice("", "");
       await refresh();
-    });
-
-    document.querySelector("#pre-form").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const form = new FormData(event.target);
-      try {
-        const created = await api("/api/pre", {
-          method: "POST",
-          body: JSON.stringify({
-            currency: "CNY",
-            deptId: form.get("deptId"),
-            purpose: form.get("purpose"),
-            amount: String(form.get("amount")),
-          }),
-        });
-        notice("ok", "已创建 " + created.docNo);
-        await refresh();
-      } catch (error) {
-        notice("error", error.message);
-      }
     });
 
     const prImages = [];
@@ -1911,6 +1918,9 @@
     let expLines = [];
     let expEditReads = 0;
     const expCreateState = new Map();
+    let preLines = [];
+    let preImageReads = 0;
+    let preEpoch = 0;
 
     function revokeInvoiceImages(images) {
       for (const image of images || []) {
@@ -1926,15 +1936,16 @@
       ));
     }
 
-    function fillInvoiceThumbs(box, line, onRemove) {
+    function fillInvoiceThumbs(box, line, onRemove, altLabel) {
+      const label = altLabel || "发票附件";
       box.replaceChildren();
       for (const item of line.images || []) {
         const fig = document.createElement("figure");
         const img = document.createElement("img");
-        img.alt = item.name || "发票附件";
+        img.alt = item.name || label;
         img.src = item.objectUrl;
         const cap = document.createElement("figcaption");
-        cap.textContent = item.name || "发票附件";
+        cap.textContent = item.name || label;
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "ghost";
@@ -1979,28 +1990,33 @@
     }
 
     function takeInvoiceFiles(line, fileList, hooks) {
+      takeBucketFiles(line, "images", "pending", fileList, hooks, "发票附件");
+    }
+
+    function takeBucketFiles(line, key, pendingKey, fileList, hooks, kindLabel) {
+      if (!Array.isArray(line[key])) line[key] = [];
       const files = Array.from(fileList || []);
       for (const file of files) {
         if (!PR_IMAGE_TYPES.includes(file.type)) {
-          notice("error", "发票附件仅支持 png、jpeg、gif、webp");
+          notice("error", kindLabel + "仅支持 png、jpeg、gif、webp");
           continue;
         }
         if (file.size > PR_IMAGE_BYTES) {
-          notice("error", "单张发票附件不能超过 2MB");
+          notice("error", "单张" + kindLabel + "不能超过 2MB");
           continue;
         }
-        const pending = line.pending || 0;
-        if ((line.images || []).length + pending >= PR_IMAGE_LIMIT) {
-          notice("error", "每行最多 4 张发票附件");
+        const pending = line[pendingKey] || 0;
+        if (line[key].length + pending >= PR_IMAGE_LIMIT) {
+          notice("error", "每行最多 4 张" + kindLabel);
           break;
         }
-        line.pending = pending + 1;
+        line[pendingKey] = pending + 1;
         hooks.arm();
         const objectUrl = URL.createObjectURL(file);
         const epoch = hooks.epoch();
         const reader = new FileReader();
         reader.onload = () => {
-          line.pending = Math.max(0, (line.pending || 1) - 1);
+          line[pendingKey] = Math.max(0, (line[pendingKey] || 1) - 1);
           hooks.done();
           const dataUrl = typeof reader.result === "string" ? reader.result : "";
           if (!hooks.alive(epoch, line)) {
@@ -2009,27 +2025,225 @@
           }
           if (!dataUrl.startsWith("data:image/")) {
             URL.revokeObjectURL(objectUrl);
-            notice("error", "发票附件读取失败");
+            notice("error", kindLabel + "读取失败");
             return;
           }
-          line.images.push({ name: file.name || "发票附件", dataUrl: dataUrl, objectUrl: objectUrl, remote: false });
+          line[key].push({ name: file.name || kindLabel, dataUrl: dataUrl, objectUrl: objectUrl, remote: false });
           hooks.changed(line);
         };
         reader.onerror = () => {
           URL.revokeObjectURL(objectUrl);
-          line.pending = Math.max(0, (line.pending || 1) - 1);
+          line[pendingKey] = Math.max(0, (line[pendingKey] || 1) - 1);
           hooks.done();
           if (!hooks.alive(epoch, line)) return;
-          notice("error", "发票附件读取失败");
+          notice("error", kindLabel + "读取失败");
         };
         reader.readAsDataURL(file);
       }
     }
 
+    function blankExpenseLine(seed) {
+      const line = seed || {};
+      return {
+        invoiceNo: line.invoiceNo || "",
+        images: line.images || [],
+        pending: line.pending || 0,
+        itemName: line.itemName || "",
+        spec: line.spec || "",
+        purchaseUrl: line.purchaseUrl || "",
+        qty: line.qty == null || line.qty === "" ? "1" : String(line.qty),
+        estUnitPrice: line.estUnitPrice || "",
+        category: line.category || "consumable",
+        itemImages: line.itemImages || [],
+        itemPending: line.itemPending || 0,
+      };
+    }
+
+    function syncPurchaseBlock(block, line) {
+      const read = (field) => {
+        const node = block.querySelector("[data-field='" + field + "']");
+        return node ? node.value : "";
+      };
+      if (block.querySelector("[data-field=itemName]")) line.itemName = read("itemName");
+      if (block.querySelector("[data-field=spec]")) line.spec = read("spec");
+      if (block.querySelector("[data-field=purchaseUrl]")) line.purchaseUrl = read("purchaseUrl");
+      if (block.querySelector("[data-field=qty]")) line.qty = read("qty");
+      if (block.querySelector("[data-field=estUnitPrice]")) line.estUnitPrice = read("estUnitPrice");
+      if (block.querySelector("[data-field=category]")) line.category = read("category");
+      if (block.querySelector("[data-field=invoiceNo]")) line.invoiceNo = read("invoiceNo");
+    }
+
+    function appendPurchaseFields(block, line, options) {
+      const imageKey = options.imageKey;
+      const label = options.label || "贴图";
+      if (!Array.isArray(line[imageKey])) line[imageKey] = [];
+      appendField(block, "品名", textControl(line.itemName || "", { field: "itemName", required: true, max: 200 }));
+      appendField(block, "品类", categoryControl(line.category || "consumable"));
+      const spec = textControl(line.spec || "", {
+        field: "spec",
+        area: true,
+        max: 1000,
+        placeholder: "尺寸、型号、配置。可在此粘贴图片",
+      });
+      appendField(block, "详细规格描述", spec);
+      const zone = document.createElement("div");
+      zone.className = "dropzone";
+      zone.tabIndex = 0;
+      zone.textContent = "点击选择、拖入，或在此与规格框内粘贴图片。最多 4 张，每张 2MB，png / jpeg / gif / webp。";
+      const file = document.createElement("input");
+      file.type = "file";
+      file.accept = "image/png,image/jpeg,image/gif,image/webp";
+      file.multiple = true;
+      file.hidden = true;
+      const preview = document.createElement("div");
+      preview.className = "thumbs";
+      preview.dataset.itemPreview = "1";
+      const onFiles = (fileList) => takeBucketFiles(line, imageKey, options.pendingKey, fileList, options.hooks, label);
+      const onPaste = bindInvoiceDrop(zone, file, onFiles);
+      spec.addEventListener("paste", onPaste);
+      appendField(block, "贴图", zone);
+      block.append(file, preview);
+      appendField(block, "购买链接", textControl(line.purchaseUrl || "", {
+        field: "purchaseUrl",
+        type: "url",
+        max: 2000,
+        placeholder: "https://",
+      }));
+      appendField(block, "数量", textControl(line.qty == null || line.qty === "" ? "1" : line.qty, {
+        field: "qty",
+        type: "number",
+        min: 1,
+        step: "1",
+        required: true,
+      }));
+      appendField(block, "预估单价", textControl(line.estUnitPrice || "", { field: "estUnitPrice", required: true }));
+      fillInvoiceThumbs(preview, { images: line[imageKey] }, (item) => {
+        if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+        const at = line[imageKey].indexOf(item);
+        if (at >= 0) line[imageKey].splice(at, 1);
+        options.hooks.changed(line);
+      }, label);
+    }
+
+    function defaultPreLine() {
+      return {
+        itemName: "办公耗材",
+        spec: "A4 打印纸",
+        purchaseUrl: "https://example.com/paper",
+        qty: "1",
+        estUnitPrice: "80.00",
+        category: "consumable",
+        images: [],
+        pending: 0,
+      };
+    }
+
+    function blankPreLine() {
+      return {
+        itemName: "",
+        spec: "",
+        purchaseUrl: "",
+        qty: "1",
+        estUnitPrice: "",
+        category: "consumable",
+        images: [],
+        pending: 0,
+      };
+    }
+
+    function syncPreLinesFromDom() {
+      const blocks = document.querySelectorAll("#pre-lines [data-pre-line]");
+      if (!blocks.length || blocks.length !== preLines.length) return;
+      blocks.forEach((block, index) => syncPurchaseBlock(block, preLines[index]));
+    }
+
+    function paintPreLine(line) {
+      const index = preLines.indexOf(line);
+      if (index < 0) return;
+      const block = document.querySelector("#pre-lines [data-pre-line='" + index + "']");
+      const preview = block && block.querySelector("[data-item-preview]");
+      if (!preview) return;
+      fillInvoiceThumbs(preview, { images: line.images || [] }, (item) => {
+        if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+        const at = (line.images || []).indexOf(item);
+        if (at >= 0) line.images.splice(at, 1);
+        paintPreLine(line);
+      }, "贴图");
+    }
+
+    function preImageHooks() {
+      return {
+        arm() { preImageReads += 1; },
+        done() { preImageReads = Math.max(0, preImageReads - 1); },
+        epoch() { return preEpoch; },
+        alive(epoch, current) { return epoch === preEpoch && preLines.includes(current); },
+        changed(current) { paintPreLine(current); },
+      };
+    }
+
+    function renderPreLines() {
+      const host = document.querySelector("#pre-lines");
+      if (!host) return;
+      host.replaceChildren();
+      preLines.forEach((line, index) => {
+        const block = document.createElement("div");
+        block.className = "edit-line";
+        block.dataset.preLine = String(index);
+        const heading = document.createElement("strong");
+        heading.textContent = "第 " + (index + 1) + " 栏";
+        block.append(heading);
+        appendPurchaseFields(block, line, {
+          imageKey: "images",
+          pendingKey: "pending",
+          label: "贴图",
+          hooks: preImageHooks(),
+        });
+        if (preLines.length > 1) {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "ghost";
+          remove.textContent = "删除此栏";
+          remove.addEventListener("click", () => {
+            syncPreLinesFromDom();
+            const removed = preLines.splice(index, 1)[0];
+            revokeInvoiceImages(removed && removed.images);
+            renderPreLines();
+          });
+          block.append(remove);
+        }
+        host.append(block);
+      });
+    }
+
+    function resetPreLines() {
+      preEpoch += 1;
+      for (const line of preLines) revokeInvoiceImages(line.images);
+      preLines = [defaultPreLine()];
+      preImageReads = 0;
+      renderPreLines();
+    }
+
     function ensureExpCreate(preId) {
       let state = expCreateState.get(preId);
       if (!state) {
-        state = { lines: [{ invoiceNo: "EXP-" + preId, images: [], pending: 0 }], reads: 0 };
+        const pre = (workspace && workspace.pres || []).find((row) => row.id === preId);
+        const stored = pre && Array.isArray(pre.lines) ? pre.lines.filter((line) => line && line.itemName) : [];
+        const seeds = stored.length
+          ? stored.map((line, index) => blankExpenseLine({
+              invoiceNo: index === 0 ? "EXP-" + preId : "",
+              itemName: line.itemName,
+              spec: line.spec,
+              purchaseUrl: line.purchaseUrl,
+              qty: line.qty,
+              estUnitPrice: line.estUnitPrice,
+              category: line.category,
+            }))
+          : [blankExpenseLine({
+              invoiceNo: "EXP-" + preId,
+              itemName: pre && pre.purpose ? pre.purpose : "",
+              estUnitPrice: pre && pre.amount ? pre.amount : "",
+            })];
+        state = { lines: seeds, reads: 0 };
         expCreateState.set(preId, state);
       }
       return state;
@@ -2041,10 +2255,7 @@
       if (!state || !host) return;
       const blocks = host.querySelectorAll("[data-exp-create-line]");
       if (blocks.length !== state.lines.length) return;
-      blocks.forEach((block, index) => {
-        const input = block.querySelector("[data-field=invoiceNo]");
-        if (input) state.lines[index].invoiceNo = input.value;
-      });
+      blocks.forEach((block, index) => syncPurchaseBlock(block, state.lines[index]));
     }
 
     function paintExpCreateLine(preId, line) {
@@ -2054,14 +2265,25 @@
       const index = state.lines.indexOf(line);
       if (index < 0) return;
       const block = host.querySelector("[data-exp-create-line='" + index + "']");
-      const preview = block && block.querySelector("[data-invoice-preview]");
-      if (!preview) return;
-      fillInvoiceThumbs(preview, line, (item) => {
-        if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
-        const at = line.images.indexOf(item);
-        if (at >= 0) line.images.splice(at, 1);
-        paintExpCreateLine(preId, line);
-      });
+      if (!block) return;
+      const preview = block.querySelector("[data-invoice-preview]");
+      if (preview) {
+        fillInvoiceThumbs(preview, line, (item) => {
+          if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+          const at = line.images.indexOf(item);
+          if (at >= 0) line.images.splice(at, 1);
+          paintExpCreateLine(preId, line);
+        });
+      }
+      const itemPreview = block.querySelector("[data-item-preview]");
+      if (itemPreview) {
+        fillInvoiceThumbs(itemPreview, { images: line.itemImages || [] }, (item) => {
+          if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+          const at = (line.itemImages || []).indexOf(item);
+          if (at >= 0) line.itemImages.splice(at, 1);
+          paintExpCreateLine(preId, line);
+        }, "贴图");
+      }
     }
 
     function renderExpCreateLines(preId, root) {
@@ -2077,6 +2299,18 @@
         const heading = document.createElement("strong");
         heading.textContent = "第 " + (index + 1) + " 栏";
         block.append(heading);
+        appendPurchaseFields(block, line, {
+          imageKey: "itemImages",
+          pendingKey: "itemPending",
+          label: "贴图",
+          hooks: {
+            arm() { state.reads += 1; },
+            done() { state.reads = Math.max(0, state.reads - 1); },
+            epoch() { return 0; },
+            alive(_epoch, current) { return expCreateState.get(preId) === state && state.lines.includes(current); },
+            changed(current) { paintExpCreateLine(preId, current); },
+          },
+        });
         const input = textControl(line.invoiceNo, { field: "invoiceNo", required: true, max: 200, placeholder: "发票号码" });
         input.addEventListener("input", () => {
           line.invoiceNo = input.value;
@@ -2114,6 +2348,7 @@
             syncExpCreateFromDom(preId);
             const removed = state.lines.splice(index, 1)[0];
             revokeInvoiceImages(removed && removed.images);
+            revokeInvoiceImages(removed && removed.itemImages);
             renderExpCreateLines(preId);
           });
           block.append(remove);
@@ -2136,7 +2371,7 @@
         notice("error", "报销至多 20 张发票");
         return;
       }
-      state.lines.push({ invoiceNo: "", images: [], pending: 0 });
+      state.lines.push(blankExpenseLine());
       renderExpCreateLines(preId);
     }
 
@@ -2146,10 +2381,13 @@
       box.dataset.expCreate = pre.id;
       const linesHost = document.createElement("div");
       linesHost.dataset.expCreateLines = pre.id;
+      const hint = document.createElement("p");
+      hint.className = "hint";
+      hint.textContent = "金额按各栏数量 × 预估单价合计。每一栏仍要填发票号码，可以贴发票附件。";
       const row = document.createElement("div");
       row.className = "row";
       row.append(invoiceAddButton(() => addExpCreateLine(pre.id)));
-      box.append(linesHost, row);
+      box.append(hint, linesHost, row);
       parent.append(box);
       renderExpCreateLines(pre.id, box);
     }
@@ -2157,7 +2395,10 @@
     function clearExpCreate(preId) {
       const state = expCreateState.get(preId);
       if (!state) return;
-      for (const line of state.lines) revokeInvoiceImages(line.images);
+      for (const line of state.lines) {
+        revokeInvoiceImages(line.images);
+        revokeInvoiceImages(line.itemImages);
+      }
       expCreateState.delete(preId);
     }
 
@@ -2188,7 +2429,10 @@
           if (!image.remote && image.objectUrl) URL.revokeObjectURL(image.objectUrl);
         }
       }
-      for (const line of expLines) revokeInvoiceImages(line.images);
+      for (const line of expLines) {
+        revokeInvoiceImages(line.images);
+        revokeInvoiceImages(line.itemImages);
+      }
       editLines = [];
       expLines = [];
       editState = null;
@@ -2353,7 +2597,8 @@
         block.className = "edit-line";
         block.dataset.editLine = String(index);
         const heading = document.createElement("strong");
-        heading.textContent = "第 " + (index + 1) + " 行";
+        const unit = editState && editState.entity === "PRE" ? "栏" : "行";
+        heading.textContent = "第 " + (index + 1) + " " + unit;
         block.append(heading);
         appendField(block, "品名", textControl(line.itemName, { field: "itemName", required: true, max: 200 }));
         appendField(block, "品类", categoryControl(line.category));
@@ -2403,7 +2648,7 @@
           const remove = document.createElement("button");
           remove.type = "button";
           remove.className = "ghost";
-          remove.textContent = "删除此行";
+          remove.textContent = editState && editState.entity === "PRE" ? "删除此栏" : "删除此行";
           remove.addEventListener("click", () => {
             syncPrLinesFromDom();
             const removed = editLines.splice(index, 1)[0];
@@ -2419,52 +2664,71 @@
       });
     }
 
+    function remoteImages(list, fallbackName) {
+      const images = [];
+      for (const image of list || []) {
+        if (!image || typeof image.id !== "string") continue;
+        images.push({
+          id: image.id,
+          name: image.name || fallbackName,
+          remote: true,
+          objectUrl: PREFIX + "/api/attachments/" + encodeURIComponent(image.id),
+        });
+      }
+      return images;
+    }
+
     function expenseLinesFromDoc(doc) {
       const stored = Array.isArray(doc.lines) && doc.lines.length
         ? doc.lines
         : (Array.isArray(doc.invoiceNos) ? doc.invoiceNos.map((invoiceNo) => ({ invoiceNo: invoiceNo, images: [] })) : []);
       const lines = [];
       for (const line of stored) {
-        const images = [];
-        for (const image of line.images || []) {
-          if (!image || typeof image.id !== "string") continue;
-          images.push({
-            id: image.id,
-            name: image.name || "发票附件",
-            remote: true,
-            objectUrl: PREFIX + "/api/attachments/" + encodeURIComponent(image.id),
-          });
-        }
-        lines.push({
+        lines.push(blankExpenseLine({
           invoiceNo: line.invoiceNo == null ? "" : String(line.invoiceNo),
-          images: images,
-          pending: 0,
-        });
+          images: remoteImages(line.images, "发票附件"),
+          itemName: line.itemName || "",
+          spec: line.spec || "",
+          purchaseUrl: line.purchaseUrl || "",
+          qty: line.qty ? String(line.qty) : "1",
+          estUnitPrice: line.itemName ? (line.estUnitPrice || "") : "",
+          category: line.category || "consumable",
+          itemImages: remoteImages(line.itemImages, "贴图"),
+        }));
       }
-      if (!lines.length) lines.push({ invoiceNo: "", images: [], pending: 0 });
+      if (!lines.length) lines.push(blankExpenseLine());
       return lines;
     }
 
     function syncExpLinesFromDom() {
       const blocks = document.querySelectorAll("#edit-lines [data-exp-line]");
       if (!blocks.length || blocks.length !== expLines.length) return;
-      blocks.forEach((block, index) => {
-        const input = block.querySelector("[data-field=invoiceNo]");
-        if (input) expLines[index].invoiceNo = input.value;
-      });
+      blocks.forEach((block, index) => syncPurchaseBlock(block, expLines[index]));
     }
 
     function paintExpEditLine(line) {
       const index = expLines.indexOf(line);
       if (index < 0) return;
-      const preview = document.querySelector("#edit-lines [data-exp-images='" + index + "']");
-      if (!preview) return;
-      fillInvoiceThumbs(preview, line, (item) => {
-        if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
-        const at = line.images.indexOf(item);
-        if (at >= 0) line.images.splice(at, 1);
-        paintExpEditLine(line);
-      });
+      const block = document.querySelector("#edit-lines [data-exp-line='" + index + "']");
+      if (!block) return;
+      const preview = block.querySelector("[data-exp-images]");
+      if (preview) {
+        fillInvoiceThumbs(preview, line, (item) => {
+          if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+          const at = line.images.indexOf(item);
+          if (at >= 0) line.images.splice(at, 1);
+          paintExpEditLine(line);
+        });
+      }
+      const itemPreview = block.querySelector("[data-item-preview]");
+      if (itemPreview) {
+        fillInvoiceThumbs(itemPreview, { images: line.itemImages || [] }, (item) => {
+          if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+          const at = (line.itemImages || []).indexOf(item);
+          if (at >= 0) line.itemImages.splice(at, 1);
+          paintExpEditLine(line);
+        }, "贴图");
+      }
     }
 
     function renderExpLines() {
@@ -2478,6 +2742,18 @@
         const heading = document.createElement("strong");
         heading.textContent = "第 " + (index + 1) + " 栏";
         block.append(heading);
+        appendPurchaseFields(block, line, {
+          imageKey: "itemImages",
+          pendingKey: "itemPending",
+          label: "贴图",
+          hooks: {
+            arm() { expEditReads += 1; },
+            done() { expEditReads = Math.max(0, expEditReads - 1); },
+            epoch() { return editEpoch; },
+            alive(epoch, current) { return epoch === editEpoch && expLines.includes(current); },
+            changed(current) { paintExpEditLine(current); },
+          },
+        });
         const input = textControl(line.invoiceNo, { field: "invoiceNo", required: true, max: 200, placeholder: "发票号码" });
         input.addEventListener("input", () => {
           line.invoiceNo = input.value;
@@ -2515,6 +2791,7 @@
             syncExpLinesFromDom();
             const removed = expLines.splice(index, 1)[0];
             revokeInvoiceImages(removed && removed.images);
+            revokeInvoiceImages(removed && removed.itemImages);
             renderExpLines();
           });
           block.append(remove);
@@ -2569,14 +2846,45 @@
       } else if (entity === "PRE") {
         appendField(fields, "事由", textControl(doc.purpose, { field: "purpose", required: true, max: 200 }));
         appendField(fields, "部门", textControl(doc.deptId, { field: "deptId", required: true, max: 200 }));
-        appendField(fields, "金额", textControl(doc.amount, { field: "amount", required: true }));
+        const currencyHint = document.createElement("p");
+        currencyHint.className = "hint";
+        currencyHint.textContent = "币种固定为 CNY。金额按各栏数量 × 预估单价合计。";
+        fields.append(currencyHint);
+        editLines = (doc.lines || []).map((line) => ({
+          itemName: line.itemName || "",
+          spec: line.spec || "",
+          purchaseUrl: line.purchaseUrl || "",
+          qty: line.qty ? String(line.qty) : "1",
+          estUnitPrice: line.estUnitPrice || "",
+          category: line.category || "consumable",
+          images: (line.images || []).map((image) => ({
+            id: image.id,
+            name: image.name || "贴图",
+            remote: true,
+            objectUrl: PREFIX + "/api/attachments/" + encodeURIComponent(image.id),
+          })),
+        }));
+        if (!editLines.length) {
+          editLines.push({
+            itemName: "",
+            spec: "",
+            purchaseUrl: "",
+            qty: "1",
+            estUnitPrice: doc.amount || "",
+            category: "consumable",
+            images: [],
+          });
+        }
       } else if (entity === "EXP") {
         const linked = document.createElement("p");
         linked.className = "meta";
         linked.textContent = "关联事前 " + doc.preApprovalId + "。事前单本身不能在这里改。";
         fields.append(linked);
         appendField(fields, "事由", textControl(doc.purpose, { field: "purpose", required: true, max: 200 }));
-        appendField(fields, "金额", textControl(doc.amount, { field: "amount", required: true }));
+        const currencyHint = document.createElement("p");
+        currencyHint.className = "hint";
+        currencyHint.textContent = "币种固定为 CNY。金额按各栏数量 × 预估单价合计。";
+        fields.append(currencyHint);
         appendField(fields, "员工收款账户", textControl(doc.employeeAccount, { field: "account", required: true, max: 64 }));
         expLines = expenseLinesFromDoc(doc);
       } else if (entity === "PREPAY") {
@@ -2597,15 +2905,15 @@
       linesHost.id = "edit-lines";
       const actions = document.createElement("div");
       actions.className = "row";
-      if (entity === "PR") {
+      if (entity === "PR" || entity === "PRE") {
         const add = document.createElement("button");
         add.type = "button";
         add.className = "ghost";
-        add.textContent = "添加一行";
+        add.textContent = entity === "PRE" ? "加一栏" : "添加一行";
         add.addEventListener("click", () => {
           syncPrLinesFromDom();
           if (editLines.length >= 50) {
-            notice("error", "请购至多 50 行");
+            notice("error", entity === "PRE" ? "事前申请至多 50 栏" : "请购至多 50 行");
             return;
           }
           editLines.push({ itemName: "", spec: "", purchaseUrl: "", qty: "1", estUnitPrice: "", category: "consumable", images: [] });
@@ -2620,7 +2928,7 @@
             notice("error", "报销至多 20 张发票");
             return;
           }
-          expLines.push({ invoiceNo: "", images: [], pending: 0 });
+          expLines.push(blankExpenseLine());
           renderExpLines();
         }));
       }
@@ -2634,7 +2942,7 @@
       cancel.addEventListener("click", () => closeEdit());
       actions.append(save, cancel);
       form.append(fields, linesHost, actions);
-      if (entity === "PR") renderEditLines();
+      if (entity === "PR" || entity === "PRE") renderEditLines();
       if (entity === "EXP") renderExpLines();
       card.hidden = false;
       const first = form.querySelector("input, textarea");
@@ -2675,12 +2983,21 @@
             }),
           });
         } else if (entity === "PRE") {
+          syncPrLinesFromDom();
           await api("/api/pre/" + id + "/update", {
             method: "POST",
             body: JSON.stringify({
               deptId: editValue("deptId"),
               purpose: editValue("purpose"),
-              amount: editValue("amount"),
+              lines: editLines.map((line) => ({
+                itemName: line.itemName,
+                spec: line.spec,
+                purchaseUrl: line.purchaseUrl,
+                qty: Number(line.qty),
+                estUnitPrice: String(line.estUnitPrice),
+                category: line.category,
+                images: invoicePayload(line.images),
+              })),
             }),
           });
         } else if (entity === "EXP") {
@@ -2689,11 +3006,17 @@
             method: "POST",
             body: JSON.stringify({
               purpose: editValue("purpose"),
-              amount: editValue("amount"),
               employeeAccount: editValue("account"),
               lines: expLines.map((line) => ({
                 invoiceNo: String(line.invoiceNo || "").trim(),
                 images: invoicePayload(line.images),
+                itemName: line.itemName,
+                spec: line.spec,
+                purchaseUrl: line.purchaseUrl,
+                qty: Number(line.qty),
+                estUnitPrice: String(line.estUnitPrice),
+                category: line.category,
+                itemImages: invoicePayload(line.itemImages),
               })),
             }),
           });
@@ -2893,18 +3216,24 @@
           syncExpCreateFromDom(id);
           const state = expCreateState.get(id);
           if (!state) throw new Error("请先填写发票号码");
-          if (state.reads > 0) throw new Error("发票附件还在读取，请稍后再创建");
+          if (state.reads > 0) throw new Error("图片还在读取，请稍后再创建");
           const pre = (workspace.pres || []).find((row) => row.id === id);
           await api("/api/exp", {
             method: "POST",
             body: JSON.stringify({
               preApprovalId: id,
               purpose: pre ? pre.purpose : "报销",
-              amount: fieldValue("exp-amount", id),
               employeeAccount: fieldValue("exp-account", id),
               lines: state.lines.map((line) => ({
                 invoiceNo: String(line.invoiceNo || "").trim(),
                 images: invoicePayload(line.images),
+                itemName: line.itemName,
+                spec: line.spec,
+                purchaseUrl: line.purchaseUrl,
+                qty: Number(line.qty),
+                estUnitPrice: String(line.estUnitPrice),
+                category: line.category,
+                itemImages: invoicePayload(line.itemImages),
               })),
             }),
           });
@@ -2926,6 +3255,51 @@
       } catch (error) {
         notice("error", error.message);
         await refresh();
+      }
+    });
+
+    preLines = [defaultPreLine()];
+    renderPreLines();
+    document.querySelector("#pre-add").addEventListener("click", () => {
+      syncPreLinesFromDom();
+      if (preLines.length >= 50) {
+        notice("error", "事前申请至多 50 栏");
+        return;
+      }
+      preLines.push(blankPreLine());
+      renderPreLines();
+    });
+    document.querySelector("#pre-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (preImageReads > 0) {
+        notice("error", "贴图还在读取，请稍后再创建");
+        return;
+      }
+      syncPreLinesFromDom();
+      const form = new FormData(event.target);
+      try {
+        const created = await api("/api/pre", {
+          method: "POST",
+          body: JSON.stringify({
+            currency: "CNY",
+            deptId: form.get("deptId"),
+            purpose: form.get("purpose"),
+            lines: preLines.map((line) => ({
+              itemName: line.itemName,
+              spec: line.spec,
+              purchaseUrl: line.purchaseUrl,
+              qty: Number(line.qty),
+              estUnitPrice: String(line.estUnitPrice),
+              category: line.category,
+              images: invoicePayload(line.images),
+            })),
+          }),
+        });
+        resetPreLines();
+        notice("ok", "已创建 " + created.docNo);
+        await refresh();
+      } catch (error) {
+        notice("error", error.message);
       }
     });
 

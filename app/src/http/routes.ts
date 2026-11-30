@@ -638,7 +638,7 @@ export async function registerRoutes(
     });
   });
 
-  app.post("/api/pre", async (request) => {
+  app.post("/api/pre", { bodyLimit: 14 * 1024 * 1024 }, async (request) => {
     const session = requireSession(request);
     const input = body(request);
     return handle.service.createPreApproval(session.userId, {
@@ -647,6 +647,7 @@ export async function registerRoutes(
       deptId: text(input.deptId),
       purpose: text(input.purpose),
       amount: text(input.amount),
+      lines: Object.hasOwn(input, "lines") ? input.lines : undefined,
     });
   });
 
@@ -655,7 +656,7 @@ export async function registerRoutes(
     return handle.service.getPreApproval((request.params as { id: string }).id);
   });
 
-  app.post("/api/pre/:id/update", async (request) => {
+  app.post("/api/pre/:id/update", { bodyLimit: 14 * 1024 * 1024 }, async (request) => {
     const session = requireSession(request);
     const input = body(request);
     return handle.service.updatePreApproval(session.userId, (request.params as { id: string }).id, {
@@ -664,6 +665,7 @@ export async function registerRoutes(
       deptId: text(input.deptId),
       purpose: text(input.purpose),
       amount: text(input.amount),
+      lines: Object.hasOwn(input, "lines") ? input.lines : undefined,
     });
   });
 
