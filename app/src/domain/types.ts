@@ -465,15 +465,32 @@ export interface PreApproval {
   consumedByExpenseId: string | null;
   /** 最近一次驳回理由。重新提交或取消后清空；已取消及其他终态不再展示。 */
   rejectReason: string | null;
+  /**
+   * 与请购行相同的项次。传入 lines 时金额为各栏数量 × 预估单价之和。
+   * 只传金额的旧接口为 []。
+   */
+  lines: PrLine[];
   createdAt: string;
   updatedAt: string;
   createdBy: string;
 }
 
-/** 报销的一栏。一栏对应一张发票号码，发票附件与请购贴图共用同一套图片规则。 */
+/**
+ * 报销的一栏。一栏对应一张发票号码。
+ * images 是发票附件；itemImages 是品项贴图。两者都用请购贴图的类型和大小规则。
+ * 只传发票号码的旧接口品名为空、数量为 0，金额仍用抬头。
+ */
 export interface ExpenseLine {
   invoiceNo: string;
   images: PrLineImage[];
+  itemName: string;
+  spec: string;
+  purchaseUrl: string;
+  qty: number;
+  estUnitPrice: string;
+  estAmount: string;
+  category: AdminCategory;
+  itemImages: PrLineImage[];
 }
 
 export interface ExpenseClaim {
