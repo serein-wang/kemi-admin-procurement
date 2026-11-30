@@ -57,8 +57,9 @@ test("新建和编辑报销的加一栏都能贴发票附件", async () => {
     assert.match(html, /addEventListener\("paste", onPaste\)/);
     assert.match(html, /lines: state\.lines\.map/);
     assert.match(html, /lines: expLines\.map/);
-    assert.match(html, /appendLineImages\(compact, expense\.lines, "发票附件"\)/);
-    assert.match(html, /appendLineImages\(block, expense\.lines, "发票附件"\)/);
+    assert.match(html, /appendExpenseDetail\(compact, expense\)/);
+    assert.match(html, /appendExpenseDetail\(block, expense,/);
+    assert.match(html, /appendThumbGroup\(box, "发票附件", line && line\.images\)/);
     assert.equal(/innerHTML[^;\n]*attachments/.test(html), false);
     assert.equal(/innerHTML[^;\n]*dataUrl/.test(html), false);
     assert.equal((html.match(/currency:\s*"CNY"/g) ?? []).length, 2);

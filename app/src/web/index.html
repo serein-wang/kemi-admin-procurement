@@ -251,7 +251,13 @@
     #audits { overflow-x: auto; }
     #audit-query { margin-top: 0; }
     .doc-detail { margin-top: 6px; }
-    .doc-detail summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+    .doc-detail summary { cursor: pointer; color: var(--blue); font-size: 13px; }
+    .doc-detail .line-detail {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+    .doc-detail a { color: var(--blue); overflow-wrap: anywhere; }
     #ended-docs { margin-top: 4px; }
     #ended-bar { margin-top: 4px; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; border: 1px solid #ebeef5; }
@@ -829,6 +835,7 @@
         + (row.queue === "applicant" ? " · 待你处理" : " · 待你审批");
       block.append(title, meta);
       appendRejectReason(block, row);
+      appendTodoDetail(block, row);
       const actions = document.createElement("div");
       actions.className = "row";
       if (row.queue === "applicant" && me.id === row.applicantId && (row.status === "draft" || row.status === "rejected")) {
@@ -988,7 +995,9 @@
       }
       for (const pr of selectedPath === "company" ? workspace.prs : []) {
         if (docListedInTodos(todos, pr.id)) {
-          mountDoc("PR", pr.status, renderCompactDoc("PR", pr));
+          const compact = renderCompactDoc("PR", pr);
+          appendPurchaseDetail(compact, pr);
+          mountDoc("PR", pr.status, compact);
           continue;
         }
         const block = document.createElement("div");
@@ -1003,7 +1012,6 @@
           pr.companyCode + "/" + pr.currency,
           pr.docType === "low_value" ? "低值易耗" : "标准",
         ].join(" · ");
-        const lineDetail = prLineDetail(pr.lines);
         const actions = document.createElement("div");
         actions.className = "row";
         if ((pr.status === "draft" || pr.status === "rejected") && me && me.id === pr.applicantId) {
@@ -1050,14 +1058,7 @@
         }
         block.append(title, meta);
         appendRejectReason(block, pr);
-        if (lineDetail) {
-          const detail = document.createElement("div");
-          detail.className = "meta";
-          detail.textContent = lineDetail;
-          block.append(detail);
-        }
-        appendLineImages(block, pr.lines);
-        appendDetail(block, approvalDetail(pr));
+        appendPurchaseDetail(block, pr, approvalDetail(pr));
         block.append(actions);
         mountDoc("PR", pr.status, block);
       }
@@ -1070,7 +1071,6 @@
         meta.className = "meta";
         meta.textContent = ["采购单", statusLabel(po.status), po.companyCode + "/" + po.currency].join(" · ");
         block.append(title, meta);
-        appendLineImages(block, po.lines);
         const poDetail = approvalDetail(po);
         if (po.status !== "cancelled" && po.status !== "closed") {
           poDetail.push("下单 " + userName(po.issuerId));
@@ -1078,7 +1078,8 @@
           poDetail.push("去向 " + (po.disposition === "asset" ? "固定资产" : po.disposition === "expense" ? "费用" : "未定"));
           if (po.erpInboundRefs.length) poDetail.push("入库 " + po.erpInboundRefs.join(","));
         }
-        appendDetail(block, poDetail);
+        for (const note of invoiceNotes(po.id)) poDetail.push(note);
+        appendPurchaseDetail(block, po, poDetail);
         const actions = document.createElement("div");
         actions.className = "row";
         if ((po.status === "awaiting_receipt" || po.status === "partially_received") && me && me.id === po.applicantId) {
@@ -1190,7 +1191,9 @@
       }
       for (const prepay of selectedPath === "company" ? (workspace.prepays || []) : []) {
         if (docListedInTodos(todos, prepay.id)) {
-          mountDoc("PREPAY", prepay.status, renderCompactDoc("PREPAY", prepay));
+          const compact = renderCompactDoc("PREPAY", prepay);
+          appendPrepayDetail(compact, prepay, workspaceDoc("PO", prepay.poId));
+          mountDoc("PREPAY", prepay.status, compact);
           continue;
         }
         const block = document.createElement("div");
@@ -1319,7 +1322,7 @@
         if (refund && prepay.status !== "cancelled" && prepay.status !== "rejected") {
           prepayDetail.push("溢付 " + (refund.mode === "refund" ? "退款" : "挂账") + " " + statusLabel(refund.status));
         }
-        appendDetail(block, prepayDetail);
+        appendPrepayDetail(block, prepay, workspaceDoc("PO", prepay.poId), prepayDetail);
         block.append(actions);
         mountDoc("PREPAY", prepay.status, block);
       }
@@ -1342,17 +1345,18 @@
           bank.dataset.id = pay.id;
           actions.append(bank, button("出纳付款", "pay", pay.id));
         }
-        block.append(title, meta, actions);
-        appendDetail(block, [
+        block.append(title, meta);
+        appendPayDetail(block, pay, workspaceDoc("PO", pay.poId), [
           "记账人 " + userName(pay.voucherCreatorId),
           pay.payerId ? "付款人 " + userName(pay.payerId) : "",
         ]);
+        block.append(actions);
         mountDoc("PAY", pay.status, block);
       }
       for (const pre of selectedPath === "reimburse" ? (workspace.pres || []) : []) {
         if (docListedInTodos(todos, pre.id)) {
           const compact = renderCompactDoc("PRE", pre);
-          appendLineImages(compact, pre.lines);
+          appendPurchaseDetail(compact, pre);
           mountDoc("PRE", pre.status, compact);
           continue;
         }
@@ -1386,15 +1390,7 @@
         }
         block.append(title, meta);
         appendRejectReason(block, pre);
-        const preLineDetail = prLineDetail(pre.lines);
-        if (preLineDetail) {
-          const detail = document.createElement("div");
-          detail.className = "meta";
-          detail.textContent = preLineDetail;
-          block.append(detail);
-        }
-        appendLineImages(block, pre.lines);
-        appendDetail(block, pre.consumedByExpenseId && pre.status !== "cancelled" ? ["关联报销 " + pre.consumedByExpenseId] : []);
+        appendPurchaseDetail(block, pre, pre.consumedByExpenseId && pre.status !== "cancelled" ? ["关联报销 " + pre.consumedByExpenseId] : []);
         if (pre.status === "approved" && me && me.id === pre.applicantId) mountExpCreate(block, pre);
         block.append(actions);
         mountDoc("PRE", pre.status, block);
@@ -1402,8 +1398,7 @@
       for (const expense of selectedPath === "reimburse" ? (workspace.expenses || []) : []) {
         if (docListedInTodos(todos, expense.id)) {
           const compact = renderCompactDoc("EXP", expense);
-          appendLineImages(compact, expense.lines, "发票附件");
-          appendItemImages(compact, expense.lines);
+          appendExpenseDetail(compact, expense);
           mountDoc("EXP", expense.status, compact);
           continue;
         }
@@ -1452,16 +1447,7 @@
         if (expense.status !== "cancelled" && expense.status !== "rejected") {
           expenseDetail.unshift("事前 " + expense.preApprovalId);
         }
-        appendDetail(block, expenseDetail);
-        const expenseLineDetail = prLineDetail(expense.lines);
-        if (expenseLineDetail) {
-          const detail = document.createElement("div");
-          detail.className = "meta";
-          detail.textContent = expenseLineDetail;
-          block.append(detail);
-        }
-        appendLineImages(block, expense.lines, "发票附件");
-        appendItemImages(block, expense.lines);
+        appendExpenseDetail(block, expense, expenseDetail);
         block.append(actions);
         mountDoc("EXP", expense.status, block);
       }
@@ -1598,6 +1584,276 @@
         rows.push(parts.join(" · "));
       }
       return rows.join("；");
+    }
+
+    function blank(value) {
+      if (value == null) return "—";
+      const text = String(value).trim();
+      return text ? text : "—";
+    }
+
+    function categoryLabel(code) {
+      const labels = {
+        consumable: "耗材",
+        fixed_asset: "固资",
+        service: "服务",
+        low_value: "低值",
+      };
+      if (code && Object.prototype.hasOwnProperty.call(labels, code)) return labels[code];
+      return blank(code);
+    }
+
+    function workspaceDoc(entity, id) {
+      if (!workspace || !id) return null;
+      const key = {
+        PR: "prs",
+        PO: "pos",
+        PREPAY: "prepays",
+        PRE: "pres",
+        EXP: "expenses",
+      }[entity];
+      const rows = key ? workspace[key] : null;
+      if (!Array.isArray(rows)) return null;
+      for (const item of rows) {
+        if (item && item.id === id) return item;
+      }
+      return null;
+    }
+
+    function invoiceNotes(poId) {
+      const bits = [];
+      const invoices = workspace && Array.isArray(workspace.invoices) ? workspace.invoices : [];
+      for (const invoice of invoices) {
+        if (!invoice || invoice.poId !== poId || !invoice.invoiceNo) continue;
+        bits.push((invoice.kind === "proforma" ? "形式发票 " : "发票 ") + invoice.invoiceNo);
+      }
+      return bits;
+    }
+
+    function appendMetaLine(parent, text, role) {
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      if (role) meta.dataset.role = role;
+      meta.textContent = text;
+      parent.append(meta);
+    }
+
+    function httpUrl(raw) {
+      const text = typeof raw === "string" ? raw.trim() : "";
+      if (!text || /\s/.test(text)) return "";
+      if (!/^https?:\/\//i.test(text)) return "";
+      return text;
+    }
+
+    function appendPurchaseLink(parent, raw) {
+      const text = typeof raw === "string" ? raw.trim() : "";
+      const row = document.createElement("div");
+      row.className = "meta";
+      row.dataset.role = "link";
+      const safe = httpUrl(text);
+      if (safe) {
+        const prefix = document.createElement("span");
+        prefix.textContent = "购买链接 ";
+        const link = document.createElement("a");
+        link.href = safe;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = safe;
+        row.append(prefix, link);
+      } else {
+        row.textContent = "购买链接 " + (text || "—");
+      }
+      parent.append(row);
+    }
+
+    function validShots(images) {
+      const shots = [];
+      for (const image of images || []) {
+        if (image && typeof image.id === "string" && /^IMG-\d+$/.test(image.id)) shots.push(image);
+      }
+      return shots;
+    }
+
+    function appendThumbGroup(parent, label, images) {
+      const shots = validShots(images);
+      if (!shots.length) return;
+      appendMetaLine(parent, label, "thumbs");
+      appendLineImages(parent, [{ images: shots }], label);
+    }
+
+    function appendItemThumb(parent, line) {
+      const shots = validShots(line && line.itemImages);
+      if (!shots.length) return;
+      appendMetaLine(parent, "贴图", "thumbs");
+      appendItemImages(parent, [line]);
+    }
+
+    function moneyText(price, currency) {
+      if (price == null || String(price).trim() === "") return "—";
+      const text = String(price).trim();
+      return currency ? text + " " + currency : text;
+    }
+
+    function appendPurchaseLine(parent, line, index, currency) {
+      const box = document.createElement("div");
+      box.className = "line-detail";
+      box.dataset.line = String(index + 1);
+      const qty = line && line.qty != null && line.qty !== "" ? String(line.qty) : "—";
+      appendMetaLine(box, [
+        "项次 " + (index + 1),
+        "品名 " + blank(line && line.itemName),
+        "品类 " + categoryLabel(line && line.category),
+        "规格 " + blank(line && line.spec),
+        "数量 " + qty,
+        "预估单价 " + moneyText(line && line.estUnitPrice, currency),
+      ].join(" · "), "line");
+      appendPurchaseLink(box, line && line.purchaseUrl);
+      appendThumbGroup(box, "贴图", line && line.images);
+      parent.append(box);
+    }
+
+    function appendExpenseLine(parent, line, index, currency) {
+      const box = document.createElement("div");
+      box.className = "line-detail";
+      box.dataset.line = String(index + 1);
+      const qty = line && line.qty != null && line.qty !== "" ? String(line.qty) : "—";
+      appendMetaLine(box, [
+        "项次 " + (index + 1),
+        "发票号码 " + blank(line && line.invoiceNo),
+        "品名 " + blank(line && line.itemName),
+        "品类 " + categoryLabel(line && line.category),
+        "规格 " + blank(line && line.spec),
+        "数量 " + qty,
+        "预估单价 " + moneyText(line && line.estUnitPrice, currency),
+      ].join(" · "), "line");
+      appendPurchaseLink(box, line && line.purchaseUrl);
+      appendThumbGroup(box, "发票附件", line && line.images);
+      appendItemThumb(box, line);
+      parent.append(box);
+    }
+
+    function expenseDetailLines(doc) {
+      if (doc && Array.isArray(doc.lines) && doc.lines.length) return doc.lines;
+      const nos = doc && Array.isArray(doc.invoiceNos) ? doc.invoiceNos.filter(Boolean) : [];
+      const rows = [];
+      for (const invoiceNo of nos) rows.push({ invoiceNo: invoiceNo, images: [], itemImages: [] });
+      return rows;
+    }
+
+    function appendPrepayFacts(parent, doc, po) {
+      const bits = [];
+      const seen = {};
+      if (po && po.docNo) {
+        bits.push("采购单 " + po.docNo);
+        seen["po:" + po.docNo] = true;
+      }
+      const contract = doc && typeof doc.contractNo === "string" ? doc.contractNo.trim() : "";
+      if (contract) {
+        bits.push("合同 " + contract);
+        seen["contract:" + contract] = true;
+      }
+      if (doc && doc.ratio) bits.push("预付比例 " + doc.ratio);
+      if (doc && doc.fullPrepay) bits.push("全额预付");
+      const names = { po: "采购单", contract: "合同", proforma: "形式发票" };
+      for (const item of (doc && doc.attachments) || []) {
+        if (!item || !item.ref) continue;
+        const key = (item.kind || "file") + ":" + item.ref;
+        if (seen[key]) continue;
+        seen[key] = true;
+        bits.push((names[item.kind] || "附件") + " " + item.ref);
+      }
+      if (bits.length) appendMetaLine(parent, bits.join(" · "), "prepay");
+      const lines = po && Array.isArray(po.lines) ? po.lines : [];
+      if (lines.length) {
+        appendMetaLine(parent, "采购单项次", "po-lines");
+        for (let i = 0; i < lines.length; i += 1) {
+          appendPurchaseLine(parent, lines[i], i, (po && po.currency) || (doc && doc.currency) || "");
+        }
+      }
+      return bits.length > 0 || lines.length > 0;
+    }
+
+    function fillDocLines(parent, kind, doc, linked) {
+      if (!doc) return false;
+      if (kind === "EXP") {
+        const lines = expenseDetailLines(doc);
+        if (!lines.length) return false;
+        for (let i = 0; i < lines.length; i += 1) appendExpenseLine(parent, lines[i], i, doc.currency || "");
+        return true;
+      }
+      if (kind === "PREPAY") return appendPrepayFacts(parent, doc, linked);
+      if (kind === "PAY") {
+        const bits = [];
+        if (doc.amount) bits.push("金额 " + doc.amount + (doc.currency ? " " + doc.currency : ""));
+        if (linked && linked.docNo) bits.push("采购单 " + linked.docNo);
+        if (bits.length) appendMetaLine(parent, bits.join(" · "), "pay");
+        const lines = linked && Array.isArray(linked.lines) ? linked.lines : [];
+        if (lines.length) {
+          appendMetaLine(parent, "采购单项次", "po-lines");
+          for (let i = 0; i < lines.length; i += 1) {
+            appendPurchaseLine(parent, lines[i], i, linked.currency || doc.currency || "");
+          }
+        }
+        return bits.length > 0 || lines.length > 0;
+      }
+      const lines = Array.isArray(doc.lines) ? doc.lines : [];
+      if (!lines.length) return false;
+      for (let i = 0; i < lines.length; i += 1) appendPurchaseLine(parent, lines[i], i, doc.currency || "");
+      return true;
+    }
+
+    /** 一张卡片只放一个「详情」。项次在前，关卡和去向等说明在后。没有内容就不展开。 */
+    function appendRichDetail(parent, notes, fill) {
+      const bits = [];
+      for (const line of notes || []) {
+        if (line) bits.push(line);
+      }
+      const box = document.createElement("details");
+      box.className = "doc-detail";
+      const summary = document.createElement("summary");
+      summary.textContent = "详情";
+      box.append(summary);
+      const filled = typeof fill === "function" ? Boolean(fill(box)) : false;
+      if (!filled && !bits.length) return;
+      if (bits.length) appendMetaLine(box, bits.join(" · "), "notes");
+      parent.append(box);
+    }
+
+    function appendPurchaseDetail(parent, doc, notes) {
+      appendRichDetail(parent, notes, function (box) {
+        box.dataset.detail = "purchase";
+        return fillDocLines(box, "PR", doc, null);
+      });
+    }
+
+    function appendExpenseDetail(parent, doc, notes) {
+      appendRichDetail(parent, notes, function (box) {
+        box.dataset.detail = "expense";
+        return fillDocLines(box, "EXP", doc, null);
+      });
+    }
+
+    function appendPrepayDetail(parent, doc, po, notes) {
+      appendRichDetail(parent, notes, function (box) {
+        box.dataset.detail = "prepay";
+        return fillDocLines(box, "PREPAY", doc, po);
+      });
+    }
+
+    function appendPayDetail(parent, doc, po, notes) {
+      appendRichDetail(parent, notes, function (box) {
+        box.dataset.detail = "pay";
+        return fillDocLines(box, "PAY", doc, po);
+      });
+    }
+
+    function appendTodoDetail(parent, row) {
+      if (!row) return;
+      const doc = workspaceDoc(row.entity, row.id);
+      if (!doc) return;
+      if (row.entity === "EXP") appendExpenseDetail(parent, doc);
+      else if (row.entity === "PREPAY") appendPrepayDetail(parent, doc, workspaceDoc("PO", doc.poId));
+      else if (row.entity === "PR" || row.entity === "PRE") appendPurchaseDetail(parent, doc);
     }
 
     function fieldValue(field, id) {
