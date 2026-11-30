@@ -695,7 +695,7 @@ export async function registerRoutes(
     return handle.service.cancelPreApproval(session.userId, (request.params as { id: string }).id);
   });
 
-  app.post("/api/exp", async (request) => {
+  app.post("/api/exp", { bodyLimit: 14 * 1024 * 1024 }, async (request) => {
     const session = requireSession(request);
     const input = body(request);
     return handle.service.createExpense(session.userId, {
@@ -703,6 +703,7 @@ export async function registerRoutes(
       purpose: text(input.purpose),
       amount: text(input.amount),
       invoiceNos: input.invoiceNos,
+      lines: Object.hasOwn(input, "lines") ? input.lines : undefined,
       employeeAccount: text(input.employeeAccount),
     });
   });
@@ -712,13 +713,14 @@ export async function registerRoutes(
     return handle.service.getExpense((request.params as { id: string }).id);
   });
 
-  app.post("/api/exp/:id/update", async (request) => {
+  app.post("/api/exp/:id/update", { bodyLimit: 14 * 1024 * 1024 }, async (request) => {
     const session = requireSession(request);
     const input = body(request);
     return handle.service.updateExpense(session.userId, (request.params as { id: string }).id, {
       purpose: text(input.purpose),
       amount: text(input.amount),
       invoiceNos: input.invoiceNos,
+      lines: Object.hasOwn(input, "lines") ? input.lines : undefined,
       employeeAccount: text(input.employeeAccount),
     });
   });

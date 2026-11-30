@@ -42,6 +42,7 @@ import type {
   CreatePrInput,
   Dp2Result,
   ExpenseClaim,
+  ExpenseLine,
   Grn,
   InvoiceRegister,
   MatchSheet,
@@ -74,6 +75,11 @@ export interface ServiceDeps {
   prepayPolicy: PrepayPolicy;
   erp: ErpProInboundPort;
   clock?: () => Date;
+}
+
+interface ExpenseLineDraft {
+  invoiceNo: string;
+  images: unknown;
 }
 
 /**
@@ -2437,6 +2443,8 @@ export class ProcurementService {
       purpose: string;
       amount: string;
       invoiceNos: unknown;
+      /** 有则按栏保存发票号码和发票附件，并覆盖 invoiceNos。无则沿用 invoiceNos。 */
+      lines?: unknown;
       employeeAccount: string;
     },
   ): ExpenseClaim {
@@ -2453,9 +2461,10 @@ export class ProcurementService {
     const purpose = this.requiredText(input.purpose, "事由");
     const amount = formatStored(input.amount);
     if (compareAmount(amount, "0.00") <= 0) this.fail("INVALID_AMOUNT", "报销金额必须大于 0");
-    const invoiceNos = this.invoiceNos(input.invoiceNos);
-    this.assertExpenseInvoicesFree(invoiceNos);
+    const parsed = this.parseExpenseDrafts(input.lines, input.invoiceNos);
+    this.assertExpenseInvoicesFree(parsed.invoiceNos);
     const employeeAccount = this.accountNo(input.employeeAccount);
+    const lines = this.materializeExpenseLines(parsed.drafts, parsed.invoiceNos, []);
     const now = this.now();
     const id = this.store.nextId("EXP");
     const expense: ExpenseClaim = {
@@ -2469,7 +2478,8 @@ export class ProcurementService {
       deptId: pre.deptId,
       purpose,
       preApprovalId: pre.id,
-      invoiceNos,
+      invoiceNos: parsed.invoiceNos,
+      lines,
       employeeAccount,
       deptApproverId: null,
       ticketCheckerId: null,
@@ -2500,7 +2510,7 @@ export class ProcurementService {
   updateExpense(
     actorId: string,
     expenseId: string,
-    input: { purpose: string; amount: string; invoiceNos: unknown; employeeAccount: string },
+    input: { purpose: string; amount: string; invoiceNos: unknown; lines?: unknown; employeeAccount: string },
   ): ExpenseClaim {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
@@ -2509,18 +2519,22 @@ export class ProcurementService {
     const purpose = this.requiredText(input.purpose, "事由");
     const amount = formatStored(input.amount);
     if (compareAmount(amount, "0.00") <= 0) this.fail("INVALID_AMOUNT", "报销金额必须大于 0");
-    const invoiceNos = this.invoiceNos(input.invoiceNos);
-    this.assertExpenseInvoicesFree(invoiceNos, expense.id);
+    const parsed = this.parseExpenseDrafts(input.lines, input.invoiceNos);
+    this.assertExpenseInvoicesFree(parsed.invoiceNos, expense.id);
     const employeeAccount = this.accountNo(input.employeeAccount);
+    const previousIds = expense.lines.flatMap((line) => line.images.map((image) => image.id));
+    const lines = this.materializeExpenseLines(parsed.drafts, parsed.invoiceNos, expense.lines);
     expense.purpose = purpose;
     expense.amount = amount;
-    expense.invoiceNos = invoiceNos;
+    expense.invoiceNos = parsed.invoiceNos;
+    expense.lines = lines;
     expense.employeeAccount = employeeAccount;
     expense.deptApproverId = null;
     expense.ticketCheckerId = null;
     expense.financeCosignerId = null;
     expense.financeGate = "pending";
     expense.updatedAt = this.now();
+    this.forgetImages(previousIds);
     this.audit({
       entity: "EXP",
       entityId: expense.id,
@@ -2798,7 +2812,7 @@ export class ProcurementService {
     return clone(this.pr(id));
   }
 
-  /** 已登录用户读取请购行贴图。响应是图片字节，不是 HTML。 */
+  /** 已登录用户读取请购贴图或报销发票附件。响应是图片字节，不是 HTML。 */
   readLineImage(id: string): { mime: ImageMime; bytes: Buffer; filename: string } {
     if (!/^IMG-\d{4,}$/.test(id)) this.fail("NOT_FOUND", "贴图不存在", 404);
     const row = this.store.images.get(id);
@@ -3121,6 +3135,78 @@ export class ProcurementService {
     const value = this.thresholds[key];
     if (value == null) this.fail("THRESHOLD_NOT_CONFIGURED", `${key} 仍为占位符，未注入数值`, 422);
     return compareAmount(amount, value) >= 0;
+  }
+
+  /**
+   * 传入 lines 时以栏为准（发票号码 + 发票附件）。
+   * 未传 lines 时仍按 invoiceNos 建栏，同一票号上已有的附件保留。
+   * 票号查重在落附件之前做，避免重复票号把图片先写进仓储。
+   */
+  private parseExpenseDrafts(
+    rawLines: unknown,
+    rawInvoiceNos: unknown,
+  ): { invoiceNos: string[]; drafts: ExpenseLineDraft[] | null } {
+    if (rawLines === undefined) {
+      return { invoiceNos: this.invoiceNos(rawInvoiceNos), drafts: null };
+    }
+    if (!Array.isArray(rawLines) || rawLines.length < 1 || rawLines.length > 20) {
+      this.fail("INVALID_INPUT", "报销至少 1 张、至多 20 张发票");
+    }
+    const drafts: ExpenseLineDraft[] = [];
+    for (const raw of rawLines) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        this.fail("INVALID_INPUT", "报销行格式不正确");
+      }
+      const record = raw as { invoiceNo?: unknown; images?: unknown };
+      drafts.push({
+        invoiceNo: this.requiredText(record.invoiceNo, "发票号码"),
+        images: record.images,
+      });
+    }
+    const invoiceNos = drafts.map((line) => line.invoiceNo);
+    if (new Set(invoiceNos).size !== invoiceNos.length) {
+      this.fail("DUPLICATE_INVOICE", "报销单内发票号码重复", 409);
+    }
+    return { invoiceNos, drafts };
+  }
+
+  private materializeExpenseLines(
+    drafts: ExpenseLineDraft[] | null,
+    invoiceNos: string[],
+    existing: ExpenseLine[],
+  ): ExpenseLine[] {
+    const retainable = this.expenseImageIndex(existing);
+    const seen = new Set<string>();
+    if (!drafts) {
+      return invoiceNos.map((invoiceNo) => {
+        const previous = existing.find((line) => line.invoiceNo === invoiceNo);
+        return {
+          invoiceNo,
+          images: this.resolveLineImages(
+            previous ? previous.images.map((image) => ({ id: image.id, name: image.name })) : [],
+            retainable,
+            seen,
+          ),
+        };
+      });
+    }
+    return drafts.map((line) => ({
+      invoiceNo: line.invoiceNo,
+      images: this.resolveLineImages(
+        line.images,
+        retainable,
+        seen,
+        "不能引用不属于本报销的发票附件",
+      ),
+    }));
+  }
+
+  private expenseImageIndex(lines: ExpenseLine[]): Map<string, PrLineImage> {
+    const map = new Map<string, PrLineImage>();
+    for (const line of lines) {
+      for (const image of line.images) map.set(image.id, image);
+    }
+    return map;
   }
 
   private invoiceNos(raw: unknown): string[] {
@@ -3569,9 +3655,10 @@ export class ProcurementService {
   }
 
   private resolveLineImages(
-    raw: CreatePrInput["lines"][number]["images"],
+    raw: unknown,
     retainable: Map<string, PrLineImage>,
     seen: Set<string>,
+    foreignMessage = "不能引用不属于本请购的贴图",
   ): PrLineImage[] {
     if (raw == null) return [];
     if (!Array.isArray(raw)) this.fail("INVALID_INPUT", "贴图格式不正确");
@@ -3590,7 +3677,7 @@ export class ProcurementService {
         return { id: kept.id, mime: kept.mime, name: kept.name, byteLength: kept.byteLength };
       }
       const hasData = Boolean(record && typeof record.dataUrl === "string" && record.dataUrl.trim());
-      if (id && !hasData) this.fail("INVALID_INPUT", "不能引用不属于本请购的贴图");
+      if (id && !hasData) this.fail("INVALID_INPUT", foreignMessage);
       const decoded = decodeLineImages([item]);
       const stored = this.storeLineImage(decoded[0]!);
       seen.add(stored.id);
@@ -3606,7 +3693,7 @@ export class ProcurementService {
     return map;
   }
 
-  /** 本单不再引用、且采购单也未引用的贴图从仓储删掉。 */
+  /** 本单不再引用、且采购单和报销也未引用的贴图从仓储删掉。 */
   private forgetImages(candidates: string[]): void {
     if (candidates.length === 0) return;
     const live = new Set<string>();
@@ -3617,6 +3704,11 @@ export class ProcurementService {
     };
     for (const pr of this.store.prs.values()) collect(pr.lines);
     for (const po of this.store.pos.values()) collect(po.lines);
+    for (const expense of this.store.expenses.values()) {
+      for (const line of expense.lines) {
+        for (const image of line.images) live.add(image.id);
+      }
+    }
     for (const id of candidates) {
       if (!live.has(id)) this.store.images.delete(id);
     }
