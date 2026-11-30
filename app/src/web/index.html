@@ -1375,27 +1375,25 @@
           amount.value = pre.amount;
           amount.dataset.field = "exp-amount";
           amount.dataset.id = pre.id;
-          const invoice = document.createElement("input");
-          invoice.placeholder = "发票号码";
-          invoice.value = "EXP-" + pre.id;
-          invoice.dataset.field = "exp-invoice";
-          invoice.dataset.id = pre.id;
           const account = document.createElement("input");
           account.placeholder = "员工收款账户";
           account.value = "62220001";
           account.dataset.field = "exp-account";
           account.dataset.id = pre.id;
-          actions.append(amount, invoice, account, button("提报销草稿", "exp-create", pre.id));
+          actions.append(amount, account, button("提报销草稿", "exp-create", pre.id));
         }
         block.append(title, meta);
         appendRejectReason(block, pre);
         appendDetail(block, pre.consumedByExpenseId && pre.status !== "cancelled" ? ["关联报销 " + pre.consumedByExpenseId] : []);
+        if (pre.status === "approved" && me && me.id === pre.applicantId) mountExpCreate(block, pre);
         block.append(actions);
         mountDoc("PRE", pre.status, block);
       }
       for (const expense of selectedPath === "reimburse" ? (workspace.expenses || []) : []) {
         if (docListedInTodos(todos, expense.id)) {
-          mountDoc("EXP", expense.status, renderCompactDoc("EXP", expense));
+          const compact = renderCompactDoc("EXP", expense);
+          appendLineImages(compact, expense.lines, "发票附件");
+          mountDoc("EXP", expense.status, compact);
           continue;
         }
         const block = document.createElement("div");
@@ -1444,6 +1442,7 @@
           expenseDetail.unshift("事前 " + expense.preApprovalId);
         }
         appendDetail(block, expenseDetail);
+        appendLineImages(block, expense.lines, "发票附件");
         block.append(actions);
         mountDoc("EXP", expense.status, block);
       }
@@ -1538,7 +1537,8 @@
       }
     }
 
-    function appendLineImages(parent, lines) {
+    function appendLineImages(parent, lines, altLabel) {
+      const fallback = altLabel || "贴图";
       const shots = [];
       for (const line of lines || []) {
         for (const image of line.images || []) {
@@ -1551,7 +1551,7 @@
       for (const image of shots) {
         const img = document.createElement("img");
         img.className = "thumb";
-        img.alt = typeof image.name === "string" && image.name ? image.name : "贴图";
+        img.alt = typeof image.name === "string" && image.name ? image.name : fallback;
         img.src = PREFIX + "/api/attachments/" + encodeURIComponent(image.id);
         row.append(img);
       }
@@ -1663,6 +1663,7 @@
 
     document.querySelector("#logout").addEventListener("click", async () => {
       closeEdit();
+      clearAllExpCreate();
       await api("/auth/logout", { method: "POST", body: "{}" });
       rememberPath(null);
       notice("", "");
@@ -1907,6 +1908,262 @@
     let editLines = [];
     let editImageReads = 0;
     let editEpoch = 0;
+    let expLines = [];
+    let expEditReads = 0;
+    const expCreateState = new Map();
+
+    function revokeInvoiceImages(images) {
+      for (const image of images || []) {
+        if (!image.remote && image.objectUrl) URL.revokeObjectURL(image.objectUrl);
+      }
+    }
+
+    function invoicePayload(images) {
+      return (images || []).map((image) => (
+        image.remote && image.id && !image.dataUrl
+          ? { id: image.id, name: image.name }
+          : { name: image.name, dataUrl: image.dataUrl }
+      ));
+    }
+
+    function fillInvoiceThumbs(box, line, onRemove) {
+      box.replaceChildren();
+      for (const item of line.images || []) {
+        const fig = document.createElement("figure");
+        const img = document.createElement("img");
+        img.alt = item.name || "发票附件";
+        img.src = item.objectUrl;
+        const cap = document.createElement("figcaption");
+        cap.textContent = item.name || "发票附件";
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "ghost";
+        remove.textContent = "移除";
+        remove.addEventListener("click", () => onRemove(item));
+        fig.append(img, cap, remove);
+        box.append(fig);
+      }
+    }
+
+    function invoiceAddButton(onClick) {
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "ghost";
+      add.textContent = "加一栏";
+      add.addEventListener("click", onClick);
+      return add;
+    }
+
+    function bindInvoiceDrop(zone, fileInput, onFiles) {
+      zone.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => {
+        onFiles(fileInput.files);
+        fileInput.value = "";
+      });
+      zone.addEventListener("dragover", (event) => {
+        event.preventDefault();
+        zone.classList.add("over");
+      });
+      zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+      zone.addEventListener("drop", (event) => {
+        event.preventDefault();
+        zone.classList.remove("over");
+        onFiles(event.dataTransfer && event.dataTransfer.files);
+      });
+      return (event) => {
+        const files = imageFilesFromClipboard(event);
+        if (!files.length) return;
+        event.preventDefault();
+        onFiles(files);
+      };
+    }
+
+    function takeInvoiceFiles(line, fileList, hooks) {
+      const files = Array.from(fileList || []);
+      for (const file of files) {
+        if (!PR_IMAGE_TYPES.includes(file.type)) {
+          notice("error", "发票附件仅支持 png、jpeg、gif、webp");
+          continue;
+        }
+        if (file.size > PR_IMAGE_BYTES) {
+          notice("error", "单张发票附件不能超过 2MB");
+          continue;
+        }
+        const pending = line.pending || 0;
+        if ((line.images || []).length + pending >= PR_IMAGE_LIMIT) {
+          notice("error", "每行最多 4 张发票附件");
+          break;
+        }
+        line.pending = pending + 1;
+        hooks.arm();
+        const objectUrl = URL.createObjectURL(file);
+        const epoch = hooks.epoch();
+        const reader = new FileReader();
+        reader.onload = () => {
+          line.pending = Math.max(0, (line.pending || 1) - 1);
+          hooks.done();
+          const dataUrl = typeof reader.result === "string" ? reader.result : "";
+          if (!hooks.alive(epoch, line)) {
+            URL.revokeObjectURL(objectUrl);
+            return;
+          }
+          if (!dataUrl.startsWith("data:image/")) {
+            URL.revokeObjectURL(objectUrl);
+            notice("error", "发票附件读取失败");
+            return;
+          }
+          line.images.push({ name: file.name || "发票附件", dataUrl: dataUrl, objectUrl: objectUrl, remote: false });
+          hooks.changed(line);
+        };
+        reader.onerror = () => {
+          URL.revokeObjectURL(objectUrl);
+          line.pending = Math.max(0, (line.pending || 1) - 1);
+          hooks.done();
+          if (!hooks.alive(epoch, line)) return;
+          notice("error", "发票附件读取失败");
+        };
+        reader.readAsDataURL(file);
+      }
+    }
+
+    function ensureExpCreate(preId) {
+      let state = expCreateState.get(preId);
+      if (!state) {
+        state = { lines: [{ invoiceNo: "EXP-" + preId, images: [], pending: 0 }], reads: 0 };
+        expCreateState.set(preId, state);
+      }
+      return state;
+    }
+
+    function syncExpCreateFromDom(preId) {
+      const state = expCreateState.get(preId);
+      const host = document.querySelector("[data-exp-create-lines='" + preId + "']");
+      if (!state || !host) return;
+      const blocks = host.querySelectorAll("[data-exp-create-line]");
+      if (blocks.length !== state.lines.length) return;
+      blocks.forEach((block, index) => {
+        const input = block.querySelector("[data-field=invoiceNo]");
+        if (input) state.lines[index].invoiceNo = input.value;
+      });
+    }
+
+    function paintExpCreateLine(preId, line) {
+      const state = expCreateState.get(preId);
+      const host = document.querySelector("[data-exp-create-lines='" + preId + "']");
+      if (!state || !host) return;
+      const index = state.lines.indexOf(line);
+      if (index < 0) return;
+      const block = host.querySelector("[data-exp-create-line='" + index + "']");
+      const preview = block && block.querySelector("[data-invoice-preview]");
+      if (!preview) return;
+      fillInvoiceThumbs(preview, line, (item) => {
+        if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+        const at = line.images.indexOf(item);
+        if (at >= 0) line.images.splice(at, 1);
+        paintExpCreateLine(preId, line);
+      });
+    }
+
+    function renderExpCreateLines(preId, root) {
+      const state = expCreateState.get(preId);
+      const scope = root || document;
+      const host = scope.querySelector("[data-exp-create-lines='" + preId + "']");
+      if (!state || !host) return;
+      host.replaceChildren();
+      state.lines.forEach((line, index) => {
+        const block = document.createElement("div");
+        block.className = "edit-line";
+        block.dataset.expCreateLine = String(index);
+        const heading = document.createElement("strong");
+        heading.textContent = "第 " + (index + 1) + " 栏";
+        block.append(heading);
+        const input = textControl(line.invoiceNo, { field: "invoiceNo", required: true, max: 200, placeholder: "发票号码" });
+        input.addEventListener("input", () => {
+          line.invoiceNo = input.value;
+        });
+        appendField(block, "发票号码", input);
+        const zone = document.createElement("div");
+        zone.className = "dropzone";
+        zone.tabIndex = 0;
+        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。最多 4 张，每张 2MB，png / jpeg / gif / webp。";
+        const file = document.createElement("input");
+        file.type = "file";
+        file.accept = "image/png,image/jpeg,image/gif,image/webp";
+        file.multiple = true;
+        file.hidden = true;
+        const preview = document.createElement("div");
+        preview.className = "thumbs";
+        preview.dataset.invoicePreview = "1";
+        const onFiles = (fileList) => takeInvoiceFiles(line, fileList, {
+          arm() { state.reads += 1; },
+          done() { state.reads = Math.max(0, state.reads - 1); },
+          epoch() { return 0; },
+          alive(_epoch, current) { return expCreateState.get(preId) === state && state.lines.includes(current); },
+          changed(current) { paintExpCreateLine(preId, current); },
+        });
+        const onPaste = bindInvoiceDrop(zone, file, onFiles);
+        input.addEventListener("paste", onPaste);
+        appendField(block, "发票附件", zone);
+        block.append(file, preview);
+        if (state.lines.length > 1) {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "ghost";
+          remove.textContent = "删除此栏";
+          remove.addEventListener("click", () => {
+            syncExpCreateFromDom(preId);
+            const removed = state.lines.splice(index, 1)[0];
+            revokeInvoiceImages(removed && removed.images);
+            renderExpCreateLines(preId);
+          });
+          block.append(remove);
+        }
+        host.append(block);
+        fillInvoiceThumbs(preview, line, (item) => {
+          if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+          const at = line.images.indexOf(item);
+          if (at >= 0) line.images.splice(at, 1);
+          paintExpCreateLine(preId, line);
+        });
+      });
+    }
+
+    function addExpCreateLine(preId) {
+      syncExpCreateFromDom(preId);
+      const state = expCreateState.get(preId);
+      if (!state) return;
+      if (state.lines.length >= 20) {
+        notice("error", "报销至多 20 张发票");
+        return;
+      }
+      state.lines.push({ invoiceNo: "", images: [], pending: 0 });
+      renderExpCreateLines(preId);
+    }
+
+    function mountExpCreate(parent, pre) {
+      ensureExpCreate(pre.id);
+      const box = document.createElement("div");
+      box.dataset.expCreate = pre.id;
+      const linesHost = document.createElement("div");
+      linesHost.dataset.expCreateLines = pre.id;
+      const row = document.createElement("div");
+      row.className = "row";
+      row.append(invoiceAddButton(() => addExpCreateLine(pre.id)));
+      box.append(linesHost, row);
+      parent.append(box);
+      renderExpCreateLines(pre.id, box);
+    }
+
+    function clearExpCreate(preId) {
+      const state = expCreateState.get(preId);
+      if (!state) return;
+      for (const line of state.lines) revokeInvoiceImages(line.images);
+      expCreateState.delete(preId);
+    }
+
+    function clearAllExpCreate() {
+      for (const preId of [...expCreateState.keys()]) clearExpCreate(preId);
+    }
 
     function findEditable(entity, id) {
       if (!workspace || !entity || !id) return null;
@@ -1931,9 +2188,12 @@
           if (!image.remote && image.objectUrl) URL.revokeObjectURL(image.objectUrl);
         }
       }
+      for (const line of expLines) revokeInvoiceImages(line.images);
       editLines = [];
+      expLines = [];
       editState = null;
       editImageReads = 0;
+      expEditReads = 0;
       const card = document.querySelector("#edit-card");
       const form = document.querySelector("#edit-form");
       const reason = document.querySelector("#edit-reject");
@@ -2159,6 +2419,111 @@
       });
     }
 
+    function expenseLinesFromDoc(doc) {
+      const stored = Array.isArray(doc.lines) && doc.lines.length
+        ? doc.lines
+        : (Array.isArray(doc.invoiceNos) ? doc.invoiceNos.map((invoiceNo) => ({ invoiceNo: invoiceNo, images: [] })) : []);
+      const lines = [];
+      for (const line of stored) {
+        const images = [];
+        for (const image of line.images || []) {
+          if (!image || typeof image.id !== "string") continue;
+          images.push({
+            id: image.id,
+            name: image.name || "发票附件",
+            remote: true,
+            objectUrl: PREFIX + "/api/attachments/" + encodeURIComponent(image.id),
+          });
+        }
+        lines.push({
+          invoiceNo: line.invoiceNo == null ? "" : String(line.invoiceNo),
+          images: images,
+          pending: 0,
+        });
+      }
+      if (!lines.length) lines.push({ invoiceNo: "", images: [], pending: 0 });
+      return lines;
+    }
+
+    function syncExpLinesFromDom() {
+      const blocks = document.querySelectorAll("#edit-lines [data-exp-line]");
+      if (!blocks.length || blocks.length !== expLines.length) return;
+      blocks.forEach((block, index) => {
+        const input = block.querySelector("[data-field=invoiceNo]");
+        if (input) expLines[index].invoiceNo = input.value;
+      });
+    }
+
+    function paintExpEditLine(line) {
+      const index = expLines.indexOf(line);
+      if (index < 0) return;
+      const preview = document.querySelector("#edit-lines [data-exp-images='" + index + "']");
+      if (!preview) return;
+      fillInvoiceThumbs(preview, line, (item) => {
+        if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+        const at = line.images.indexOf(item);
+        if (at >= 0) line.images.splice(at, 1);
+        paintExpEditLine(line);
+      });
+    }
+
+    function renderExpLines() {
+      const host = document.querySelector("#edit-lines");
+      if (!host) return;
+      host.replaceChildren();
+      expLines.forEach((line, index) => {
+        const block = document.createElement("div");
+        block.className = "edit-line";
+        block.dataset.expLine = String(index);
+        const heading = document.createElement("strong");
+        heading.textContent = "第 " + (index + 1) + " 栏";
+        block.append(heading);
+        const input = textControl(line.invoiceNo, { field: "invoiceNo", required: true, max: 200, placeholder: "发票号码" });
+        input.addEventListener("input", () => {
+          line.invoiceNo = input.value;
+        });
+        appendField(block, "发票号码", input);
+        const zone = document.createElement("div");
+        zone.className = "dropzone";
+        zone.tabIndex = 0;
+        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。最多 4 张，每张 2MB，png / jpeg / gif / webp。";
+        const file = document.createElement("input");
+        file.type = "file";
+        file.accept = "image/png,image/jpeg,image/gif,image/webp";
+        file.multiple = true;
+        file.hidden = true;
+        const preview = document.createElement("div");
+        preview.className = "thumbs";
+        preview.dataset.expImages = String(index);
+        const onFiles = (fileList) => takeInvoiceFiles(line, fileList, {
+          arm() { expEditReads += 1; },
+          done() { expEditReads = Math.max(0, expEditReads - 1); },
+          epoch() { return editEpoch; },
+          alive(epoch, current) { return epoch === editEpoch && expLines.includes(current); },
+          changed(current) { paintExpEditLine(current); },
+        });
+        const onPaste = bindInvoiceDrop(zone, file, onFiles);
+        input.addEventListener("paste", onPaste);
+        appendField(block, "发票附件", zone);
+        block.append(file, preview);
+        if (expLines.length > 1) {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "ghost";
+          remove.textContent = "删除此栏";
+          remove.addEventListener("click", () => {
+            syncExpLinesFromDom();
+            const removed = expLines.splice(index, 1)[0];
+            revokeInvoiceImages(removed && removed.images);
+            renderExpLines();
+          });
+          block.append(remove);
+        }
+        host.append(block);
+        paintExpEditLine(line);
+      });
+    }
+
     function openEdit(entity, id) {
       const doc = findEditable(entity, id);
       if (!canEdit(doc)) {
@@ -2212,8 +2577,8 @@
         fields.append(linked);
         appendField(fields, "事由", textControl(doc.purpose, { field: "purpose", required: true, max: 200 }));
         appendField(fields, "金额", textControl(doc.amount, { field: "amount", required: true }));
-        appendField(fields, "发票号码", textControl((doc.invoiceNos || []).join(", "), { field: "invoices", required: true, placeholder: "多张用逗号分隔" }));
         appendField(fields, "员工收款账户", textControl(doc.employeeAccount, { field: "account", required: true, max: 64 }));
+        expLines = expenseLinesFromDoc(doc);
       } else if (entity === "PREPAY") {
         let proformaNo = "";
         if (doc.proformaInvoiceId) {
@@ -2248,6 +2613,17 @@
         });
         actions.append(add);
       }
+      if (entity === "EXP") {
+        actions.append(invoiceAddButton(() => {
+          syncExpLinesFromDom();
+          if (expLines.length >= 20) {
+            notice("error", "报销至多 20 张发票");
+            return;
+          }
+          expLines.push({ invoiceNo: "", images: [], pending: 0 });
+          renderExpLines();
+        }));
+      }
       const save = document.createElement("button");
       save.type = "submit";
       save.textContent = "保存修改";
@@ -2259,21 +2635,18 @@
       actions.append(save, cancel);
       form.append(fields, linesHost, actions);
       if (entity === "PR") renderEditLines();
+      if (entity === "EXP") renderExpLines();
       card.hidden = false;
       const first = form.querySelector("input, textarea");
       if (first) first.focus();
       card.scrollIntoView({ block: "start" });
     }
 
-    function splitInvoiceNos(raw) {
-      return String(raw || "").split(/[,，\s]+/).map((item) => item.trim()).filter(Boolean);
-    }
-
     async function onEditSubmit(event) {
       event.preventDefault();
       if (!editState) return;
-      if (editImageReads > 0) {
-        notice("error", "贴图还在读取，请稍后再保存");
+      if (editImageReads > 0 || expEditReads > 0) {
+        notice("error", editImageReads > 0 ? "贴图还在读取，请稍后再保存" : "发票附件还在读取，请稍后再保存");
         return;
       }
       const entity = editState.entity;
@@ -2311,13 +2684,17 @@
             }),
           });
         } else if (entity === "EXP") {
+          syncExpLinesFromDom();
           await api("/api/exp/" + id + "/update", {
             method: "POST",
             body: JSON.stringify({
               purpose: editValue("purpose"),
               amount: editValue("amount"),
-              invoiceNos: splitInvoiceNos(editValue("invoices")),
               employeeAccount: editValue("account"),
+              lines: expLines.map((line) => ({
+                invoiceNo: String(line.invoiceNo || "").trim(),
+                images: invoicePayload(line.images),
+              })),
             }),
           });
         } else if (entity === "PREPAY") {
@@ -2513,6 +2890,10 @@
         if (act === "pre-dept") await api("/api/pre/" + id + "/dept-approve", { method: "POST", body: "{}" });
         if (act === "pre-cancel") await api("/api/pre/" + id + "/cancel", { method: "POST", body: "{}" });
         if (act === "exp-create") {
+          syncExpCreateFromDom(id);
+          const state = expCreateState.get(id);
+          if (!state) throw new Error("请先填写发票号码");
+          if (state.reads > 0) throw new Error("发票附件还在读取，请稍后再创建");
           const pre = (workspace.pres || []).find((row) => row.id === id);
           await api("/api/exp", {
             method: "POST",
@@ -2520,10 +2901,14 @@
               preApprovalId: id,
               purpose: pre ? pre.purpose : "报销",
               amount: fieldValue("exp-amount", id),
-              invoiceNos: [fieldValue("exp-invoice", id)],
               employeeAccount: fieldValue("exp-account", id),
+              lines: state.lines.map((line) => ({
+                invoiceNo: String(line.invoiceNo || "").trim(),
+                images: invoicePayload(line.images),
+              })),
             }),
           });
+          clearExpCreate(id);
         }
         if (act === "exp-submit") await api("/api/exp/" + id + "/submit", { method: "POST", body: "{}" });
         if (act === "exp-cancel") await api("/api/exp/" + id + "/cancel", { method: "POST", body: "{}" });

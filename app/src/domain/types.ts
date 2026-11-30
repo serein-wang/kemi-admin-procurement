@@ -470,6 +470,12 @@ export interface PreApproval {
   createdBy: string;
 }
 
+/** 报销的一栏。一栏对应一张发票号码，发票附件与请购贴图共用同一套图片规则。 */
+export interface ExpenseLine {
+  invoiceNo: string;
+  images: PrLineImage[];
+}
+
 export interface ExpenseClaim {
   id: string;
   docNo: string;
@@ -482,7 +488,9 @@ export interface ExpenseClaim {
   purpose: string;
   /** Q5。提交时必须指向已批准 PRE。 */
   preApprovalId: string;
+  /** 与 lines 的发票号码一致。未取消前占用，取消后释放。 */
   invoiceNos: string[];
+  lines: ExpenseLine[];
   employeeAccount: string;
   deptApproverId: string | null;
   ticketCheckerId: string | null;
