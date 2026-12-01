@@ -6,7 +6,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { DomainError } from "../domain/errors.js";
 import {
   companyForCurrency,
+  paymentCeoThresholdKey,
   prepayThresholdKey,
+  reimburseCeoThresholdKey,
   reimburseThresholdKey,
   thresholdKey,
   type CurrencyCode,
@@ -116,6 +118,8 @@ export async function registerRoutes(
         prepayCeo: options.thresholds[prepayThresholdKey(currency, "ceo")] != null,
         prepayContract: options.thresholds[prepayThresholdKey(currency, "contract")] != null,
         reim: options.thresholds[reimburseThresholdKey(currency)] != null,
+        reimCeo: options.thresholds[reimburseCeoThresholdKey(currency)] != null,
+        payCeo: options.thresholds[paymentCeoThresholdKey(currency)] != null,
       },
     });
     return {
