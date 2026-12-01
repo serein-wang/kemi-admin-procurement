@@ -104,22 +104,24 @@ export async function registerRoutes(
   });
 
   app.get("/api/meta", async () => {
+    // 设置管理员改过阈值后，这里必须读运行时值而不是启动快照。
+    const thresholds = handle.service.thresholdSnapshot();
     const ready = (currency: CurrencyCode) =>
-      (["fin", "ceo", "rfq", "capex"] as const).every((kind) => options.thresholds[thresholdKey(currency, kind)] != null);
+      (["fin", "ceo", "rfq", "capex"] as const).every((kind) => thresholds[thresholdKey(currency, kind)] != null);
     const matrix = (currency: CurrencyCode) => ({
       companyCode: companyForCurrency(currency),
       currency,
       configured: {
-        fin: options.thresholds[thresholdKey(currency, "fin")] != null,
-        ceo: options.thresholds[thresholdKey(currency, "ceo")] != null,
-        rfq: options.thresholds[thresholdKey(currency, "rfq")] != null,
-        capex: options.thresholds[thresholdKey(currency, "capex")] != null,
-        prepayFin: options.thresholds[prepayThresholdKey(currency, "fin")] != null,
-        prepayCeo: options.thresholds[prepayThresholdKey(currency, "ceo")] != null,
-        prepayContract: options.thresholds[prepayThresholdKey(currency, "contract")] != null,
-        reim: options.thresholds[reimburseThresholdKey(currency)] != null,
-        reimCeo: options.thresholds[reimburseCeoThresholdKey(currency)] != null,
-        payCeo: options.thresholds[paymentCeoThresholdKey(currency)] != null,
+        fin: thresholds[thresholdKey(currency, "fin")] != null,
+        ceo: thresholds[thresholdKey(currency, "ceo")] != null,
+        rfq: thresholds[thresholdKey(currency, "rfq")] != null,
+        capex: thresholds[thresholdKey(currency, "capex")] != null,
+        prepayFin: thresholds[prepayThresholdKey(currency, "fin")] != null,
+        prepayCeo: thresholds[prepayThresholdKey(currency, "ceo")] != null,
+        prepayContract: thresholds[prepayThresholdKey(currency, "contract")] != null,
+        reim: thresholds[reimburseThresholdKey(currency)] != null,
+        reimCeo: thresholds[reimburseCeoThresholdKey(currency)] != null,
+        payCeo: thresholds[paymentCeoThresholdKey(currency)] != null,
       },
     });
     return {
@@ -127,8 +129,8 @@ export async function registerRoutes(
       demoUsers: options.allowDevLogin ? handle.demoUsers : [],
       thresholdReady: { CNY: ready("CNY"), HKD: ready("HKD") },
       reimburseReady: {
-        CNY: options.thresholds.THR_CNY_REIM != null,
-        HKD: options.thresholds.THR_HKD_REIM != null,
+        CNY: thresholds.THR_CNY_REIM != null,
+        HKD: thresholds.THR_HKD_REIM != null,
       },
       prepayOverdueDaysConfigured: options.prepayPolicy?.overdueDays != null,
       matrices: { SZ: matrix("CNY"), HK: matrix("HKD") },
@@ -223,6 +225,20 @@ export async function registerRoutes(
       throw new DomainError("INVALID_ROLE", "roles 必须是字符串数组");
     }
     return { user: handle.service.setRoles(session.userId, params.id, roles) };
+  });
+
+  app.get("/api/settings/thresholds", async (request) => {
+    const session = requireSession(request);
+    return handle.service.thresholdSettings(session.userId);
+  });
+
+  app.put("/api/settings/thresholds", async (request) => {
+    const session = requireSession(request);
+    const values = body(request).values;
+    if (!values || typeof values !== "object" || Array.isArray(values)) {
+      throw new DomainError("INVALID_INPUT", "values 必须是对象");
+    }
+    return { thresholds: handle.service.updateThresholds(session.userId, values as Record<string, unknown>) };
   });
 
   app.post("/api/pr", { bodyLimit: 14 * 1024 * 1024 }, async (request) => {

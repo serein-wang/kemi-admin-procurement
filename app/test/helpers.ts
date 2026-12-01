@@ -111,7 +111,7 @@ export async function login(app: FastifyInstance, ucUserId: string): Promise<Ses
 export async function call(
   app: FastifyInstance,
   session: Session,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT",
   url: string,
   payload?: Record<string, unknown> | unknown[],
 ) {

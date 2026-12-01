@@ -12,6 +12,8 @@ export interface ModuleOptions {
   thresholds: ThresholdConfig;
   /** 缺省为全部未配置，且不允许全额预付。 */
   prepayPolicy?: PrepayPolicy;
+  /** 设置管理员保存阈值时的持久化回调。省略则只改内存。 */
+  persistThresholds?: (config: ThresholdConfig) => void;
   oidc: OidcClient;
   allowDevLogin: boolean;
   seedDemoUsers: boolean;

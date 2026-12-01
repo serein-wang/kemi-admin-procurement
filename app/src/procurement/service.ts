@@ -10,6 +10,7 @@ import {
 import {
   addAmount,
   compareAmount,
+  formatAmount,
   formatRatio,
   lineAmount,
   parseAmount,
@@ -21,6 +22,8 @@ import { isRole, type Role } from "../domain/roles.js";
 import {
   approvalBand,
   companyForCurrency,
+  isThresholdKey,
+  THRESHOLD_LABELS,
   currencyForCompany,
   prepayThresholdKey,
   reimburseCeoThresholdKey,
@@ -32,6 +35,7 @@ import {
   type PrepayPolicy,
   type PrepayThresholdKind,
   type ThresholdConfig,
+  type ThresholdKey,
   type ThresholdKind,
 } from "../domain/thresholds.js";
 import type {
@@ -77,6 +81,8 @@ export interface ServiceDeps {
   prepayPolicy: PrepayPolicy;
   erp: ErpProInboundPort;
   clock?: () => Date;
+  /** 设置管理员保存阈值后由宿主持久化。抛错就不落内存，保持旧值。 */
+  persistThresholds?: (config: ThresholdConfig) => void;
 }
 
 interface ExpenseLineDraft {
@@ -113,10 +119,11 @@ const EXPENSE_ITEM_KEYS = [
  */
 export class ProcurementService {
   private readonly store: MemoryStore;
-  private readonly thresholds: ThresholdConfig;
+  private thresholds: ThresholdConfig;
   private readonly prepayPolicy: PrepayPolicy;
   private readonly erp: ErpProInboundPort;
   private readonly clock: () => Date;
+  private readonly persistThresholds: ((config: ThresholdConfig) => void) | null;
 
   constructor(deps: ServiceDeps) {
     this.store = deps.store;
@@ -124,6 +131,7 @@ export class ProcurementService {
     this.prepayPolicy = deps.prepayPolicy;
     this.erp = deps.erp;
     this.clock = deps.clock ?? (() => new Date());
+    this.persistThresholds = deps.persistThresholds ?? null;
   }
 
   upsertFromOidc(profile: OidcUserProfile): User {
@@ -186,6 +194,78 @@ export class ProcurementService {
       skipped: false,
     });
     return this.publicUser(target);
+  }
+
+  /** 当前生效的阈值快照。设置页与 /api/meta 都读这里，避免启动时快照过期。 */
+  thresholdSnapshot(): ThresholdConfig {
+    return { ...this.thresholds };
+  }
+
+  /** 设置管理员读限额。 */
+  thresholdSettings(actorId: string): {
+    thresholds: ThresholdConfig;
+    labels: Record<ThresholdKey, string>;
+  } {
+    const actor = this.requireUser(actorId);
+    this.requireRole(actor, "settings");
+    return { thresholds: this.thresholdSnapshot(), labels: { ...THRESHOLD_LABELS } };
+  }
+
+  /**
+   * 系统管理员改限额。null 或空串表示恢复「未配置」，不套默认金额。
+   * 先持久化成功再换内存值，写文件失败就保持旧值。
+   */
+  updateThresholds(actorId: string, input: Record<string, unknown>): ThresholdConfig {
+    const actor = this.requireUser(actorId);
+    this.requireRole(actor, "settings");
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      this.fail("INVALID_INPUT", "values 必须是对象");
+    }
+    const before = this.thresholds;
+    const next: ThresholdConfig = { ...before };
+    const changed: ThresholdKey[] = [];
+    for (const [key, raw] of Object.entries(input)) {
+      if (!isThresholdKey(key)) this.fail("INVALID_THRESHOLD_KEY", `未知限额 ${key}`);
+      const cleared = raw == null || (typeof raw === "string" && raw.trim() === "");
+      if (cleared) {
+        if (next[key] !== null) {
+          next[key] = null;
+          changed.push(key);
+        }
+        continue;
+      }
+      if (typeof raw !== "string" && typeof raw !== "number") {
+        this.fail("INVALID_AMOUNT", `${key} 必须是金额`);
+      }
+      const text = String(raw).trim();
+      let minor: bigint;
+      try {
+        minor = parseAmount(text);
+      } catch {
+        this.fail("INVALID_AMOUNT", `${key} 金额格式无效`);
+      }
+      if (minor <= 0n) this.fail("INVALID_AMOUNT", `${key} 必须大于 0`);
+      const normalized = formatAmount(minor);
+      if (next[key] !== normalized) {
+        next[key] = normalized;
+        changed.push(key);
+      }
+    }
+    if (!changed.length) return this.thresholdSnapshot();
+    this.persistThresholds?.(next);
+    this.thresholds = next;
+    for (const key of changed) {
+      this.audit({
+        entity: "SETTING",
+        entityId: key,
+        fromStatus: before[key] ?? "unset",
+        toStatus: next[key] ?? "unset",
+        actorId: actor.id,
+        comment: `限额变更 ${THRESHOLD_LABELS[key]}（${key}）：${before[key] ?? "未配置"} → ${next[key] ?? "未配置"}`,
+        skipped: false,
+      });
+    }
+    return this.thresholdSnapshot();
   }
 
   publicUser(user: User): PublicUser {

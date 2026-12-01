@@ -30,6 +30,34 @@ export const THRESHOLD_KEYS = [
 
 export type ThresholdKey = (typeof THRESHOLD_KEYS)[number];
 export type ThresholdConfig = Record<ThresholdKey, string | null>;
+
+/** 设置页与审计里显示的中文名。key 本身不面向业务。 */
+export const THRESHOLD_LABELS: Record<ThresholdKey, string> = {
+  THR_CNY_FIN: "①-3 请购财务加签起点",
+  THR_CNY_CEO: "①-4 请购总经理起点",
+  THR_HKD_FIN: "①-3 请购财务加签起点",
+  THR_HKD_CEO: "①-4 请购总经理起点",
+  THR_CNY_RFQ: "①-5 必须比价的起点",
+  THR_HKD_RFQ: "①-5 必须比价的起点",
+  THR_CNY_CAPEX: "D4 固定资产判定线",
+  THR_HKD_CAPEX: "D4 固定资产判定线",
+  THR_CNY_PREPAY_FIN: "①-P3 预付财务加签",
+  THR_CNY_PREPAY_CEO: "①-P4 预付总经理",
+  THR_HKD_PREPAY_FIN: "①-P3 预付财务加签",
+  THR_HKD_PREPAY_CEO: "①-P4 预付总经理",
+  THR_CNY_PREPAY_CONTRACT: "预付强制附合同起点",
+  THR_HKD_PREPAY_CONTRACT: "预付强制附合同起点",
+  THR_CNY_PAY: "①-12 付款总经理档",
+  THR_HKD_PAY: "①-12 付款总经理档",
+  THR_CNY_REIM: "②-7 报销超额加签",
+  THR_HKD_REIM: "②-7 报销超额加签",
+  THR_CNY_REIM_CEO: "②-7 报销总经理档",
+  THR_HKD_REIM_CEO: "②-7 报销总经理档",
+};
+
+export function isThresholdKey(value: string): value is ThresholdKey {
+  return (THRESHOLD_KEYS as readonly string[]).includes(value);
+}
 export type CurrencyCode = "CNY" | "HKD";
 export type ThresholdKind = "fin" | "ceo" | "rfq" | "capex";
 

@@ -29,6 +29,7 @@ export async function registerAdminProcurement(
     prepayPolicy: options.prepayPolicy ?? emptyPrepayPolicy(),
     erp,
     clock: options.clock,
+    persistThresholds: options.persistThresholds,
   });
   if (options.seedDemoUsers) {
     const now = (options.clock ?? (() => new Date()))().toISOString();

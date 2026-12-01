@@ -548,7 +548,8 @@ export interface AuditLog {
     | "RECLAIM"
     | "PRE"
     | "EXP"
-    | "BUDGET";
+    | "BUDGET"
+    | "SETTING";
   entityId: string;
   fromStatus: string | null;
   toStatus: string | null;

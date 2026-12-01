@@ -103,6 +103,8 @@ export interface AppEnv {
   seedDemoUsers: boolean;
   thresholds: ThresholdConfig;
   prepayPolicy: PrepayPolicy;
+  /** 设置管理员保存的阈值文件。相对路径按进程工作目录解析。 */
+  settingsPath: string;
   oidc: {
     clientId: string;
     clientSecret: string;
@@ -128,6 +130,7 @@ export function loadAppEnv(env: NodeJS.ProcessEnv = process.env): AppEnv {
     seedDemoUsers: env.SEED_DEMO_USERS !== "false",
     thresholds: loadThresholds(env),
     prepayPolicy: loadPrepayPolicy(env),
+    settingsPath: env.SETTINGS_PATH?.trim() || "data/settings.json",
     oidc: {
       clientId: env.KEMI_CLIENT_ID ?? "",
       clientSecret: env.KEMI_CLIENT_SECRET ?? "",

@@ -76,4 +76,14 @@ approval_threshold
   company_code | currency | scene | thr_fin | thr_ceo | thr_rfq | thr_capex | thr_reim | updated_by | updated_at
 ```
 
-`scene` 例：`pr` / `prepay` / `reim`。
+`scene` 例：`pr` / `prepay` / `reim` / `pay`。
+
+## 4. 谁改限额
+
+| 方式 | 说明 |
+|------|------|
+| `.env` | 部署基线。空值或 `PLACEHOLDER` 都算未配置 |
+| 页面「系统设置 · 审批限额」 | 只有 `settings`（系统管理员）角色可见。改完写 `SETTINGS_PATH` 指向的 JSON 文件，重启保留，文件值覆盖 `.env` |
+| `PUT /api/settings/thresholds` | 页面用的同一接口，供以后接后台或 ERP |
+
+限额只接受正数金额，最多两位小数；留空等于未配置，该步审批直接 `422 THRESHOLD_NOT_CONFIGURED`，不套默认值。每次改动写一条 `SETTING` 审计，记录 key、原值和新值。

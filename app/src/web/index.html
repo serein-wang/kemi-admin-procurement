@@ -352,6 +352,16 @@
       margin-top: 14px;
     }
     .path-bar .meta { margin: 0; }
+    .settings-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 12px;
+      margin: 12px 0;
+    }
+    .settings-item { display: flex; flex-direction: column; gap: 4px; }
+    .settings-item label { font-size: 12px; color: var(--muted); }
+    .settings-item code { font-size: 11px; color: var(--muted); }
+    .settings-item input { width: 100%; }
     @media (max-width: 800px) {
       .grid { grid-template-columns: 1fr; }
       .path-choices { grid-template-columns: 1fr; }
@@ -382,6 +392,16 @@
       </div>
       <div id="dev-box"></div>
     </div>
+    <section id="settings-card" class="card" hidden>
+      <h2>系统设置 · 审批限额</h2>
+      <p class="hint">只有「系统管理员」能改。CNY 与 HKD 两套独立；留空表示未配置，该步审批会拒绝，不会套用默认金额。保存后写入本机设置文件，重启仍生效。</p>
+      <div id="settings-grid" class="settings-grid"></div>
+      <div class="row">
+        <button type="button" id="settings-save">保存限额</button>
+        <button type="button" id="settings-reload" class="ghost">放弃修改，重新读取</button>
+      </div>
+      <p id="settings-status" class="meta"></p>
+    </section>
     <p id="login-gate" class="lede">登录后，第一步选择办理路径。</p>
     <section id="path-chooser" class="card" hidden>
       <h2 id="path-chooser-title">第一步 · 选择办理路径</h2>
@@ -584,6 +604,77 @@
 
     function hasRole(role) {
       return Boolean(me && me.roles && me.roles.includes(role));
+    }
+
+    let thresholdSettings = null;
+
+    function renderSettings() {
+      const card = document.querySelector("#settings-card");
+      const grid = document.querySelector("#settings-grid");
+      const status = document.querySelector("#settings-status");
+      if (!me || !hasRole("settings") || !thresholdSettings) {
+        card.hidden = true;
+        grid.innerHTML = "";
+        status.textContent = "";
+        return;
+      }
+      card.hidden = false;
+      grid.innerHTML = "";
+      const labels = thresholdSettings.labels || {};
+      const values = thresholdSettings.thresholds || {};
+      for (const [key, label] of Object.entries(labels)) {
+        const wrap = document.createElement("div");
+        wrap.className = "settings-item";
+        const lab = document.createElement("label");
+        lab.textContent = label;
+        const code = document.createElement("code");
+        code.textContent = key;
+        const input = document.createElement("input");
+        input.value = values[key] || "";
+        input.placeholder = "未配置";
+        input.inputMode = "decimal";
+        input.dataset.threshold = key;
+        wrap.append(lab, code, input);
+        grid.append(wrap);
+      }
+      const total = Object.keys(values).length;
+      const unset = Object.values(values).filter((value) => !value).length;
+      status.textContent = "当前 " + (total - unset) + " 项已配置，" + unset + " 项未配置。留空的审批步骤会直接拒绝。";
+    }
+
+    async function loadSettings() {
+      if (!me || !hasRole("settings")) {
+        thresholdSettings = null;
+        renderSettings();
+        return;
+      }
+      try {
+        thresholdSettings = await api("/api/settings/thresholds");
+      } catch (error) {
+        thresholdSettings = null;
+        notice("error", "读取限额失败：" + error.message);
+      }
+      renderSettings();
+    }
+
+    async function saveSettings() {
+      if (!thresholdSettings) return;
+      const values = {};
+      for (const input of document.querySelectorAll("[data-threshold]")) {
+        const text = input.value.trim();
+        values[input.dataset.threshold] = text === "" ? null : text;
+      }
+      try {
+        const saved = await api("/api/settings/thresholds", {
+          method: "PUT",
+          body: JSON.stringify({ values }),
+        });
+        thresholdSettings = { labels: thresholdSettings.labels, thresholds: saved.thresholds };
+        notice("ok", "限额已保存，立即生效。");
+        await refresh();
+      } catch (error) {
+        notice("error", "保存失败：" + error.message);
+      }
     }
 
     function userName(id) {
@@ -1933,6 +2024,7 @@
         }
         devBox.append(title, row);
       }
+      await loadSettings();
       applyPathView();
       renderDocs();
       syncEditOwner();
@@ -1954,6 +2046,14 @@
       notice("", "");
       applyPathView();
       renderDocs();
+    });
+
+    document.querySelector("#settings-save").addEventListener("click", () => {
+      saveSettings();
+    });
+
+    document.querySelector("#settings-reload").addEventListener("click", () => {
+      loadSettings();
     });
 
     document.querySelector("#change-path").addEventListener("click", () => {
