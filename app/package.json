@@ -11,7 +11,8 @@
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
     "test": "tsc --noEmit && tsx --test test/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:1-12": "node scripts/manual-check-1-12.mjs"
   },
   "engines": {
     "node": ">=20"
