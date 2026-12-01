@@ -278,13 +278,17 @@ export interface Payment {
   companyCode: CompanyCode;
   currency: CurrencyCode;
   amount: string;
-  status: "submitted" | "finance_approved" | "paid" | "rejected";
+  status: "submitted" | "finance_approved" | "ceo_approved" | "paid" | "rejected";
   requestedBy: string;
   financeApproverId: string | null;
+  /** ①-12 总经理档。required 时财务批准后先待总经理，不能付款。 */
+  ceoGate: Gate;
+  ceoApproverId: string | null;
   payerId: string | null;
   voucherCreatorId: string;
   paidAt: string | null;
   bankRef: string | null;
+  rejectReason: string | null;
   createdAt: string;
   updatedAt: string;
   createdBy: string;
@@ -512,6 +516,9 @@ export interface ExpenseClaim {
   deptApproverId: string | null;
   ticketCheckerId: string | null;
   financeCosignerId: string | null;
+  /** ②-7 财务加签后是否再上总经理。 */
+  ceoGate: Gate;
+  ceoApproverId: string | null;
   payerId: string | null;
   financeGate: Gate;
   paidAt: string | null;

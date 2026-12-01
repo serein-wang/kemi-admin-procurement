@@ -20,8 +20,12 @@ export const THRESHOLD_KEYS = [
   "THR_HKD_PREPAY_CEO",
   "THR_CNY_PREPAY_CONTRACT",
   "THR_HKD_PREPAY_CONTRACT",
+  "THR_CNY_PAY",
+  "THR_HKD_PAY",
   "THR_CNY_REIM",
   "THR_HKD_REIM",
+  "THR_CNY_REIM_CEO",
+  "THR_HKD_REIM_CEO",
 ] as const;
 
 export type ThresholdKey = (typeof THRESHOLD_KEYS)[number];
@@ -57,8 +61,12 @@ export function emptyThresholds(): ThresholdConfig {
     THR_HKD_PREPAY_CEO: null,
     THR_CNY_PREPAY_CONTRACT: null,
     THR_HKD_PREPAY_CONTRACT: null,
+    THR_CNY_PAY: null,
+    THR_HKD_PAY: null,
     THR_CNY_REIM: null,
     THR_HKD_REIM: null,
+    THR_CNY_REIM_CEO: null,
+    THR_HKD_REIM_CEO: null,
   };
 }
 
@@ -88,6 +96,16 @@ export function prepayThresholdKey(currency: CurrencyCode, kind: PrepayThreshold
 /** D5。低额 < THR_*_REIM；达到该额为超额，须 ②-7。 */
 export function reimburseThresholdKey(currency: CurrencyCode): ThresholdKey {
   return `THR_${currency}_REIM`;
+}
+
+/** ②-7 加签后达到该额再上总经理。 */
+export function reimburseCeoThresholdKey(currency: CurrencyCode): ThresholdKey {
+  return `THR_${currency}_REIM_CEO`;
+}
+
+/** ①-12 付款金额达到该额需总经理审批。 */
+export function paymentCeoThresholdKey(currency: CurrencyCode): ThresholdKey {
+  return `THR_${currency}_PAY`;
 }
 
 export function thresholdKey(currency: CurrencyCode, kind: ThresholdKind): ThresholdKey {

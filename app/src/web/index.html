@@ -520,6 +520,9 @@
       "pre-dept-reject": (id) => "/api/pre/" + id + "/dept-reject",
       "exp-dept-reject": (id) => "/api/exp/" + id + "/dept-reject",
       "exp-ticket-reject": (id) => "/api/exp/" + id + "/ticket-reject",
+      "exp-ceo-reject": (id) => "/api/exp/" + id + "/ceo-reject",
+      "pay-finance-reject": (id) => "/api/payments/" + id + "/finance-reject",
+      "pay-ceo-reject": (id) => "/api/payments/" + id + "/ceo-reject",
     };
     try {
       const storedPath = sessionStorage.getItem("ap-path");
@@ -781,6 +784,8 @@
         "PREPAY:ceo": ["prepay-ceo", "prepay-ceo-reject"],
         "PRE:dept": ["pre-dept", "pre-dept-reject"],
         "EXP:dept": ["exp-dept", "exp-dept-reject"],
+        "EXP:finance": ["exp-ticket", "exp-ticket-reject"],
+        "EXP:ceo": ["exp-ceo", "exp-ceo-reject"],
       };
       if (!row || (row.queue !== "dept" && row.queue !== "finance" && row.queue !== "ceo")) return null;
       return table[row.entity + ":" + row.queue] || null;
@@ -1336,8 +1341,15 @@
         meta.textContent = "付款 · " + statusLabel(pay.status);
         const actions = document.createElement("div");
         actions.className = "row";
-        if (pay.status === "submitted" && hasRole("finance")) actions.append(button("批准付款", "pay-approve", pay.id));
-        if (pay.status === "finance_approved" && hasRole("cashier")) {
+        if (pay.status === "submitted" && hasRole("finance")) {
+          actions.append(button("批准付款", "pay-approve", pay.id));
+          actions.append(button("驳回", "pay-finance-reject", pay.id, "danger"));
+        }
+        if (pay.status === "finance_approved" && pay.ceoGate === "required" && hasRole("ceo")) {
+          actions.append(button("总经理批准付款", "pay-ceo", pay.id));
+          actions.append(button("驳回", "pay-ceo-reject", pay.id, "danger"));
+        }
+        if ((pay.status === "ceo_approved" || (pay.status === "finance_approved" && pay.ceoGate === "skipped")) && hasRole("cashier")) {
           const bank = document.createElement("input");
           bank.placeholder = "银行回单号";
           bank.value = "BANK-001";
@@ -1346,8 +1358,11 @@
           actions.append(bank, button("出纳付款", "pay", pay.id));
         }
         block.append(title, meta);
+        appendRejectReason(block, pay);
         appendPayDetail(block, pay, workspaceDoc("PO", pay.poId), [
           "记账人 " + userName(pay.voucherCreatorId),
+          pay.financeApproverId ? "财务批准 " + userName(pay.financeApproverId) : "",
+          pay.ceoApproverId ? "总经理批准 " + userName(pay.ceoApproverId) : "",
           pay.payerId ? "付款人 " + userName(pay.payerId) : "",
         ]);
         block.append(actions);
@@ -1432,6 +1447,10 @@
         }
         if (expense.status === "ticket_checked" && expense.financeGate === "required" && hasRole("finance")) {
           actions.append(button("超额加签", "exp-cosign", expense.id));
+        }
+        if (expense.status === "finance_cosigned" && expense.ceoGate === "required" && hasRole("ceo")) {
+          actions.append(button("总经理加签", "exp-ceo", expense.id));
+          actions.append(button("驳回", "exp-ceo-reject", expense.id, "danger"));
         }
         if (expense.status === "payment_approved" && hasRole("cashier")) {
           const bank = document.createElement("input");
@@ -3431,6 +3450,7 @@
         if (act === "match") await api("/api/matches", { method: "POST", body: JSON.stringify({ poId: id }) });
         if (act === "pay-request") await api("/api/payments", { method: "POST", body: JSON.stringify({ poId: id }) });
         if (act === "pay-approve") await api("/api/payments/" + id + "/finance-approve", { method: "POST", body: "{}" });
+        if (act === "pay-ceo") await api("/api/payments/" + id + "/ceo-approve", { method: "POST", body: "{}" });
         if (act === "pay") {
           await api("/api/payments/" + id + "/pay", {
             method: "POST",
@@ -3500,6 +3520,7 @@
         if (act === "exp-dept") await api("/api/exp/" + id + "/dept-approve", { method: "POST", body: "{}" });
         if (act === "exp-ticket") await api("/api/exp/" + id + "/ticket-check", { method: "POST", body: "{}" });
         if (act === "exp-cosign") await api("/api/exp/" + id + "/finance-cosign", { method: "POST", body: "{}" });
+        if (act === "exp-ceo") await api("/api/exp/" + id + "/ceo-approve", { method: "POST", body: "{}" });
         if (act === "exp-pay") {
           await api("/api/exp/" + id + "/pay", {
             method: "POST",

@@ -23,7 +23,9 @@ import {
   companyForCurrency,
   currencyForCompany,
   prepayThresholdKey,
+  reimburseCeoThresholdKey,
   reimburseThresholdKey,
+  paymentCeoThresholdKey,
   thresholdKey,
   type ApprovalBand,
   type CurrencyCode,
@@ -1211,7 +1213,7 @@ export class ProcurementService {
       return this.requestTailOrReject(actor, po, live);
     }
     if (po.status !== "matched") this.fail("INVALID_STATE", "须三单匹配后才能发起付款", 409);
-    if (this.store.paymentByPo(po.id)) this.fail("INVALID_STATE", "付款申请已存在", 409);
+    if (this.store.activePaymentByPo(po.id)) this.fail("INVALID_STATE", "付款申请已存在", 409);
     const match = this.store.matchByPo(po.id);
     if (!match) this.fail("INVALID_STATE", "缺少匹配单", 409);
     return this.openPayment(actor, po, match, "po_balance", po.amount, "①-11 发起付款申请");
@@ -1231,7 +1233,7 @@ export class ProcurementService {
         409,
       );
     }
-    if (this.store.paymentByPo(po.id)) {
+    if (this.store.activePaymentByPo(po.id)) {
       this.fail("FULL_PAYMENT_EXCLUSIVE", "该采购单已有付款申请，不能重复支付", 409);
     }
     if (po.status !== "matched") this.fail("INVALID_STATE", "须三单匹配后才能发起尾款", 409);
@@ -1269,10 +1271,13 @@ export class ProcurementService {
       status: "submitted",
       requestedBy: actor.id,
       financeApproverId: null,
+      ceoGate: "pending",
+      ceoApproverId: null,
       payerId: null,
       voucherCreatorId: match.matchedBy,
       paidAt: null,
       bankRef: null,
+      rejectReason: null,
       createdAt: now,
       updatedAt: now,
       createdBy: actor.id,
@@ -1307,7 +1312,10 @@ export class ProcurementService {
     const payment = this.payment(paymentId);
     this.requireRole(actor, "finance");
     this.assertStatus(payment.status, "submitted", "付款");
+    // 阈值缺失时不改状态，避免在矩阵未定前推进付款。
+    const ceoRequired = this.paymentCeoRequired(payment.amount, payment.currency);
     payment.financeApproverId = actor.id;
+    payment.ceoGate = ceoRequired ? "required" : "skipped";
     payment.status = "finance_approved";
     payment.updatedAt = this.now();
     this.audit({
@@ -1317,8 +1325,95 @@ export class ProcurementService {
       toStatus: "finance_approved",
       actorId: actor.id,
       comment: payment.sourceType === "prepay_tail"
-        ? "①-12 财务批准尾款（①-P9）。总经理是否复用请购高额档仍待确认，本期不另加节点"
-        : "①-12 财务批准付款。总经理是否复用请购高额档仍待确认，本期不另加节点",
+        ? "①-12 财务批准尾款（①-P9）"
+        : "①-12 财务批准付款",
+      skipped: false,
+    });
+    if (!ceoRequired) {
+      this.audit({
+        entity: "PAY",
+        entityId: payment.id,
+        fromStatus: "finance_approved",
+        toStatus: "finance_approved",
+        actorId: actor.id,
+        comment: "①-12 未达付款总经理档，跳过总经理审批",
+        skipped: true,
+        skippedReason: "below_threshold",
+      });
+    }
+    return clone(payment);
+  }
+
+  /** ①-12 财务驳回付款。采购单回到已匹配，可修改后重新发起。 */
+  rejectPayment(actorId: string, paymentId: string, comment?: string): Payment {
+    const actor = this.requireUser(actorId);
+    const payment = this.payment(paymentId);
+    this.requireRole(actor, "finance");
+    this.assertStatus(payment.status, "submitted", "付款");
+    const reason = this.rejectReasonText(comment);
+    return this.rejectPaymentToMatched(actor, payment, "①-12 财务驳回付款", reason);
+  }
+
+  /** ①-12 总经理批准付款。只在财务批准且达总经理档时可用。 */
+  approvePaymentCeo(actorId: string, paymentId: string): Payment {
+    const actor = this.requireUser(actorId);
+    const payment = this.payment(paymentId);
+    this.requireRole(actor, "ceo");
+    this.assertStatus(payment.status, "finance_approved", "付款");
+    if (payment.ceoGate !== "required") this.fail("INVALID_STATE", "当前付款不需要总经理审批", 409);
+    payment.ceoApproverId = actor.id;
+    payment.ceoGate = "approved";
+    payment.status = "ceo_approved";
+    payment.updatedAt = this.now();
+    this.audit({
+      entity: "PAY",
+      entityId: payment.id,
+      fromStatus: "finance_approved",
+      toStatus: "ceo_approved",
+      actorId: actor.id,
+      comment: "①-12 总经理批准付款",
+      skipped: false,
+    });
+    return clone(payment);
+  }
+
+  /** ①-12 总经理驳回付款，回到已匹配。 */
+  rejectPaymentCeo(actorId: string, paymentId: string, comment?: string): Payment {
+    const actor = this.requireUser(actorId);
+    const payment = this.payment(paymentId);
+    this.requireRole(actor, "ceo");
+    this.assertStatus(payment.status, "finance_approved", "付款");
+    if (payment.ceoGate !== "required") this.fail("INVALID_STATE", "当前付款不需要总经理审批", 409);
+    const reason = this.rejectReasonText(comment);
+    return this.rejectPaymentToMatched(actor, payment, "①-12 总经理驳回付款", reason);
+  }
+
+  private rejectPaymentToMatched(actor: User, payment: Payment, label: string, reason: string): Payment {
+    const po = this.po(payment.poId);
+    if (po.status !== "payment_pending") this.fail("INVALID_STATE", "采购单不在待付款状态", 409);
+    const from = payment.status;
+    payment.status = "rejected";
+    payment.rejectReason = reason;
+    payment.updatedAt = this.now();
+    const poFrom = po.status;
+    po.status = "matched";
+    po.updatedAt = payment.updatedAt;
+    this.audit({
+      entity: "PAY",
+      entityId: payment.id,
+      fromStatus: from,
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note(label, reason),
+      skipped: false,
+    });
+    this.audit({
+      entity: "PO",
+      entityId: po.id,
+      fromStatus: poFrom,
+      toStatus: "matched",
+      actorId: actor.id,
+      comment: "付款被驳回，采购单回到已匹配，可重新发起",
       skipped: false,
     });
     return clone(payment);
@@ -1328,7 +1423,12 @@ export class ProcurementService {
     const actor = this.requireUser(actorId);
     const payment = this.payment(paymentId);
     this.requireRole(actor, "cashier");
-    this.assertStatus(payment.status, "finance_approved", "付款");
+    if (payment.status !== "finance_approved" && payment.status !== "ceo_approved") {
+      this.fail("INVALID_STATE", `付款状态是 ${payment.status}，不能付款`, 409);
+    }
+    if (payment.status === "finance_approved" && payment.ceoGate === "required") {
+      this.fail("INVALID_STATE", "付款已达总经理档，须 ①-12 总经理审批后才能付款", 409);
+    }
     if (actor.id === payment.voucherCreatorId) {
       this.sod(
         actor,
@@ -1342,6 +1442,7 @@ export class ProcurementService {
     const ref = this.requiredText(bankRef, "银行回单号");
     if (ref.length > 64) this.fail("INVALID_BANK_REF", "银行回单号过长");
     const po = this.po(payment.poId);
+    const payFrom = payment.status;
     payment.payerId = actor.id;
     payment.bankRef = ref;
     payment.paidAt = this.now();
@@ -1354,7 +1455,7 @@ export class ProcurementService {
     this.audit({
       entity: "PAY",
       entityId: payment.id,
-      fromStatus: "finance_approved",
+      fromStatus: payFrom,
       toStatus: "paid",
       actorId: actor.id,
       comment: tail ? "①-13 出纳付尾款（①-P9）" : "①-13 出纳付款",
@@ -1389,7 +1490,7 @@ export class ProcurementService {
     }
     if (po.status !== "awaiting_prepay") this.fail("INVALID_STATE", "采购单不在待预付", 409);
     if (this.livePrepay(po.id)) this.fail("PREPAY_OPEN", "该采购单已有未关闭的预付申请", 409);
-    if (this.store.paymentByPo(po.id)) {
+    if (this.store.activePaymentByPo(po.id)) {
       this.fail("FULL_PAYMENT_EXCLUSIVE", "该采购单已有付款申请，不能再提预付", 409);
     }
     const amount = formatStored(input.amount);
@@ -2530,6 +2631,8 @@ export class ProcurementService {
       deptApproverId: null,
       ticketCheckerId: null,
       financeCosignerId: null,
+      ceoGate: "pending",
+      ceoApproverId: null,
       payerId: null,
       financeGate: "pending",
       paidAt: null,
@@ -2590,6 +2693,8 @@ export class ProcurementService {
     expense.ticketCheckerId = null;
     expense.financeCosignerId = null;
     expense.financeGate = "pending";
+    expense.ceoApproverId = null;
+    expense.ceoGate = "pending";
     expense.updatedAt = this.now();
     this.forgetImages(previousIds);
     this.audit({
@@ -2621,10 +2726,13 @@ export class ProcurementService {
     this.assertExpenseInvoicesFree(expense.invoiceNos, expense.id);
     this.assertPreOpenForExpense(pre);
     this.consumePre(pre, expense.id, actor);
-    if (from === "rejected") expense.deptApproverId = null;
+    if (from === "rejected") {
+      expense.deptApproverId = null;
+      expense.ceoApproverId = null;
+      expense.ceoGate = "pending";
+    }
     expense.rejectReason = null;
-    expense.status = "submitted";
-    expense.updatedAt = this.now();
+    expense.status = "submitted";    expense.updatedAt = this.now();
     this.audit({
       entity: "EXP",
       entityId: expense.id,
@@ -2734,6 +2842,7 @@ export class ProcurementService {
     });
     if (!over) {
       expense.financeGate = "skipped";
+      expense.ceoGate = "skipped";
       expense.status = "payment_approved";
       this.audit({
         entity: "EXP",
@@ -2747,6 +2856,7 @@ export class ProcurementService {
       });
     } else {
       expense.financeGate = "required";
+      expense.ceoGate = "pending";
     }
     return clone(expense);
   }
@@ -2761,6 +2871,8 @@ export class ProcurementService {
     expense.rejectReason = reason;
     expense.ticketCheckerId = null;
     expense.financeCosignerId = null;
+    expense.ceoApproverId = null;
+    expense.ceoGate = "pending";
     expense.financeGate = "pending";
     expense.status = "rejected";
     expense.updatedAt = this.now();
@@ -2786,8 +2898,11 @@ export class ProcurementService {
     this.assertStatus(expense.status, "ticket_checked", "报销");
     if (expense.financeGate !== "required") this.fail("INVALID_STATE", "当前报销不需要财务加签", 409);
     this.requireRole(actor, "finance");
+    // 阈值缺失时不改状态，避免在报销总经理档未定前推进付款。
+    const ceoRequired = this.reimburseCeoRequired(expense.amount, expense.currency);
     expense.financeCosignerId = actor.id;
     expense.financeGate = "approved";
+    expense.ceoGate = ceoRequired ? "required" : "skipped";
     expense.status = "finance_cosigned";
     expense.updatedAt = this.now();
     this.audit({
@@ -2799,6 +2914,9 @@ export class ProcurementService {
       comment: this.note("②-7 报销超额，财务加签", comment),
       skipped: false,
     });
+    if (ceoRequired) {
+      return clone(expense);
+    }
     expense.status = "payment_approved";
     this.audit({
       entity: "EXP",
@@ -2806,7 +2924,59 @@ export class ProcurementService {
       fromStatus: "finance_cosigned",
       toStatus: "payment_approved",
       actorId: actor.id,
-      comment: "加签完成，待出纳付款",
+      comment: "②-7 未达报销总经理档，跳过总经理，待出纳付款",
+      skipped: true,
+      skippedReason: "below_threshold",
+    });
+    return clone(expense);
+  }
+
+  /** ②-7 财务加签后达总经理档，由总经理批准。 */
+  approveExpenseCeo(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
+    const actor = this.requireUser(actorId);
+    const expense = this.expense(expenseId);
+    this.assertStatus(expense.status, "finance_cosigned", "报销");
+    if (expense.ceoGate !== "required") this.fail("INVALID_STATE", "当前报销不需要总经理审批", 409);
+    this.requireRole(actor, "ceo");
+    expense.ceoApproverId = actor.id;
+    expense.ceoGate = "approved";
+    expense.status = "payment_approved";
+    expense.updatedAt = this.now();
+    this.audit({
+      entity: "EXP",
+      entityId: expense.id,
+      fromStatus: "finance_cosigned",
+      toStatus: "payment_approved",
+      actorId: actor.id,
+      comment: this.note("②-7 总经理批准报销", comment),
+      skipped: false,
+    });
+    return clone(expense);
+  }
+
+  /** ②-7 总经理驳回报销，退回申请人，事前申请恢复可再用。 */
+  rejectExpenseCeo(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
+    const actor = this.requireUser(actorId);
+    const expense = this.expense(expenseId);
+    this.assertStatus(expense.status, "finance_cosigned", "报销");
+    if (expense.ceoGate !== "required") this.fail("INVALID_STATE", "当前报销不需要总经理审批", 409);
+    this.requireRole(actor, "ceo");
+    const reason = this.rejectReasonText(comment);
+    expense.ceoApproverId = actor.id;
+    expense.rejectReason = reason;
+    expense.status = "rejected";
+    expense.updatedAt = this.now();
+    const pre = this.store.pres.get(expense.preApprovalId);
+    if (pre && pre.consumedByExpenseId === expense.id) {
+      this.releasePre(pre, actor, "报销被总经理驳回，事前申请恢复为已批准");
+    }
+    this.audit({
+      entity: "EXP",
+      entityId: expense.id,
+      fromStatus: "finance_cosigned",
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note("②-7 总经理驳回", reason),
       skipped: false,
     });
     return clone(expense);
@@ -2958,6 +3128,20 @@ export class ProcurementService {
         items.push(this.todoItem("EXP", expense, expense.purpose, "applicant"));
       } else if (roles.has("dept") && expense.status === "submitted" && expense.applicantId !== actor.id) {
         items.push(this.todoItem("EXP", expense, expense.purpose, "dept"));
+      } else if (roles.has("finance") && expense.status === "dept_approved") {
+        items.push(this.todoItem("EXP", expense, expense.purpose, "finance"));
+      } else if (
+        roles.has("finance") &&
+        expense.status === "ticket_checked" &&
+        expense.financeGate === "required"
+      ) {
+        items.push(this.todoItem("EXP", expense, expense.purpose, "finance"));
+      } else if (
+        roles.has("ceo") &&
+        expense.status === "finance_cosigned" &&
+        expense.ceoGate === "required"
+      ) {
+        items.push(this.todoItem("EXP", expense, expense.purpose, "ceo"));
       }
     }
     items.sort((left, right) => left.docNo.localeCompare(right.docNo) || left.entity.localeCompare(right.entity));
@@ -3328,6 +3512,23 @@ export class ProcurementService {
     }
     return map;
   }
+
+  /** ②-7 财务加签后是否再上总经理。达到 THR_*_REIM_CEO 即为是。 */
+  private reimburseCeoRequired(amount: string, currency: CurrencyCode): boolean {
+    const key = reimburseCeoThresholdKey(currency);
+    const value = this.thresholds[key];
+    if (value == null) this.fail("THRESHOLD_NOT_CONFIGURED", `${key} 仍为占位符，未注入数值`, 422);
+    return compareAmount(amount, value) >= 0;
+  }
+
+  /** ①-12 付款金额达到 THR_*_PAY 时需总经理审批。 */
+  private paymentCeoRequired(amount: string, currency: CurrencyCode): boolean {
+    const key = paymentCeoThresholdKey(currency);
+    const value = this.thresholds[key];
+    if (value == null) this.fail("THRESHOLD_NOT_CONFIGURED", `${key} 仍为占位符，未注入数值`, 422);
+    return compareAmount(amount, value) >= 0;
+  }
+
 
   private invoiceNos(raw: unknown): string[] {
     if (!Array.isArray(raw) || raw.length < 1 || raw.length > 20) {

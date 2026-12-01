@@ -177,9 +177,14 @@ test("TC-②-7 超额必须加签，低额与超额按币种各自的限额", as
     assert.equal(cosigned.status, 200, JSON.stringify(cosigned.body));
     assert.equal(cosigned.body.status, "payment_approved");
     assert.equal(cosigned.body.financeGate, "approved");
+    assert.equal(cosigned.body.ceoGate, "skipped");
+    const cosignAudits = auditsOf(handle, "EXP", over.body.id);
+    assert.equal(cosignAudits.some((row) => row.skipped && row.comment.includes("②-7 未超")), false);
     assert.equal(
-      auditsOf(handle, "EXP", over.body.id).some((row) => row.skipped && row.skippedReason === "below_threshold"),
-      false,
+      cosignAudits.some(
+        (row) => row.skipped && row.skippedReason === "below_threshold" && row.comment.includes("总经理"),
+      ),
+      true,
     );
 
     const lowChecked = await call(app, people.finance, "POST", `/api/exp/${low.body.id}/ticket-check`);

@@ -122,6 +122,14 @@ export class MemoryStore {
     return undefined;
   }
 
+  /** 已驳回的付款不阻止同一采购单重新发起。 */
+  activePaymentByPo(poId: string): Payment | undefined {
+    for (const payment of this.payments.values()) {
+      if (payment.poId === poId && payment.status !== "rejected") return payment;
+    }
+    return undefined;
+  }
+
   /** 未驳回、未取消的预付。一单 PO 同时只允许一张。 */
   livePrepayByPo(poId: string): PrepayRequest | undefined {
     for (const prepay of this.prepays.values()) {
