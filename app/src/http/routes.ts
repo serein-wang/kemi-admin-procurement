@@ -299,6 +299,24 @@ export async function registerRoutes(
     return handle.service.rejectDept(session.userId, (request.params as { id: string }).id, rejectReason(request));
   });
 
+  app.post("/api/pr/:id/return-sourcing", async (request) => {
+    const session = requireSession(request);
+    return handle.service.returnPrToSourcing(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
+  app.post("/api/pr/:id/return-applicant", async (request) => {
+    const session = requireSession(request);
+    return handle.service.returnPrToApplicant(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
   app.post("/api/pr/:id/finance-reject", async (request) => {
     const session = requireSession(request);
     return handle.service.rejectFinance(session.userId, (request.params as { id: string }).id, rejectReason(request));
@@ -365,6 +383,25 @@ export async function registerRoutes(
     return handle.service.cancelPo(session.userId, (request.params as { id: string }).id);
   });
 
+  app.post("/api/po/:id/return", async (request) => {
+    const session = requireSession(request);
+    return handle.service.returnPo(session.userId, (request.params as { id: string }).id, rejectReason(request));
+  });
+
+  app.post("/api/po/:id/undo-disposition", async (request) => {
+    const session = requireSession(request);
+    return handle.service.undoDisposition(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
+  app.post("/api/po/:id/match-reset", async (request) => {
+    const session = requireSession(request);
+    return handle.service.resetMatch(session.userId, (request.params as { id: string }).id, rejectReason(request));
+  });
+
   app.post("/api/po/:id/close", async (request) => {
     const session = requireSession(request);
     return handle.service.closePaidPo(session.userId, (request.params as { id: string }).id);
@@ -374,6 +411,7 @@ export async function registerRoutes(
     const session = requireSession(request);
     return handle.service.receiveBatch(session.userId, (request.params as { id: string }).id, {
       result: text(body(request).result),
+      comment: typeof body(request).comment === "string" ? (body(request).comment as string) : undefined,
     });
   });
 
@@ -383,6 +421,7 @@ export async function registerRoutes(
     return handle.service.receive(session.userId, (request.params as { id: string }).id, {
       result: text(input.result),
       qtyReceived: typeof input.qtyReceived === "number" ? input.qtyReceived : undefined,
+      comment: typeof input.comment === "string" ? input.comment : undefined,
     });
   });
 
@@ -454,6 +493,15 @@ export async function registerRoutes(
       amount: text(input.amount),
       tax: text(input.tax),
     });
+  });
+
+  app.post("/api/invoices/:id/cancel", async (request) => {
+    const session = requireSession(request);
+    return handle.service.cancelInvoice(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
   });
 
   app.post("/api/matches", async (request) => {
@@ -574,6 +622,69 @@ export async function registerRoutes(
   app.post("/api/prepay/:id/payment-approve", async (request) => {
     const session = requireSession(request);
     return handle.service.approvePrepayPayment(session.userId, (request.params as { id: string }).id);
+  });
+
+  app.post("/api/prepay/:id/payment-reject", async (request) => {
+    const session = requireSession(request);
+    return handle.service.rejectPrepayPayment(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
+  app.post("/api/prepay/:id/pay-reject", async (request) => {
+    const session = requireSession(request);
+    return handle.service.rejectPrepayPay(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
+  app.post("/api/prepay/:id/accrue-undo", async (request) => {
+    const session = requireSession(request);
+    return handle.service.undoPrepayAccrual(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
+  app.post("/api/prepay/:id/settle-undo", async (request) => {
+    const session = requireSession(request);
+    return handle.service.undoSettlePrepay(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
+  app.post("/api/prepay/:id/refund/reject", async (request) => {
+    const session = requireSession(request);
+    return handle.service.rejectPrepayRefund(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
+  app.post("/api/prepay/:id/refund/execute-reject", async (request) => {
+    const session = requireSession(request);
+    return handle.service.rejectPrepayRefundExecution(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
+  app.post("/api/prepay/:id/reclaim/reject", async (request) => {
+    const session = requireSession(request);
+    return handle.service.rejectPrepayReclaim(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
   });
 
   app.post("/api/prepay/:id/pay", async (request) => {
@@ -798,6 +909,24 @@ export async function registerRoutes(
     );
   });
 
+  app.post("/api/exp/:id/cosign-reject", async (request) => {
+    const session = requireSession(request);
+    return handle.service.rejectExpenseCosign(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
+  app.post("/api/exp/:id/pay-reject", async (request) => {
+    const session = requireSession(request);
+    return handle.service.rejectExpensePay(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
   app.post("/api/exp/:id/ceo-approve", async (request) => {
     const session = requireSession(request);
     return handle.service.approveExpenseCeo(
@@ -857,6 +986,20 @@ export async function registerRoutes(
   app.post("/api/payments/:id/ceo-reject", async (request) => {
     const session = requireSession(request);
     return handle.service.rejectPaymentCeo(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
+  app.post("/api/payments/:id/withdraw", async (request) => {
+    const session = requireSession(request);
+    return handle.service.withdrawPayment(session.userId, (request.params as { id: string }).id, text(body(request).comment));
+  });
+
+  app.post("/api/payments/:id/cashier-reject", async (request) => {
+    const session = requireSession(request);
+    return handle.service.rejectPaymentByCashier(
       session.userId,
       (request.params as { id: string }).id,
       rejectReason(request),

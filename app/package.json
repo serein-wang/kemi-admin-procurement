@@ -12,7 +12,8 @@
     "start": "tsx src/main.ts",
     "test": "tsc --noEmit && tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "check:1-12": "node scripts/manual-check-1-12.mjs"
+    "check:1-12": "node scripts/manual-check-1-12.mjs",
+    "check:rollback": "node scripts/manual-check-rollback.mjs"
   },
   "engines": {
     "node": ">=20"

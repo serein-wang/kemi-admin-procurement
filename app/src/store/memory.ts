@@ -103,14 +103,14 @@ export class MemoryStore {
   /** 正式进项票。形式发票不在这里返回。 */
   invoiceByPo(poId: string): InvoiceRegister | undefined {
     for (const invoice of this.invoices.values()) {
-      if (invoice.poId === poId && invoice.kind === "formal") return invoice;
+      if (invoice.poId === poId && invoice.kind === "formal" && invoice.status !== "cancelled") return invoice;
     }
     return undefined;
   }
 
   matchByPo(poId: string): MatchSheet | undefined {
     for (const match of this.matches.values()) {
-      if (match.poId === poId) return match;
+      if (match.poId === poId && match.status !== "reset") return match;
     }
     return undefined;
   }
@@ -140,14 +140,14 @@ export class MemoryStore {
 
   settleByPrepay(prepayId: string): PrepaySettle | undefined {
     for (const settle of this.settles.values()) {
-      if (settle.prepayId === prepayId) return settle;
+      if (settle.prepayId === prepayId && settle.status !== "reset") return settle;
     }
     return undefined;
   }
 
   refundByPrepay(prepayId: string): PrepayRefund | undefined {
     for (const refund of this.refunds.values()) {
-      if (refund.prepayId === prepayId) return refund;
+      if (refund.prepayId === prepayId && refund.status !== "rejected") return refund;
     }
     return undefined;
   }
@@ -173,7 +173,7 @@ export class MemoryStore {
 
   reclaimByPrepay(prepayId: string): PrepayReclaim | undefined {
     for (const reclaim of this.reclaims.values()) {
-      if (reclaim.prepayId === prepayId) return reclaim;
+      if (reclaim.prepayId === prepayId && reclaim.status !== "rejected") return reclaim;
     }
     return undefined;
   }

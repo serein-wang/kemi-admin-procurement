@@ -56,7 +56,7 @@ export type PrepayStatus =
   | "rejected"
   | "cancelled";
 export type ChaseOutcome = "promised" | "no_result";
-export type ReclaimStatus = "requested" | "reclaimed" | "disputed";
+export type ReclaimStatus = "requested" | "reclaimed" | "disputed" | "rejected";
 export type PreStatus =
   | "draft"
   | "submitted"
@@ -76,7 +76,7 @@ export type ExpenseStatus =
   | "rejected"
   | "cancelled";
 export type RefundMode = "refund" | "suspense";
-export type RefundStatus = "requested" | "finance_approved" | "executed";
+export type RefundStatus = "requested" | "finance_approved" | "executed" | "rejected";
 export type ReserveStatus = "none" | "soft" | "hard" | "released";
 export type RfqWaiverKind = "below_threshold" | "low_value";
 /** Q7。低值易耗仍走路径①，不另开第三路径。 */
@@ -89,7 +89,8 @@ export type BudgetReleaseReason =
   | "pr_cancelled"
   | "converted_to_hard"
   | "po_cancelled"
-  | "po_closed";
+  | "po_closed"
+  | "po_returned";
 
 export interface User {
   id: string;
@@ -218,6 +219,8 @@ export interface PurchaseOrder {
   /** ①-8b stub 回执。无真实 erp-pro 调用。 */
   erpInboundRefs: string[];
   reserveStatus: ReserveStatus;
+  /** 最近一次退回理由。取消或退回后展示；重新下单不继承。 */
+  rejectReason: string | null;
   createdAt: string;
   updatedAt: string;
   createdBy: string;
@@ -250,6 +253,9 @@ export interface InvoiceRegister {
   amount: string;
   tax: string;
   poId: string;
+  /** 作废后不再参与匹配，发票号可重新登记。 */
+  status: "registered" | "cancelled";
+  cancelReason: string | null;
   createdBy: string;
   createdAt: string;
 }
@@ -266,6 +272,8 @@ export interface MatchSheet {
   matchResult: "matched";
   /** 记账人，供 S2：voucher.creator ≠ payment.payer。 */
   matchedBy: string;
+  status: "matched" | "reset";
+  resetReason: string | null;
   createdAt: string;
 }
 
@@ -393,6 +401,9 @@ export interface PrepaySettle {
   dp2Result: Dp2Result;
   tailPayId: string | null;
   refundId: string | null;
+  /** 撤销核销后置为 reset，同一预付可以重新核销。 */
+  status: "active" | "reset";
+  resetReason: string | null;
   createdAt: string;
   createdBy: string;
 }

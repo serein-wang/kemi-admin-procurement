@@ -36,6 +36,7 @@ interface View {
   appendExpenseDetail: (parent: El, doc: Record<string, unknown>, notes?: string[]) => void;
   appendPrepayDetail: (parent: El, doc: Record<string, unknown>, po: Record<string, unknown> | null, notes?: string[]) => void;
   appendPayDetail: (parent: El, doc: Record<string, unknown>, po: Record<string, unknown> | null, notes?: string[]) => void;
+  todoDecision: (row: { entity: string; queue: string; status: string }) => string[] | null;
   setWorkspace: (value: Record<string, unknown> | null) => void;
   setMe: (value: { id: string }) => void;
 }
@@ -105,6 +106,7 @@ function loadView(html: string): View {
     ${source}
     return {
       renderTodoCard,
+      todoDecision,
       renderCompactDoc,
       appendPurchaseDetail,
       appendExpenseDetail,
@@ -223,8 +225,22 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(html, /button\("审票退回", "exp-ticket-reject", expense\.id, "danger"\)/);
     assert.match(html, /button\("出纳付款", "pay", pay\.id\)/);
     assert.match(html, /button\("三单匹配", "match", po\.id\)/);
-    assert.match(html, /button\("验收合格", "receive", po\.id\)/);
+    assert.match(html, /button\("提交验收", "receive", po\.id\)/);
+    assert.match(html, /<option value='rejected'>验收不合格<\/option>/);
     assert.match(html, /button\("批准付款", "pay-approve", pay\.id\)/);
+    assert.match(html, /button\("退回采购单", "po-return", po\.id, "danger"\)/);
+    assert.match(html, /button\("退回比价", "pr-return-sourcing", pr\.id, "ghost"\)/);
+    assert.match(html, /button\("退回申请人", "pr-return-applicant", pr\.id, "danger"\)/);
+    assert.match(html, /button\("撤销去向", "po-undo-disposition", po\.id, "ghost"\)/);
+    assert.match(html, /button\("作废发票", "invoice-cancel", formalInvoice\.id, "danger"\)/);
+    assert.match(html, /button\("撤销匹配", "match-reset", po\.id, "ghost"\)/);
+    assert.match(html, /button\("撤回申请", "pay-withdraw", pay\.id, "ghost"\)/);
+    assert.match(html, /button\("出纳退回", "pay-cashier-reject", pay\.id, "danger"\)/);
+    assert.match(html, /button\("退回预付", "prepay-payment-reject", prepay\.id, "danger"\)/);
+    assert.match(html, /button\("撤销记账", "prepay-accrue-undo", prepay\.id, "ghost"\)/);
+    assert.match(html, /button\("撤销核销", "prepay-settle-undo", prepay\.id, "ghost"\)/);
+    assert.match(html, /button\("加签退回", "exp-cosign-reject", expense\.id, "danger"\)/);
+    assert.match(html, /button\("出纳退回", "exp-pay-reject", expense\.id, "danger"\)/);
     const compactSrc = extractFn(html, "renderCompactDoc");
     assert.match(compactSrc, /处理请用上方待办/);
     assert.equal(compactSrc.includes("button("), false);
@@ -256,6 +272,16 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.equal(tagged(pre, "img")[0]?.src, "/p/api/attachments/IMG-7");
     assert.equal(tagged(pre, "img")[0]?.alt, "paper.png");
     assert.deepEqual(acts(pre), ["pre-dept", "pre-dept-reject"]);
+
+    // ②-7：财务队列里已审票的报销必须走加签，而不是回头再点审票
+    assert.deepEqual(
+      view.todoDecision({ entity: "EXP", queue: "finance", status: "ticket_checked" }),
+      ["exp-cosign", "exp-cosign-reject"],
+    );
+    assert.deepEqual(
+      view.todoDecision({ entity: "EXP", queue: "finance", status: "dept_approved" }),
+      ["exp-ticket", "exp-ticket-reject"],
+    );
     assert.equal(tagged(pre, "button").find((el) => el.dataset.act === "pre-dept-reject")?.className, "danger");
 
     view.setWorkspace({

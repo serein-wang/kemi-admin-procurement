@@ -543,6 +543,23 @@
       "exp-ceo-reject": (id) => "/api/exp/" + id + "/ceo-reject",
       "pay-finance-reject": (id) => "/api/payments/" + id + "/finance-reject",
       "pay-ceo-reject": (id) => "/api/payments/" + id + "/ceo-reject",
+      "pay-withdraw": (id) => "/api/payments/" + id + "/withdraw",
+      "pay-cashier-reject": (id) => "/api/payments/" + id + "/cashier-reject",
+      "pr-return-sourcing": (id) => "/api/pr/" + id + "/return-sourcing",
+      "pr-return-applicant": (id) => "/api/pr/" + id + "/return-applicant",
+      "po-return": (id) => "/api/po/" + id + "/return",
+      "po-undo-disposition": (id) => "/api/po/" + id + "/undo-disposition",
+      "match-reset": (id) => "/api/po/" + id + "/match-reset",
+      "invoice-cancel": (id) => "/api/invoices/" + id + "/cancel",
+      "prepay-payment-reject": (id) => "/api/prepay/" + id + "/payment-reject",
+      "prepay-pay-reject": (id) => "/api/prepay/" + id + "/pay-reject",
+      "prepay-accrue-undo": (id) => "/api/prepay/" + id + "/accrue-undo",
+      "prepay-settle-undo": (id) => "/api/prepay/" + id + "/settle-undo",
+      "prepay-refund-reject": (id) => "/api/prepay/" + id + "/refund/reject",
+      "prepay-refund-exec-reject": (id) => "/api/prepay/" + id + "/refund/execute-reject",
+      "prepay-reclaim-reject": (id) => "/api/prepay/" + id + "/reclaim/reject",
+      "exp-cosign-reject": (id) => "/api/exp/" + id + "/cosign-reject",
+      "exp-pay-reject": (id) => "/api/exp/" + id + "/pay-reject",
     };
     try {
       const storedPath = sessionStorage.getItem("ap-path");
@@ -879,6 +896,10 @@
         "EXP:ceo": ["exp-ceo", "exp-ceo-reject"],
       };
       if (!row || (row.queue !== "dept" && row.queue !== "finance" && row.queue !== "ceo")) return null;
+      // ②-7：财务队列里「已审票待加签」的单子走加签，不能再点审票
+      if (row.entity === "EXP" && row.queue === "finance" && row.status === "ticket_checked") {
+        return ["exp-cosign", "exp-cosign-reject"];
+      }
       return table[row.entity + ":" + row.queue] || null;
     }
 
@@ -1140,6 +1161,10 @@
           reason.dataset.id = pr.id;
           actions.append(reason, button("免比价", "waive", pr.id));
         }
+        if ((pr.status === "sourcing" || pr.status === "ready_for_po") && hasRole("admin")) {
+          if (pr.status === "ready_for_po") actions.append(button("退回比价", "pr-return-sourcing", pr.id, "ghost"));
+          actions.append(button("退回申请人", "pr-return-applicant", pr.id, "danger"));
+        }
         if (pr.status === "ready_for_po" && hasRole("admin")) {
           const terms = document.createElement("select");
           terms.dataset.field = "terms";
@@ -1179,12 +1204,34 @@
         const actions = document.createElement("div");
         actions.className = "row";
         if ((po.status === "awaiting_receipt" || po.status === "partially_received") && me && me.id === po.applicantId) {
-          actions.append(button("验收合格", "receive", po.id));
+          const result = document.createElement("select");
+          result.dataset.field = "receive-result";
+          result.dataset.id = po.id;
+          result.innerHTML = "<option value='accepted'>验收合格</option><option value='concession'>让步接收</option><option value='rejected'>验收不合格</option>";
+          const note = document.createElement("input");
+          note.placeholder = "验收备注（不合格必填）";
+          note.dataset.field = "receive-note";
+          note.dataset.id = po.id;
+          actions.append(result, note, button("提交验收", "receive", po.id));
           const source = workspace.prs.find((row) => row.id === po.prId);
-          if (source && source.docType === "low_value") actions.append(button("低值批量收货", "receive-batch", po.id));
+          if (source && source.docType === "low_value") {
+            const batchResult = document.createElement("select");
+            batchResult.dataset.field = "receive-batch-result";
+            batchResult.dataset.id = po.id;
+            batchResult.innerHTML = "<option value='accepted'>批量收货合格</option><option value='concession'>批量让步接收</option><option value='rejected'>批量验收不合格</option>";
+            const batchNote = document.createElement("input");
+            batchNote.placeholder = "批量收货备注（不合格必填）";
+            batchNote.dataset.field = "receive-batch-note";
+            batchNote.dataset.id = po.id;
+            actions.append(batchResult, batchNote, button("低值批量收货", "receive-batch", po.id));
+          }
         }
         if ((po.status === "awaiting_receipt" || po.status === "awaiting_prepay") && hasRole("admin")) {
+          actions.append(button("退回采购单", "po-return", po.id, "danger"));
           actions.append(button("取消采购单", "po-cancel", po.id, "danger"));
+        }
+        if (po.status === "fully_received" && po.dispositionDone && !liveFormalInvoice(po.id) && hasRole("admin")) {
+          actions.append(button("撤销去向", "po-undo-disposition", po.id, "ghost"));
         }
         if (po.status === "paid" && hasRole("admin")) {
           actions.append(button("关闭并释放预算", "po-close", po.id));
@@ -1211,7 +1258,7 @@
           if (po.applicantId) custodian.value = po.applicantId;
           actions.append(location, custodian, button("固定资产建卡", "asset", po.id));
         }
-        const formalInvoice = (workspace.invoices || []).find((invoice) => invoice.poId === po.id && invoice.kind !== "proforma");
+        const formalInvoice = liveFormalInvoice(po.id);
         const livePrepay = (workspace.prepays || []).find((row) => row.poId === po.id && row.status !== "rejected" && row.status !== "cancelled");
         if (po.status === "awaiting_prepay" && hasRole("admin") && !livePrepay) {
           const amount = document.createElement("input");
@@ -1241,6 +1288,10 @@
         }
         if (po.status === "fully_received" && formalInvoice && hasRole("finance")) {
           actions.append(button("三单匹配", "match", po.id));
+          actions.append(button("作废发票", "invoice-cancel", formalInvoice.id, "danger"));
+        }
+        if (po.status === "matched" && hasRole("finance")) {
+          actions.append(button("撤销匹配", "match-reset", po.id, "ghost"));
         }
         if (po.status === "matched" && hasRole("admin") && po.paymentTerms !== "prepay" && !livePrepay) {
           actions.append(button("发起付款", "pay-request", po.id));
@@ -1296,8 +1347,8 @@
         block.className = "doc";
         const title = document.createElement("strong");
         title.textContent = prepay.docNo + " · 预付 " + prepay.amount + " " + prepay.currency;
-        const settle = (workspace.settles || []).find((row) => row.prepayId === prepay.id);
-        const refund = (workspace.refunds || []).find((row) => row.prepayId === prepay.id);
+        const settle = (workspace.settles || []).find((row) => row.prepayId === prepay.id && row.status !== "reset");
+        const refund = (workspace.refunds || []).find((row) => row.prepayId === prepay.id && row.status !== "rejected");
         const meta = document.createElement("div");
         meta.className = "meta";
         meta.textContent = "预付 · " + statusLabel(prepay.status);
@@ -1323,7 +1374,10 @@
         const financeDone = prepay.financeGate === "skipped" || prepay.financeGate === "approved";
         const ceoDone = prepay.ceoGate === "skipped" || prepay.ceoGate === "approved";
         const readyPay = financeDone && ceoDone && ["dept_approved", "finance_cosigned", "ceo_approved"].indexOf(prepay.status) >= 0;
-        if (readyPay && hasRole("finance")) actions.append(button("批准预付", "prepay-pay-approve", prepay.id));
+        if (readyPay && hasRole("finance")) {
+          actions.append(button("批准预付", "prepay-pay-approve", prepay.id));
+          actions.append(button("退回预付", "prepay-payment-reject", prepay.id, "danger"));
+        }
         if (prepay.status === "finance_payment_approved" && hasRole("cashier")) {
           const bank = document.createElement("input");
           bank.placeholder = "银行回单号";
@@ -1331,6 +1385,7 @@
           bank.dataset.field = "prepay-bank";
           bank.dataset.id = prepay.id;
           actions.append(bank, button("付预付款", "prepay-pay", prepay.id));
+          actions.append(button("出纳退回", "prepay-pay-reject", prepay.id, "danger"));
         }
         if (prepay.status === "paid" && hasRole("finance")) {
           const voucher = document.createElement("input");
@@ -1341,8 +1396,17 @@
           actions.append(voucher, button("记预付账款", "prepay-accrue", prepay.id));
         }
         if (prepay.status === "awaiting_delivery" && hasRole("finance")) {
+          actions.append(button("撤销记账", "prepay-accrue-undo", prepay.id, "ghost"));
+        }
+        if (prepay.status === "awaiting_delivery" && hasRole("finance")) {
           const linked = workspace.pos.find((row) => row.id === prepay.poId);
           if (linked && linked.status === "matched") actions.append(button("核销预付", "prepay-settle", prepay.id));
+        }
+        if (
+          (prepay.status === "settling" || prepay.status === "settled_equal" || prepay.status === "settled_with_balance") &&
+          hasRole("finance")
+        ) {
+          actions.append(button("撤销核销", "prepay-settle-undo", prepay.id, "ghost"));
         }
         if (prepay.status === "settling" && settle && settle.dp2Result === "over" && !refund && hasRole("admin")) {
           actions.append(button("申请退款", "prepay-refund", prepay.id));
@@ -1355,7 +1419,10 @@
           reason.dataset.id = prepay.id;
           actions.append(reason, button("挂账", "prepay-suspense", prepay.id));
         }
-        if (refund && refund.status === "requested" && hasRole("finance")) actions.append(button("批准退款", "prepay-refund-approve", prepay.id));
+        if (refund && refund.status === "requested" && hasRole("finance")) {
+          actions.append(button("批准退款", "prepay-refund-approve", prepay.id));
+          actions.append(button("退回退款", "prepay-refund-reject", prepay.id, "danger"));
+        }
         if (refund && refund.status === "finance_approved" && refund.mode === "refund" && hasRole("cashier")) {
           const bank = document.createElement("input");
           bank.placeholder = "退款回单号";
@@ -1363,9 +1430,11 @@
           bank.dataset.field = "refund-bank";
           bank.dataset.id = prepay.id;
           actions.append(bank, button("执行退款", "prepay-refund-exec", prepay.id));
+          actions.append(button("退回退款", "prepay-refund-exec-reject", prepay.id, "danger"));
         }
         if (refund && refund.status === "finance_approved" && refund.mode === "suspense" && hasRole("finance")) {
           actions.append(button("确认挂账", "prepay-refund-exec", prepay.id));
+          actions.append(button("退回挂账", "prepay-refund-exec-reject", prepay.id, "danger"));
         }
         if (prepay.status === "awaiting_delivery" && hasRole("finance")) {
           actions.append(button("运行超期清单", "overdue-scan", prepay.id));
@@ -1389,7 +1458,7 @@
         if (prepay.status === "chasing" && hasRole("admin")) {
           actions.append(button("申请追索", "prepay-reclaim", prepay.id));
         }
-        const reclaim = (workspace.reclaims || []).find((row) => row.prepayId === prepay.id);
+        const reclaim = (workspace.reclaims || []).find((row) => row.prepayId === prepay.id && row.status !== "rejected");
         if (reclaim && reclaim.status === "requested" && hasRole("cashier")) {
           const bank = document.createElement("input");
           bank.placeholder = "收款回单号";
@@ -1408,6 +1477,7 @@
           reason.dataset.field = "reclaim-reason";
           reason.dataset.id = prepay.id;
           actions.append(reason, button("挂纠纷", "prepay-reclaim-dispute", prepay.id));
+          actions.append(button("退回追索", "prepay-reclaim-reject", prepay.id, "danger"));
         }
         block.append(title, meta);
         appendRejectReason(block, prepay);
@@ -1432,6 +1502,9 @@
         meta.textContent = "付款 · " + statusLabel(pay.status);
         const actions = document.createElement("div");
         actions.className = "row";
+        if (pay.status === "submitted" && me && me.id === pay.requestedBy) {
+          actions.append(button("撤回申请", "pay-withdraw", pay.id, "ghost"));
+        }
         if (pay.status === "submitted" && hasRole("finance")) {
           actions.append(button("批准付款", "pay-approve", pay.id));
           actions.append(button("驳回", "pay-finance-reject", pay.id, "danger"));
@@ -1447,6 +1520,7 @@
           bank.dataset.field = "bank";
           bank.dataset.id = pay.id;
           actions.append(bank, button("出纳付款", "pay", pay.id));
+          actions.append(button("出纳退回", "pay-cashier-reject", pay.id, "danger"));
         }
         block.append(title, meta);
         appendRejectReason(block, pay);
@@ -1538,6 +1612,7 @@
         }
         if (expense.status === "ticket_checked" && expense.financeGate === "required" && hasRole("finance")) {
           actions.append(button("超额加签", "exp-cosign", expense.id));
+          actions.append(button("加签退回", "exp-cosign-reject", expense.id, "danger"));
         }
         if (expense.status === "finance_cosigned" && expense.ceoGate === "required" && hasRole("ceo")) {
           actions.append(button("总经理加签", "exp-ceo", expense.id));
@@ -1550,6 +1625,7 @@
           bank.dataset.field = "exp-bank";
           bank.dataset.id = expense.id;
           actions.append(bank, button("打款给员工", "exp-pay", expense.id));
+          actions.append(button("出纳退回", "exp-pay-reject", expense.id, "danger"));
         }
         block.append(title, meta);
         appendRejectReason(block, expense);
@@ -1730,11 +1806,21 @@
       return null;
     }
 
+    function liveFormalInvoice(poId) {
+      const invoices = workspace && Array.isArray(workspace.invoices) ? workspace.invoices : [];
+      for (const invoice of invoices) {
+        if (!invoice || invoice.poId !== poId) continue;
+        if (invoice.kind === "formal" && invoice.status !== "cancelled") return invoice;
+      }
+      return null;
+    }
+
     function invoiceNotes(poId) {
       const bits = [];
       const invoices = workspace && Array.isArray(workspace.invoices) ? workspace.invoices : [];
       for (const invoice of invoices) {
         if (!invoice || invoice.poId !== poId || !invoice.invoiceNo) continue;
+        if (invoice.status === "cancelled") continue;
         bits.push((invoice.kind === "proforma" ? "形式发票 " : "发票 ") + invoice.invoiceNo);
       }
       return bits;
@@ -3478,8 +3564,23 @@
             }),
           });
         }
-        if (act === "receive") await api("/api/po/" + id + "/receive", { method: "POST", body: JSON.stringify({ result: "accepted" }) });
-        if (act === "receive-batch") await api("/api/po/" + id + "/receive-batch", { method: "POST", body: JSON.stringify({ result: "accepted" }) });
+        if (act === "receive") {
+          const result = fieldValue("receive-result", id) || "accepted";
+          const note = fieldValue("receive-note", id);
+          await api("/api/po/" + id + "/receive", {
+            method: "POST",
+            body: JSON.stringify({ result, comment: note }),
+          });
+        }
+        if (act === "receive-batch") {
+          await api("/api/po/" + id + "/receive-batch", {
+            method: "POST",
+            body: JSON.stringify({
+              result: fieldValue("receive-batch-result", id) || "accepted",
+              comment: fieldValue("receive-batch-note", id),
+            }),
+          });
+        }
         if (act === "pr-cancel") await api("/api/pr/" + id + "/cancel", { method: "POST", body: "{}" });
         if (act === "po-cancel") await api("/api/po/" + id + "/cancel", { method: "POST", body: "{}" });
         if (act === "po-close") await api("/api/po/" + id + "/close", { method: "POST", body: "{}" });

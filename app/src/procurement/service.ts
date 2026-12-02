@@ -613,6 +613,53 @@ export class ProcurementService {
     return clone(pr);
   }
 
+  /** ①-6 前退回比价：已选完价但还没下单，行政可以退回去重选供应商。 */
+  returnPrToSourcing(actorId: string, prId: string, comment?: string): PurchaseRequisition {
+    const actor = this.requireUser(actorId);
+    const pr = this.pr(prId);
+    this.requireRole(actor, "admin");
+    this.assertStatus(pr.status, "ready_for_po", "请购");
+    const reason = this.rejectReasonText(comment);
+    pr.status = "sourcing";
+    pr.updatedAt = this.now();
+    this.audit({
+      entity: "PR",
+      entityId: pr.id,
+      fromStatus: "ready_for_po",
+      toStatus: "sourcing",
+      actorId: actor.id,
+      comment: this.note("①-5 退回比价，可重新比价或免比价", reason),
+      skipped: false,
+    });
+    return clone(pr);
+  }
+
+  /** ①-5 退回申请人：比价阶段认为需求要改，退回后申请人可改单再交。 */
+  returnPrToApplicant(actorId: string, prId: string, comment?: string): PurchaseRequisition {
+    const actor = this.requireUser(actorId);
+    const pr = this.pr(prId);
+    this.requireRole(actor, "admin");
+    if (pr.status !== "sourcing" && pr.status !== "ready_for_po") {
+      this.fail("INVALID_STATE", `请购状态是 ${pr.status}，不能从比价退回申请人`, 409);
+    }
+    const reason = this.rejectReasonText(comment);
+    const from = pr.status;
+    this.releaseSoft(actor, pr, "pr_rejected");
+    pr.status = "rejected";
+    pr.rejectReason = reason;
+    pr.updatedAt = this.now();
+    this.audit({
+      entity: "PR",
+      entityId: pr.id,
+      fromStatus: from,
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note("①-5 退回申请人；释放软占用", reason),
+      skipped: false,
+    });
+    return clone(pr);
+  }
+
   approveFinance(actorId: string, prId: string, comment?: string): PurchaseRequisition {
     const actor = this.requireUser(actorId);
     const pr = this.pr(prId);
@@ -805,6 +852,7 @@ export class ProcurementService {
       dispositionDone: false,
       erpInboundRefs: [],
       reserveStatus: "hard",
+      rejectReason: null,
       createdAt: now,
       updatedAt: now,
       createdBy: actor.id,
@@ -853,7 +901,7 @@ export class ProcurementService {
     if (po.status !== "awaiting_receipt" && po.status !== "awaiting_prepay") {
       this.fail("INVALID_STATE", "只有尚未收货、尚未付款的采购单可以取消", 409);
     }
-    if (this.store.grnsByPo(po.id).length > 0) this.fail("INVALID_STATE", "已有收货记录，不能取消采购单", 409);
+    if (this.confirmedGrns(po).length > 0) this.fail("INVALID_STATE", "已有确认收货，不能取消采购单", 409);
     if (this.livePrepay(po.id)) this.fail("PREPAY_OPEN", "已有预付申请，不能取消采购单", 409);
     this.releaseHard(actor, po, "po_cancelled");
     const from = po.status;
@@ -871,6 +919,63 @@ export class ProcurementService {
     return clone(po);
   }
 
+  /**
+   * ①-6 退回：尚未收货、未挂预付时，撤掉采购单并把请购退回待下单。
+   * 与取消的区别是请购会重开软占用，可以改供应商或条款后重新下单。
+   */
+  returnPo(actorId: string, poId: string, comment?: string): PurchaseOrder {
+    const actor = this.requireUser(actorId);
+    const po = this.po(poId);
+    this.requireRole(actor, "admin");
+    if (po.status !== "awaiting_receipt" && po.status !== "awaiting_prepay") {
+      this.fail("INVALID_STATE", "只有尚未收货、尚未付款的采购单可以退回", 409);
+    }
+    if (this.confirmedGrns(po).length > 0) this.fail("INVALID_STATE", "已有确认收货，不能退回采购单；请先走验退或售后", 409);
+    if (this.livePrepay(po.id)) this.fail("PREPAY_OPEN", "已有预付申请，先取消或退回预付", 409);
+    const reason = this.rejectReasonText(comment);
+    const pr = this.pr(po.prId);
+    const from = po.status;
+    this.releaseHard(actor, po, "po_returned");
+    po.status = "cancelled";
+    po.rejectReason = reason;
+    po.updatedAt = this.now();
+    this.audit({
+      entity: "PO",
+      entityId: po.id,
+      fromStatus: from,
+      toStatus: "cancelled",
+      actorId: actor.id,
+      comment: this.note("①-6 退回：采购单作废，释放硬占用", reason),
+      skipped: false,
+    });
+    if (pr.status === "closed_converted") {
+      const prFrom = pr.status;
+      this.openHold(actor, {
+        budgetId: pr.budgetId,
+        companyCode: pr.companyCode,
+        currency: pr.currency,
+        amount: pr.amount,
+        kind: "soft",
+        sourceEntity: "PR",
+        sourceId: pr.id,
+        linkedPrId: pr.id,
+      });
+      pr.status = "ready_for_po";
+      pr.reserveStatus = "soft";
+      pr.updatedAt = po.updatedAt;
+      this.audit({
+        entity: "PR",
+        entityId: pr.id,
+        fromStatus: prFrom,
+        toStatus: "ready_for_po",
+        actorId: actor.id,
+        comment: "采购单退回，请购回到待下单；重新占用软预算",
+        skipped: false,
+      });
+    }
+    return clone(po);
+  }
+
   closePaidPo(actorId: string, poId: string): PurchaseOrder {
     const actor = this.requireUser(actorId);
     const po = this.po(poId);
@@ -883,7 +988,7 @@ export class ProcurementService {
   receive(
     actorId: string,
     poId: string,
-    input: { result: string; qtyReceived?: number },
+    input: { result: string; qtyReceived?: number; comment?: string },
   ): Grn {
     const actor = this.requireUser(actorId);
     const po = this.po(poId);
@@ -897,11 +1002,14 @@ export class ProcurementService {
     const qty = this.qtyOrRemaining(po, input.qtyReceived);
     const result = this.receiptResult(input.result);
     if (result !== "rejected") this.readThreshold(po.currency, "capex");
-    return this.confirmNewGrn(actor, po, qty, result, null);
+    const note = result === "rejected"
+      ? this.note("①-7 验收不合格", this.rejectReasonText(input.comment))
+      : this.note(result === "concession" ? "①-7 让步接收" : "①-7 验收合格", input.comment);
+    return this.confirmNewGrn(actor, po, qty, result, null, note);
   }
 
   /** Q7。低值易耗一次收完未收数量。仍是①-7，不是第三条路径。 */
-  receiveBatch(actorId: string, poId: string, input: { result: string }): Grn {
+  receiveBatch(actorId: string, poId: string, input: { result: string; comment?: string }): Grn {
     const actor = this.requireUser(actorId);
     const po = this.po(poId);
     const pr = this.pr(po.prId);
@@ -918,7 +1026,10 @@ export class ProcurementService {
     const result = this.receiptResult(input.result);
     if (result !== "rejected") this.readThreshold(po.currency, "capex");
     const qty = this.qtyOrRemaining(po, undefined);
-    return this.confirmNewGrn(actor, po, qty, result, null, `①-7 低值批量收货，结果 ${result}`);
+    const note = result === "rejected"
+      ? this.note("①-7 低值批量收货不合格", this.rejectReasonText(input.comment))
+      : this.note(result === "concession" ? "①-7 低值批量收货让步接收" : "①-7 低值批量收货合格", input.comment);
+    return this.confirmNewGrn(actor, po, qty, result, null, note);
   }
 
   openProxyReceipt(actorId: string, poId: string, input: { qtyReceived?: number }): Grn {
@@ -1155,6 +1266,47 @@ export class ProcurementService {
     return clone(card);
   }
 
+  /**
+   * ①-8 撤销去向：还没登记正式发票时，行政可以撤销建卡或费用化，重新判定。
+   * 已建的资产卡改为停用留档，不删记录。
+   */
+  undoDisposition(actorId: string, poId: string, comment?: string): PurchaseOrder {
+    const actor = this.requireUser(actorId);
+    this.requireRole(actor, "admin");
+    const po = this.po(poId);
+    this.assertStatus(po.status, "fully_received", "采购单");
+    if (!po.dispositionDone) this.fail("INVALID_STATE", "还没有做去向，无需撤销", 409);
+    if (this.store.invoiceByPo(po.id)) this.fail("INVALID_STATE", "已登记正式发票，先作废发票", 409);
+    if (this.store.matchByPo(po.id)) this.fail("INVALID_STATE", "已三单匹配，先撤销匹配", 409);
+    const reason = this.rejectReasonText(comment);
+    const card = [...this.store.assets.values()].find((row) => row.poId === po.id && row.status !== "retired");
+    if (card) {
+      card.status = "retired";
+      card.updatedAt = this.now();
+      this.audit({
+        entity: "ASSET",
+        entityId: card.id,
+        fromStatus: "active",
+        toStatus: "retired",
+        actorId: actor.id,
+        comment: this.note("①-8 撤销建卡，资产卡停用留档", reason),
+        skipped: false,
+      });
+    }
+    po.dispositionDone = false;
+    po.updatedAt = this.now();
+    this.audit({
+      entity: "PO",
+      entityId: po.id,
+      fromStatus: po.status,
+      toStatus: po.status,
+      actorId: actor.id,
+      comment: this.note(po.disposition === "asset" ? "①-8a 撤销固定资产建卡" : "①-8b 撤销费用化", reason),
+      skipped: false,
+    });
+    return clone(po);
+  }
+
   registerInvoice(
     actorId: string,
     input: { poId: string; invoiceNo: string; invoiceType: string; amount: string; tax: string },
@@ -1197,6 +1349,8 @@ export class ProcurementService {
       amount,
       tax: formatStored(input.tax),
       poId: po.id,
+      status: "registered",
+      cancelReason: null,
       createdBy: actor.id,
       createdAt: now,
     };
@@ -1255,6 +1409,8 @@ export class ProcurementService {
       prepayAmount,
       matchResult: "matched",
       matchedBy: actor.id,
+      status: "matched",
+      resetReason: null,
       createdAt: now,
     };
     this.store.matches.set(match.id, match);
@@ -1279,6 +1435,68 @@ export class ProcurementService {
       toStatus: "matched",
       actorId: actor.id,
       comment: "采购单进入已匹配",
+      skipped: false,
+    });
+    return clone(match);
+  }
+
+  /** ①-9 作废发票：未匹配前财务可以作废重登，发票号释放。 */
+  cancelInvoice(actorId: string, invoiceId: string, comment?: string): InvoiceRegister {
+    const actor = this.requireUser(actorId);
+    const invoice = this.store.invoices.get(invoiceId);
+    if (!invoice) this.fail("NOT_FOUND", "发票不存在", 404);
+    this.requireRole(actor, "finance");
+    if (invoice.kind !== "formal") this.fail("INVALID_STATE", "形式发票随预付处理，不在这里作废", 409);
+    if (invoice.status === "cancelled") this.fail("INVALID_STATE", "发票已作废", 409);
+    const reason = this.rejectReasonText(comment);
+    const po = this.po(invoice.poId);
+    if (this.store.matchByPo(po.id)) this.fail("INVALID_STATE", "已三单匹配，先撤销匹配再作废发票", 409);
+    invoice.status = "cancelled";
+    invoice.cancelReason = reason;
+    this.audit({
+      entity: "INV",
+      entityId: invoice.id,
+      fromStatus: "registered",
+      toStatus: "cancelled",
+      actorId: actor.id,
+      comment: this.note("①-9 发票作废，可重新登记", reason),
+      skipped: false,
+    });
+    return clone(invoice);
+  }
+
+  /** ①-10 撤销匹配：还没发起付款时，财务可以把采购单退回已验收，改发票再匹配。 */
+  resetMatch(actorId: string, poId: string, comment?: string): MatchSheet {
+    const actor = this.requireUser(actorId);
+    const po = this.po(poId);
+    this.requireRole(actor, "finance");
+    this.assertStatus(po.status, "matched", "采购单");
+    const reason = this.rejectReasonText(comment);
+    if (this.store.activePaymentByPo(po.id)) {
+      this.fail("INVALID_STATE", "已发起付款，先撤回或驳回付款申请", 409);
+    }
+    const match = this.store.matchByPo(po.id);
+    if (!match) this.fail("NOT_FOUND", "采购单没有可撤销的匹配", 404);
+    match.status = "reset";
+    match.resetReason = reason;
+    po.status = "fully_received";
+    po.updatedAt = this.now();
+    this.audit({
+      entity: "MATCH",
+      entityId: match.id,
+      fromStatus: "matched",
+      toStatus: "reset",
+      actorId: actor.id,
+      comment: this.note("①-10 撤销三单匹配", reason),
+      skipped: false,
+    });
+    this.audit({
+      entity: "PO",
+      entityId: po.id,
+      fromStatus: "matched",
+      toStatus: "fully_received",
+      actorId: actor.id,
+      comment: "撤销匹配，采购单回到已验收",
       skipped: false,
     });
     return clone(match);
@@ -1497,6 +1715,29 @@ export class ProcurementService {
       skipped: false,
     });
     return clone(payment);
+  }
+
+  /** ①-11 撤回付款申请：尚未财务批准时，申请人可以自己撤回。 */
+  withdrawPayment(actorId: string, paymentId: string, comment?: string): Payment {
+    const actor = this.requireUser(actorId);
+    const payment = this.payment(paymentId);
+    if (actor.id !== payment.requestedBy) this.fail("FORBIDDEN_ROLE", "只有发起人可以撤回付款申请", 403);
+    this.assertStatus(payment.status, "submitted", "付款");
+    const reason = (comment ?? "").trim() || "申请人撤回付款申请";
+    if (reason.length > 200) this.fail("INVALID_INPUT", "理由过长");
+    return this.rejectPaymentToMatched(actor, payment, "①-11 撤回付款申请", reason);
+  }
+
+  /** ①-13 出纳退回：账号或回单信息不对，退回发起人改完再走一遍。 */
+  rejectPaymentByCashier(actorId: string, paymentId: string, comment?: string): Payment {
+    const actor = this.requireUser(actorId);
+    const payment = this.payment(paymentId);
+    this.requireRole(actor, "cashier");
+    if (payment.status !== "finance_approved" && payment.status !== "ceo_approved") {
+      this.fail("INVALID_STATE", `付款状态是 ${payment.status}，不能退回`, 409);
+    }
+    const reason = this.rejectReasonText(comment);
+    return this.rejectPaymentToMatched(actor, payment, "①-13 出纳退回付款", reason);
   }
 
   pay(actorId: string, paymentId: string, bankRef: string): Payment {
@@ -1964,6 +2205,57 @@ export class ProcurementService {
     return clone(prepay);
   }
 
+  /** ①-P5 财务退回：加签/总经理通过后、付款批准前可以退回申请人。 */
+  rejectPrepayPayment(actorId: string, prepayId: string, comment?: string): PrepayRequest {
+    const actor = this.requireUser(actorId);
+    const prepay = this.prepay(prepayId);
+    this.requireRole(actor, "finance");
+    if (
+      prepay.status !== "dept_approved" &&
+      prepay.status !== "finance_cosigned" &&
+      prepay.status !== "ceo_approved"
+    ) {
+      this.fail("INVALID_STATE", `预付状态是 ${prepay.status}，不能退回`, 409);
+    }
+    const reason = this.rejectReasonText(comment);
+    const from = prepay.status;
+    prepay.rejectReason = reason;
+    prepay.status = "rejected";
+    prepay.updatedAt = this.now();
+    this.audit({
+      entity: "PREPAY",
+      entityId: prepay.id,
+      fromStatus: from,
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note("①-P5 财务退回预付", reason),
+      skipped: false,
+    });
+    return clone(prepay);
+  }
+
+  /** ①-P6 出纳退回：付款信息有误，退回后重新提交预付。 */
+  rejectPrepayPay(actorId: string, prepayId: string, comment?: string): PrepayRequest {
+    const actor = this.requireUser(actorId);
+    const prepay = this.prepay(prepayId);
+    this.requireRole(actor, "cashier");
+    this.assertStatus(prepay.status, "finance_payment_approved", "预付");
+    const reason = this.rejectReasonText(comment);
+    prepay.rejectReason = reason;
+    prepay.status = "rejected";
+    prepay.updatedAt = this.now();
+    this.audit({
+      entity: "PREPAY",
+      entityId: prepay.id,
+      fromStatus: "finance_payment_approved",
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note("①-P6 出纳退回预付", reason),
+      skipped: false,
+    });
+    return clone(prepay);
+  }
+
   accruePrepay(actorId: string, prepayId: string, voucherRef: string): PrepayRequest {
     const actor = this.requireUser(actorId);
     const prepay = this.prepay(prepayId);
@@ -2011,6 +2303,52 @@ export class ProcurementService {
     return clone(prepay);
   }
 
+  /** ①-P7 撤销记账：凭证号写错且还没到货核销时，财务可以退回已付状态重记。 */
+  undoPrepayAccrual(actorId: string, prepayId: string, comment?: string): PrepayRequest {
+    const actor = this.requireUser(actorId);
+    this.requireRole(actor, "finance");
+    const prepay = this.prepay(prepayId);
+    this.assertStatus(prepay.status, "awaiting_delivery", "预付");
+    const reason = this.rejectReasonText(comment);
+    if (this.store.settleByPrepay(prepay.id)) this.fail("INVALID_STATE", "已核销，请先撤销核销", 409);
+    if (this.store.reclaimByPrepay(prepay.id)) this.fail("INVALID_STATE", "已发起追索，不能撤销记账", 409);
+    const po = this.po(prepay.poId);
+    if (po.status !== "awaiting_receipt") {
+      this.fail("INVALID_STATE", "采购单已开始收货或后续流程，不能撤销记账", 409);
+    }
+    if (this.confirmedGrns(po).length > 0 || this.store.grnsByPo(po.id).length > 0) {
+      this.fail("INVALID_STATE", "已有收货记录，不能撤销记账", 409);
+    }
+    const from = prepay.status;
+    prepay.accrualBy = null;
+    prepay.accrualVoucherRef = null;
+    prepay.overdueFlag = false;
+    prepay.status = "paid";
+    prepay.updatedAt = this.now();
+    const poFrom = po.status;
+    po.status = "awaiting_prepay";
+    po.updatedAt = prepay.updatedAt;
+    this.audit({
+      entity: "PREPAY",
+      entityId: prepay.id,
+      fromStatus: from,
+      toStatus: "paid",
+      actorId: actor.id,
+      comment: this.note("①-P7 撤销预付记账，回到已付款重记", reason),
+      skipped: false,
+    });
+    this.audit({
+      entity: "PO",
+      entityId: po.id,
+      fromStatus: poFrom,
+      toStatus: "awaiting_prepay",
+      actorId: actor.id,
+      comment: "预付记账被撤销，采购单回到待预付",
+      skipped: false,
+    });
+    return clone(prepay);
+  }
+
   settlePrepay(actorId: string, prepayId: string): PrepayRequest {
     const actor = this.requireUser(actorId);
     const prepay = this.prepay(prepayId);
@@ -2037,6 +2375,8 @@ export class ProcurementService {
       dp2Result: result,
       tailPayId: null,
       refundId: null,
+      status: "active",
+      resetReason: null,
       createdAt: now,
       createdBy: actor.id,
     };
@@ -2085,6 +2425,80 @@ export class ProcurementService {
         skipped: false,
       });
     }
+    return clone(prepay);
+  }
+
+  /**
+   * ①-P8 撤销核销：还没退溢付、还没付尾款时，财务可以撤销，预付回到待到货重做。
+   * 相等档已关闭采购单的，一并把采购单退回已匹配并重开硬占用。
+   */
+  undoSettlePrepay(actorId: string, prepayId: string, comment?: string): PrepayRequest {
+    const actor = this.requireUser(actorId);
+    this.requireRole(actor, "finance");
+    const prepay = this.prepay(prepayId);
+    if (prepay.status !== "settling" && prepay.status !== "settled_equal" && prepay.status !== "settled_with_balance") {
+      this.fail("INVALID_STATE", `预付状态是 ${prepay.status}，不能撤销核销`, 409);
+    }
+    const settle = this.store.settleByPrepay(prepay.id);
+    if (!settle) this.fail("NOT_FOUND", "预付没有可撤销的核销", 404);
+    if (settle.refundId) this.fail("INVALID_STATE", "溢付处理已发起，先退回或作废退款", 409);
+    if (settle.tailPayId) this.fail("INVALID_STATE", "尾款已发起，先撤回付款申请", 409);
+    const po = this.po(prepay.poId);
+    if (po.status !== "matched" && po.status !== "closed") {
+      this.fail("INVALID_STATE", "采购单已进入付款或收尾，不能撤销核销", 409);
+    }
+    const reason = this.rejectReasonText(comment);
+    const from = prepay.status;
+    const poFrom = po.status;
+    settle.status = "reset";
+    settle.resetReason = reason;
+    prepay.status = "awaiting_delivery";
+    prepay.updatedAt = this.now();
+    if (poFrom === "closed") {
+      this.openHold(actor, {
+        budgetId: this.pr(po.prId).budgetId,
+        companyCode: po.companyCode,
+        currency: po.currency,
+        amount: po.amount,
+        kind: "hard",
+        sourceEntity: "PO",
+        sourceId: po.id,
+        linkedPrId: po.prId,
+      });
+      po.reserveStatus = "hard";
+      po.status = "matched";
+      po.updatedAt = prepay.updatedAt;
+      const pr = this.pr(po.prId);
+      pr.reserveStatus = "hard";
+      pr.updatedAt = po.updatedAt;
+      this.audit({
+        entity: "PO",
+        entityId: po.id,
+        fromStatus: poFrom,
+        toStatus: "matched",
+        actorId: actor.id,
+        comment: "撤销预付核销，采购单退回已匹配并重开硬占用",
+        skipped: false,
+      });
+    }
+    this.audit({
+      entity: "SETTLE",
+      entityId: settle.id,
+      fromStatus: "active",
+      toStatus: "reset",
+      actorId: actor.id,
+      comment: this.note("①-P8 撤销核销", reason),
+      skipped: false,
+    });
+    this.audit({
+      entity: "PREPAY",
+      entityId: prepay.id,
+      fromStatus: from,
+      toStatus: "awaiting_delivery",
+      actorId: actor.id,
+      comment: this.note("撤销核销，回到待到货", reason),
+      skipped: false,
+    });
     return clone(prepay);
   }
 
@@ -2171,6 +2585,62 @@ export class ProcurementService {
       toStatus: "finance_approved",
       actorId: actor.id,
       comment: "①-P10 财务批准退款",
+      skipped: false,
+    });
+    return clone(refund);
+  }
+
+  /** ①-P10 财务退回退款申请：金额或方式有误，退回后行政可重新发起。 */
+  rejectPrepayRefund(actorId: string, prepayId: string, comment?: string): PrepayRefund {
+    const actor = this.requireUser(actorId);
+    const refund = this.refundOf(prepayId);
+    this.requireRole(actor, "finance");
+    if (refund.mode !== "refund") this.fail("INVALID_STATE", "挂账不经审批，不能退回", 409);
+    this.assertStatus(refund.status, "requested", "退款");
+    if (actor.id === refund.requestedBy) {
+      this.fail("REFUND_SELF_APPROVAL", "退款申请人不得退回自己的退款", 409);
+    }
+    const reason = this.rejectReasonText(comment);
+    refund.status = "rejected";
+    refund.updatedAt = this.now();
+    const settle = this.store.settles.get(refund.settleId);
+    if (settle) settle.refundId = null;
+    this.audit({
+      entity: "REFUND",
+      entityId: refund.id,
+      fromStatus: "requested",
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note("①-P10 财务退回退款申请", reason),
+      skipped: false,
+    });
+    return clone(refund);
+  }
+
+  /** ①-P10 执行前退回：退款信息不对，退回后重新发起。 */
+  rejectPrepayRefundExecution(actorId: string, prepayId: string, comment?: string): PrepayRefund {
+    const actor = this.requireUser(actorId);
+    const refund = this.refundOf(prepayId);
+    if (refund.status !== "finance_approved") {
+      this.fail("INVALID_STATE", "退款不在待执行状态", 409);
+    }
+    this.requireRole(actor, refund.mode === "refund" ? "cashier" : "finance");
+    if (refund.mode === "refund" && actor.id === refund.financeApproverId) {
+      this.fail("REFUND_EXECUTOR_CONFLICT", "退款审批人不得退回或执行同一笔退款", 409);
+    }
+    const reason = this.rejectReasonText(comment);
+    const from = refund.status;
+    refund.status = "rejected";
+    refund.updatedAt = this.now();
+    const settle = this.store.settles.get(refund.settleId);
+    if (settle) settle.refundId = null;
+    this.audit({
+      entity: "REFUND",
+      entityId: refund.id,
+      fromStatus: from,
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note(refund.mode === "refund" ? "①-P10 出纳退回退款执行" : "①-P10 财务退回挂账确认", reason),
       skipped: false,
     });
     return clone(refund);
@@ -2380,6 +2850,43 @@ export class ProcurementService {
       toStatus: "reclaim_requested",
       actorId: actor.id,
       comment: "①-E3 追索启动",
+      skipped: false,
+    });
+    return clone(reclaim);
+  }
+
+  /** ①-E3 出纳退回追索申请：信息不全，退回后预付回到跟催中。 */
+  rejectPrepayReclaim(actorId: string, prepayId: string, comment?: string): PrepayReclaim {
+    const actor = this.requireUser(actorId);
+    this.requireRole(actor, "cashier");
+    const prepay = this.prepay(prepayId);
+    const reclaim = this.reclaimOf(prepay.id);
+    this.assertStatus(prepay.status, "reclaim_requested", "预付");
+    this.assertStatus(reclaim.status, "requested", "追索");
+    if (actor.id === reclaim.requestedBy) {
+      this.fail("RECLAIM_EXECUTOR_CONFLICT", "追索申请人不得退回自己的追索", 409);
+    }
+    const reason = this.rejectReasonText(comment);
+    reclaim.status = "rejected";
+    reclaim.updatedAt = this.now();
+    prepay.status = "chasing";
+    prepay.updatedAt = reclaim.updatedAt;
+    this.audit({
+      entity: "RECLAIM",
+      entityId: reclaim.id,
+      fromStatus: "requested",
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note("①-E3 出纳退回追索申请", reason),
+      skipped: false,
+    });
+    this.audit({
+      entity: "PREPAY",
+      entityId: prepay.id,
+      fromStatus: "reclaim_requested",
+      toStatus: "chasing",
+      actorId: actor.id,
+      comment: "追索被退回，预付回到跟催中",
       skipped: false,
     });
     return clone(reclaim);
@@ -3011,6 +3518,37 @@ export class ProcurementService {
     return clone(expense);
   }
 
+  /** ②-7 财务退回加签：票面或金额有问题，退回申请人改单，事前申请恢复可用。 */
+  rejectExpenseCosign(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
+    const actor = this.requireUser(actorId);
+    const expense = this.expense(expenseId);
+    this.assertStatus(expense.status, "ticket_checked", "报销");
+    if (expense.financeGate !== "required") this.fail("INVALID_STATE", "当前报销不需要财务加签", 409);
+    this.requireRole(actor, "finance");
+    const reason = this.rejectReasonText(comment);
+    expense.rejectReason = reason;
+    expense.financeCosignerId = null;
+    expense.ceoApproverId = null;
+    expense.financeGate = "pending";
+    expense.ceoGate = "pending";
+    expense.status = "rejected";
+    expense.updatedAt = this.now();
+    const pre = this.store.pres.get(expense.preApprovalId);
+    if (pre && pre.consumedByExpenseId === expense.id) {
+      this.releasePre(pre, actor, "报销被加签退回，事前申请恢复为已批准");
+    }
+    this.audit({
+      entity: "EXP",
+      entityId: expense.id,
+      fromStatus: "ticket_checked",
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note("②-7 财务退回加签", reason),
+      skipped: false,
+    });
+    return clone(expense);
+  }
+
   /** ②-7 财务加签后达总经理档，由总经理批准。 */
   approveExpenseCeo(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
     const actor = this.requireUser(actorId);
@@ -3057,6 +3595,33 @@ export class ProcurementService {
       toStatus: "rejected",
       actorId: actor.id,
       comment: this.note("②-7 总经理驳回", reason),
+      skipped: false,
+    });
+    return clone(expense);
+  }
+
+  /** ②-8 出纳退回：收款账户或票据有问题，退回申请人，事前申请恢复可用。 */
+  rejectExpensePay(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
+    const actor = this.requireUser(actorId);
+    const expense = this.expense(expenseId);
+    this.requireRole(actor, "cashier");
+    this.assertStatus(expense.status, "payment_approved", "报销");
+    const reason = this.rejectReasonText(comment);
+    expense.rejectReason = reason;
+    expense.payerId = null;
+    expense.status = "rejected";
+    expense.updatedAt = this.now();
+    const pre = this.store.pres.get(expense.preApprovalId);
+    if (pre && pre.consumedByExpenseId === expense.id) {
+      this.releasePre(pre, actor, "报销被出纳退回，事前申请恢复为已批准");
+    }
+    this.audit({
+      entity: "EXP",
+      entityId: expense.id,
+      fromStatus: "payment_approved",
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note("②-8 出纳退回报销", reason),
       skipped: false,
     });
     return clone(expense);
@@ -3661,6 +4226,8 @@ export class ProcurementService {
       amount,
       tax,
       poId: po.id,
+      status: "registered",
+      cancelReason: null,
       createdBy: actor.id,
       createdAt: now,
     };
@@ -3679,7 +4246,9 @@ export class ProcurementService {
 
   private assertInvoiceNoFree(invoiceNo: string): void {
     for (const existing of this.store.invoices.values()) {
-      if (existing.invoiceNo === invoiceNo) this.fail("DUPLICATE_INVOICE", "发票号码已存在", 409);
+      if (existing.invoiceNo === invoiceNo && existing.status !== "cancelled") {
+        this.fail("DUPLICATE_INVOICE", "发票号码已存在", 409);
+      }
     }
   }
 
@@ -4424,7 +4993,7 @@ export class ProcurementService {
     });
   }
 
-  private releaseHard(actor: User, po: PurchaseOrder, reason: "po_cancelled" | "po_closed"): void {
+  private releaseHard(actor: User, po: PurchaseOrder, reason: "po_cancelled" | "po_closed" | "po_returned"): void {
     const hold = this.openHoldOf("PO", po.id, "hard");
     if (!hold) {
       if (po.reserveStatus === "released") return;
