@@ -1,6 +1,7 @@
 import cookie from "@fastify/cookie";
 import type { FastifyInstance } from "fastify";
 import { DEMO_USERS } from "./auth/demo-users.js";
+import { emptyPolicies } from "./domain/policies.js";
 import { emptyPrepayPolicy } from "./domain/thresholds.js";
 import type { ModuleHandle, ModuleOptions } from "./host.js";
 import { registerRoutes } from "./http/routes.js";
@@ -26,9 +27,11 @@ export async function registerAdminProcurement(
   const service = new ProcurementService({
     store,
     thresholds: options.thresholds,
+    policies: options.policies ?? emptyPolicies(),
     prepayPolicy: options.prepayPolicy ?? emptyPrepayPolicy(),
     erp,
     clock: options.clock,
+    persistSettings: options.persistSettings,
     persistThresholds: options.persistThresholds,
   });
   if (options.seedDemoUsers) {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import Fastify, { type FastifyInstance, type LightMyRequestResponse } from "fastify";
 import { emptyPrepayPolicy, emptyThresholds, type PrepayPolicy, type ThresholdConfig } from "../src/domain/thresholds.js";
+import { emptyPolicies, type PolicyConfig } from "../src/domain/policies.js";
 import type { ModuleHandle } from "../src/host.js";
 import { registerAdminProcurement } from "../src/module.js";
 import type { OidcClient } from "../src/oidc/client.js";
@@ -65,6 +66,7 @@ const fakeOidc: OidcClient = {
 
 export async function boot(options?: {
   thresholds?: ThresholdConfig;
+  policies?: PolicyConfig;
   prepayPolicy?: PrepayPolicy;
   allowDevLogin?: boolean;
   oidc?: OidcClient;
@@ -75,6 +77,7 @@ export async function boot(options?: {
   const erp = new ErpProInboundStub();
   const handle = await registerAdminProcurement(app, {
     thresholds: options?.thresholds ?? FIXTURE_THRESHOLDS,
+    policies: options?.policies ?? emptyPolicies(),
     prepayPolicy: options?.prepayPolicy ?? FIXTURE_PREPAY_POLICY,
     oidc: options?.oidc ?? fakeOidc,
     allowDevLogin: options?.allowDevLogin ?? true,

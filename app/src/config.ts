@@ -2,6 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { DomainError } from "./domain/errors.js";
 import { parseAmount, parseRatio } from "./domain/money.js";
 import {
+  emptyPolicies,
+  GATE_POLICIES,
+  POLICY_KEYS,
+  type PolicyConfig,
+  type PolicyKey,
+} from "./domain/policies.js";
+import {
   THRESHOLD_KEYS,
   emptyPrepayPolicy,
   emptyThresholds,
@@ -63,6 +70,21 @@ export function loadThresholds(env: NodeJS.ProcessEnv): ThresholdConfig {
   return config;
 }
 
+/** 关卡开关基线。留空或占位符都按 auto，等价于只看金额阈值。 */
+export function loadPolicies(env: NodeJS.ProcessEnv): PolicyConfig {
+  const config = emptyPolicies();
+  for (const key of POLICY_KEYS) {
+    const raw = env[key];
+    const text = raw?.trim() ?? "";
+    if (!text || text.toUpperCase() === "PLACEHOLDER" || text === key) continue;
+    if (!(GATE_POLICIES as readonly string[]).includes(text)) {
+      throw new DomainError("THRESHOLD_CONFIG_INVALID", `${key} 只能是 auto / always / skip`, 422);
+    }
+    config[key] = text as PolicyConfig[PolicyKey];
+  }
+  return config;
+}
+
 /** 空值与占位符都是未配置。不给比例填默认数字。 */
 export function loadPrepayPolicy(env: NodeJS.ProcessEnv): PrepayPolicy {
   const policy = emptyPrepayPolicy();
@@ -102,6 +124,7 @@ export interface AppEnv {
   allowDevLogin: boolean;
   seedDemoUsers: boolean;
   thresholds: ThresholdConfig;
+  policies: PolicyConfig;
   prepayPolicy: PrepayPolicy;
   /** 设置管理员保存的阈值文件。相对路径按进程工作目录解析。 */
   settingsPath: string;
@@ -129,6 +152,7 @@ export function loadAppEnv(env: NodeJS.ProcessEnv = process.env): AppEnv {
     allowDevLogin: env.ALLOW_DEV_LOGIN === "true",
     seedDemoUsers: env.SEED_DEMO_USERS !== "false",
     thresholds: loadThresholds(env),
+    policies: loadPolicies(env),
     prepayPolicy: loadPrepayPolicy(env),
     settingsPath: env.SETTINGS_PATH?.trim() || "data/settings.json",
     oidc: {

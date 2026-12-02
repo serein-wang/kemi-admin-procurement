@@ -361,7 +361,11 @@
     .settings-item { display: flex; flex-direction: column; gap: 4px; }
     .settings-item label { font-size: 12px; color: var(--muted); }
     .settings-item code { font-size: 11px; color: var(--muted); }
-    .settings-item input { width: 100%; }
+    .settings-item input,
+    .settings-item select { width: 100%; }
+    .rfq-line { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+    .rfq-line input { width: 130px; }
+    .rfq-line select { width: 90px; }
     @media (max-width: 800px) {
       .grid { grid-template-columns: 1fr; }
       .path-choices { grid-template-columns: 1fr; }
@@ -393,11 +397,15 @@
       <div id="dev-box"></div>
     </div>
     <section id="settings-card" class="card" hidden>
-      <h2>系统设置 · 审批限额</h2>
-      <p class="hint">只有「系统管理员」能改。CNY 与 HKD 两套独立；留空表示未配置，该步审批会拒绝，不会套用默认金额。保存后写入本机设置文件，重启仍生效。</p>
+      <h2>系统设置 · 审批规则</h2>
+      <p class="hint">只有「系统管理员」能改。金额阈值留空表示未配置，该步审批会拒绝，不会套用默认金额；关卡开关决定这一步要不要走。保存后写入本机设置文件，重启仍生效。</p>
+      <h3>金额阈值</h3>
       <div id="settings-grid" class="settings-grid"></div>
+      <h3>审批关卡开关</h3>
+      <p class="hint">按金额：用上面的阈值自动判断；一律必须：不看金额都要经过这一步；一律跳过：这类单据直接进入下一步（只关闭自动关卡，不绕过 SoD 和角色权限）。低值易耗仍按简化矩阵跳过。</p>
+      <div id="policy-grid" class="settings-grid"></div>
       <div class="row">
-        <button type="button" id="settings-save">保存限额</button>
+        <button type="button" id="settings-save">保存规则</button>
         <button type="button" id="settings-reload" class="ghost">放弃修改，重新读取</button>
       </div>
       <p id="settings-status" class="meta"></p>
@@ -629,9 +637,11 @@
       const card = document.querySelector("#settings-card");
       const grid = document.querySelector("#settings-grid");
       const status = document.querySelector("#settings-status");
+      const policyGrid = document.querySelector("#policy-grid");
       if (!me || !hasRole("settings") || !thresholdSettings) {
         card.hidden = true;
         grid.innerHTML = "";
+        policyGrid.innerHTML = "";
         status.textContent = "";
         return;
       }
@@ -656,7 +666,31 @@
       }
       const total = Object.keys(values).length;
       const unset = Object.values(values).filter((value) => !value).length;
-      status.textContent = "当前 " + (total - unset) + " 项已配置，" + unset + " 项未配置。留空的审批步骤会直接拒绝。";
+      policyGrid.innerHTML = "";
+      const policies = thresholdSettings.policies || {};
+      const policyLabels = thresholdSettings.policyLabels || {};
+      const policyValueLabels = thresholdSettings.gatePolicyLabels || {};
+      for (const [key, label] of Object.entries(policyLabels)) {
+        const wrap = document.createElement("div");
+        wrap.className = "settings-item";
+        const lab = document.createElement("label");
+        lab.textContent = label;
+        const code = document.createElement("code");
+        code.textContent = key;
+        const select = document.createElement("select");
+        select.dataset.policy = key;
+        for (const value of ["auto", "always", "skip"]) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = policyValueLabels[value] || value;
+          select.append(option);
+        }
+        select.value = policies[key] || "auto";
+        wrap.append(lab, code, select);
+        policyGrid.append(wrap);
+      }
+      const forced = Object.entries(policies).filter(([, value]) => value && value !== "auto").length;
+      status.textContent = "金额阈值 " + (total - unset) + "/" + total + " 项已配置；关卡开关 " + forced + " 项为强制或跳过。留空的阈值会让该步审批直接拒绝。";
     }
 
     async function loadSettings() {
@@ -681,13 +715,23 @@
         const text = input.value.trim();
         values[input.dataset.threshold] = text === "" ? null : text;
       }
+      const policies = {};
+      for (const select of document.querySelectorAll("[data-policy]")) {
+        policies[select.dataset.policy] = select.value;
+      }
       try {
         const saved = await api("/api/settings/thresholds", {
           method: "PUT",
-          body: JSON.stringify({ values }),
+          body: JSON.stringify({ values, policies }),
         });
-        thresholdSettings = { labels: thresholdSettings.labels, thresholds: saved.thresholds };
-        notice("ok", "限额已保存，立即生效。");
+        thresholdSettings = {
+          labels: thresholdSettings.labels,
+          thresholds: saved.thresholds,
+          policies: saved.policies,
+          policyLabels: thresholdSettings.policyLabels,
+          gatePolicyLabels: thresholdSettings.gatePolicyLabels,
+        };
+        notice("ok", "审批规则已保存，立即生效。");
         await refresh();
       } catch (error) {
         notice("error", "保存失败：" + error.message);
@@ -1151,7 +1195,33 @@
           actions.append(button("总经理驳回", "ceo-reject", pr.id, "danger"));
         }
         if (pr.status === "sourcing" && hasRole("admin") && pr.rfqRequired) {
-          actions.append(button("登记三家比价（示例价）", "rfq", pr.id));
+          const panel = document.createElement("div");
+          const head = document.createElement("div");
+          head.className = "meta";
+          head.textContent = "①-5 登记三家报价，选定 1 家。下面是示例，可直接改。";
+          panel.append(head);
+          const seeds = [
+            { name: "供应商甲", amount: "2900.00", days: "7", selected: false },
+            { name: "供应商乙", amount: "3000.00", days: "5", selected: true },
+            { name: "供应商丙", amount: "3100.00", days: "9", selected: false },
+          ];
+          seeds.forEach((seed, index) => {
+            const line = document.createElement("div");
+            line.className = "rfq-line";
+            line.append(
+              fieldInput("rfq-name-" + index, pr.id, "供应商名称", seed.name),
+              fieldInput("rfq-amount-" + index, pr.id, "报价金额", seed.amount),
+              fieldInput("rfq-days-" + index, pr.id, "交期(天)", seed.days),
+            );
+            const pick = document.createElement("select");
+            pick.dataset.field = "rfq-selected-" + index;
+            pick.dataset.id = pr.id;
+            pick.innerHTML = "<option value='0'>不选</option><option value='1'>选定</option>";
+            pick.value = seed.selected ? "1" : "0";
+            line.append(pick);
+            panel.append(line);
+          });
+          actions.append(panel, button("登记比价", "rfq", pr.id));
         }
         if (pr.status === "sourcing" && hasRole("admin") && pr.rfqRequired === false) {
           const reason = document.createElement("input");
@@ -2057,6 +2127,15 @@
       return el ? el.value : "";
     }
 
+    function fieldInput(field, id, placeholder, value) {
+      const el = document.createElement("input");
+      el.placeholder = placeholder;
+      el.value = value || "";
+      el.dataset.field = field;
+      el.dataset.id = id;
+      return el;
+    }
+
     async function refresh() {
       const meta = await api("/api/meta");
       const devBox = document.querySelector("#dev-box");
@@ -2108,7 +2187,10 @@
           });
           row.append(btn);
         }
-        devBox.append(title, row);
+        const tip = document.createElement("p");
+        tip.className = "hint";
+        tip.textContent = "要改金额阈值或审批关卡开关，切到「系统管理员庚」（settings），页面顶部会出现「系统设置 · 审批规则」。";
+        devBox.append(title, row, tip);
       }
       await loadSettings();
       applyPathView();
@@ -3536,15 +3618,35 @@
         if (act === "finance-approve") await api("/api/pr/" + id + "/finance-approve", { method: "POST", body: "{}" });
         if (act === "ceo-approve") await api("/api/pr/" + id + "/ceo-approve", { method: "POST", body: "{}" });
         if (act === "rfq") {
+          const quotes = [];
+          for (let index = 0; index < 3; index += 1) {
+            const vendorName = fieldValue("rfq-name-" + index, id).trim();
+            const amount = fieldValue("rfq-amount-" + index, id).trim();
+            const days = fieldValue("rfq-days-" + index, id).trim();
+            const selected = fieldValue("rfq-selected-" + index, id) === "1";
+            if (!vendorName && !amount && !days) continue;
+            if (!vendorName || !amount || days === "") {
+              notice("error", "第 " + (index + 1) + " 家要同时填供应商名称、报价金额和交期");
+              return;
+            }
+            const leadTimeDays = Number(days);
+            if (!Number.isInteger(leadTimeDays) || leadTimeDays < 0) {
+              notice("error", "第 " + (index + 1) + " 家交期必须是非负整数天");
+              return;
+            }
+            quotes.push({ vendorName, amount, leadTimeDays, selected });
+          }
+          if (quotes.length < 3) {
+            notice("error", "三家比价至少要登记 3 家，且选定 1 家");
+            return;
+          }
+          if (quotes.filter((quote) => quote.selected).length !== 1) {
+            notice("error", "三家比价必须且只能选定 1 家");
+            return;
+          }
           await api("/api/pr/" + id + "/rfq", {
             method: "POST",
-            body: JSON.stringify({
-              quotes: [
-                { vendorName: "供应商甲", amount: "2900.00", leadTimeDays: 7, selected: false },
-                { vendorName: "供应商乙", amount: "3000.00", leadTimeDays: 5, selected: true },
-                { vendorName: "供应商丙", amount: "3100.00", leadTimeDays: 9, selected: false },
-              ],
-            }),
+            body: JSON.stringify({ quotes }),
           });
         }
         if (act === "waive") {

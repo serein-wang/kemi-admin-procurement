@@ -2,17 +2,20 @@ import Fastify from "fastify";
 import { loadAppEnv, loadDotEnv } from "./config.js";
 import { registerAdminProcurement } from "./module.js";
 import { createKemiOidcClient } from "./oidc/client.js";
-import { mergeThresholds, readSettingsFile, writeSettingsFile } from "./store/settings-file.js";
+import { mergePolicies, mergeThresholds, readSettingsState, writeSettingsState } from "./store/settings-file.js";
 
 loadDotEnv();
 const env = loadAppEnv();
 // 设置管理员保存过的值优先于 .env；文件不存在就只用 .env。
-const thresholds = mergeThresholds(env.thresholds, readSettingsFile(env.settingsPath));
+const saved = readSettingsState(env.settingsPath);
+const thresholds = mergeThresholds(env.thresholds, saved.thresholds);
+const policies = mergePolicies(env.policies, saved.policies);
 
 const app = Fastify({ logger: true, disableRequestLogging: true });
 await registerAdminProcurement(app, {
   thresholds,
-  persistThresholds: (config) => writeSettingsFile(env.settingsPath, config),
+  policies,
+  persistSettings: (state) => writeSettingsState(env.settingsPath, state),
   prepayPolicy: env.prepayPolicy,
   oidc: createKemiOidcClient(env.oidc),
   allowDevLogin: env.allowDevLogin,

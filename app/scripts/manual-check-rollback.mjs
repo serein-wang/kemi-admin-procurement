@@ -116,9 +116,57 @@ const reissued = await api(people.admin, "POST", `/api/pr/${prId}/issue-po`, {
 });
 check("退回后可重新下单", reissued.status === 200 && reissued.body.status === "awaiting_receipt", reissued.body);
 
-console.log("权限");
-check("财务改限额 403", (await api(people.finance, "PUT", "/api/settings/thresholds", { values: { THR_CNY_PAY: "1.00" } })).status === 403);
-check("系统管理员读限额 200", (await api(people.settings, "GET", "/api/settings/thresholds")).status === 200);
+console.log("①-5 比价登记");
+const rfqPr = await api(people.applicant, "POST", "/api/pr", {
+  companyCode: "SZ",
+  currency: "CNY",
+  deptId: "D-ADMIN",
+  purpose: "比价登记走查",
+  budgetId: null,
+  lines: [{ itemName: "打印机", qty: 1, estUnitPrice: "5000.00", category: "consumable" }],
+});
+check("创建比价请购", rfqPr.status === 200, rfqPr.body);
+await api(people.applicant, "POST", `/api/pr/${rfqPr.body.id}/submit`);
+let rfqDoc = (await api(people.dept, "POST", `/api/pr/${rfqPr.body.id}/dept-approve`)).body;
+if (rfqDoc.status === "dept_approved") rfqDoc = (await api(people.finance, "POST", `/api/pr/${rfqPr.body.id}/finance-approve`)).body;
+if (rfqDoc.status === "finance_approved") rfqDoc = (await api(people.ceo, "POST", `/api/pr/${rfqPr.body.id}/ceo-approve`)).body;
+check("进入比价", rfqDoc.status === "sourcing" && rfqDoc.rfqRequired === true, rfqDoc);
+const twoQuotes = await api(people.admin, "POST", `/api/pr/${rfqPr.body.id}/rfq`, {
+  quotes: [
+    { vendorName: "只有甲", amount: "4800.00", leadTimeDays: 1, selected: true },
+    { vendorName: "只有乙", amount: "4900.00", leadTimeDays: 2, selected: false },
+  ],
+});
+check("少于 3 家被拒", twoQuotes.status === 422, twoQuotes.body);
+const quoted = await api(people.admin, "POST", `/api/pr/${rfqPr.body.id}/rfq`, {
+  quotes: [
+    { vendorName: "比价甲", amount: "4800.00", leadTimeDays: 6, selected: false },
+    { vendorName: "比价乙", amount: "4900.00", leadTimeDays: 4, selected: true },
+    { vendorName: "比价丙", amount: "5100.00", leadTimeDays: 8, selected: false },
+  ],
+});
+check("三家报价选定 1 家后进入下单", quoted.status === 200 && quoted.body.status === "ready_for_po", quoted.body);
+
+console.log("审批关卡开关");
+check("财务改开关 403", (await api(people.finance, "PUT", "/api/settings/thresholds", { policies: { GATE_PR_FINANCE: "always" } })).status === 403);
+const settingsNow = await api(people.settings, "GET", "/api/settings/thresholds");
+check("系统管理员读规则 200", settingsNow.status === 200 && Boolean(settingsNow.body.policies), settingsNow.body);
+const forced = await api(people.settings, "PUT", "/api/settings/thresholds", { policies: { GATE_PR_FINANCE: "always" } });
+check("把钱少加签改为一律必须", forced.status === 200 && forced.body.policies.GATE_PR_FINANCE === "always", forced.body);
+const lowPr = await api(people.applicant, "POST", "/api/pr", {
+  companyCode: "SZ",
+  currency: "CNY",
+  deptId: "D-ADMIN",
+  purpose: "低额强制加签走查",
+  budgetId: null,
+  lines: [{ itemName: "鼠标", qty: 1, estUnitPrice: "300.00", category: "consumable" }],
+});
+await api(people.applicant, "POST", `/api/pr/${lowPr.body.id}/submit`);
+const lowApproved = await api(people.dept, "POST", `/api/pr/${lowPr.body.id}/dept-approve`);
+check("低额也要财务加签", lowApproved.status === 200 && lowApproved.body.status === "dept_approved" && lowApproved.body.financeGate === "required", lowApproved.body);
+const reset = await api(people.settings, "PUT", "/api/settings/thresholds", { policies: { GATE_PR_FINANCE: "auto" } });
+check("恢复按金额判断", reset.status === 200 && reset.body.policies.GATE_PR_FINANCE === "auto", reset.body);
+check("非法开关被拒", (await api(people.settings, "PUT", "/api/settings/thresholds", { policies: { GATE_PR_FINANCE: "sometimes" } })).status === 400);
 
 console.log(failed === 0 ? "\n全部通过" : `\n${failed} 项未通过`);
 process.exit(failed === 0 ? 0 : 1);

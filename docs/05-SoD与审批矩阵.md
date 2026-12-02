@@ -78,12 +78,43 @@ approval_threshold
 
 `scene` 例：`pr` / `prepay` / `reim` / `pay`。
 
-## 4. 谁改限额
+## 4. 关卡开关（2026-12-02 增补）
+
+金额阈值只回答「到不到」，开关回答「这一步要不要」。六个自动把关节点各有一个三档开关：
+
+| key | 节点 | auto（默认） | always | skip |
+|-----|------|--------------|--------|------|
+| `GATE_PR_FINANCE` | ①-3 请购财务加签 | 中额及以上要 | 一律要 | 一律跳过 |
+| `GATE_PR_CEO` | ①-4 请购总经理 | 高额要 | 一律要 | 一律跳过 |
+| `GATE_RFQ` | ①-5 三家比价 | 达到 `THR_*_RFQ` 要 | 一律要 | 一律跳过，填原因码后下单 |
+| `GATE_PAY_CEO` | ①-12 付款总经理 | 达到 `THR_*_PAY` 要 | 一律要 | 一律跳过 |
+| `GATE_REIM_COSIGN` | ②-7 报销超额加签 | 达到 `THR_*_REIM` 要 | 一律要 | 一律跳过，审票后直达待付款 |
+| `GATE_REIM_CEO` | ②-7 报销总经理 | 加签后达到 `THR_*_REIM_CEO` 要 | 一律要 | 一律跳过 |
+
+规则：
+
+- `always` 不需要先配金额阈值；`skip` 也不再读阈值。`auto` 缺阈值仍 `422 THRESHOLD_NOT_CONFIGURED`。
+- 开关只决定自动把关节点，不绕过 SoD、角色权限和固定规则（事前申请强制、三单金额相等、S3/S1/S2）。
+- 低值易耗仍按简化低额矩阵跳过 ①-3/①-4，不受 `always` 影响。
+- 跳过时审计记 `skipped=true`，手动关掉的节点 `skippedReason=policy_skip`，按金额未达的还是 `below_threshold`。
+
+## 5. 谁改限额与开关
 
 | 方式 | 说明 |
 |------|------|
-| `.env` | 部署基线。空值或 `PLACEHOLDER` 都算未配置 |
-| 页面「系统设置 · 审批限额」 | 只有 `settings`（系统管理员）角色可见。改完写 `SETTINGS_PATH` 指向的 JSON 文件，重启保留，文件值覆盖 `.env` |
-| `PUT /api/settings/thresholds` | 页面用的同一接口，供以后接后台或 ERP |
+| `.env` | 部署基线。金额空值或 `PLACEHOLDER` 都算未配置；开关留空按 `auto` |
+| 页面「系统设置 · 审批规则」 | 只有 `settings`（系统管理员）角色可见。金额与开关一起保存，写 `SETTINGS_PATH` 指向的 JSON 文件，重启保留，文件值覆盖 `.env` |
+| `GET/PUT /api/settings/thresholds` | 页面用的同一接口，供以后接后台或 ERP |
 
-限额只接受正数金额，最多两位小数；留空等于未配置，该步审批直接 `422 THRESHOLD_NOT_CONFIGURED`，不套默认值。每次改动写一条 `SETTING` 审计，记录 key、原值和新值。
+限额只接受正数金额，最多两位小数；留空等于未配置，该步审批直接 `422 THRESHOLD_NOT_CONFIGURED`，不套默认值。开关只接受 `auto` / `always` / `skip`。任一字段不合法整单拒绝，不会只写一半。每次改动写一条 `SETTING` 审计，记录 key、原值和新值。
+
+设置文件（v2）：
+
+```json
+{
+  "thresholds": { "THR_CNY_PAY": "30000.00" },
+  "policies": { "GATE_PR_FINANCE": "always", "GATE_RFQ": "skip" }
+}
+```
+
+v1 的扁平 `{ "THR_CNY_PAY": "30000.00" }` 仍能读，按金额阈值处理。

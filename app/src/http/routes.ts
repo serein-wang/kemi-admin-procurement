@@ -106,8 +106,15 @@ export async function registerRoutes(
   app.get("/api/meta", async () => {
     // 设置管理员改过阈值后，这里必须读运行时值而不是启动快照。
     const thresholds = handle.service.thresholdSnapshot();
-    const ready = (currency: CurrencyCode) =>
-      (["fin", "ceo", "rfq", "capex"] as const).every((kind) => thresholds[thresholdKey(currency, kind)] != null);
+    const policies = handle.service.policySnapshot();
+    // 被强制或跳过的关卡不再需要金额；capex 是固定判定线，始终要配。
+    const ready = (currency: CurrencyCode) => {
+      if (thresholds[thresholdKey(currency, "capex")] == null) return false;
+      if (policies.GATE_PR_FINANCE === "auto" && thresholds[thresholdKey(currency, "fin")] == null) return false;
+      if (policies.GATE_PR_CEO === "auto" && thresholds[thresholdKey(currency, "ceo")] == null) return false;
+      if (policies.GATE_RFQ === "auto" && thresholds[thresholdKey(currency, "rfq")] == null) return false;
+      return true;
+    };
     const matrix = (currency: CurrencyCode) => ({
       companyCode: companyForCurrency(currency),
       currency,
@@ -128,6 +135,7 @@ export async function registerRoutes(
       devLogin: options.allowDevLogin,
       demoUsers: options.allowDevLogin ? handle.demoUsers : [],
       thresholdReady: { CNY: ready("CNY"), HKD: ready("HKD") },
+      policies,
       reimburseReady: {
         CNY: thresholds.THR_CNY_REIM != null,
         HKD: thresholds.THR_HKD_REIM != null,
@@ -227,18 +235,27 @@ export async function registerRoutes(
     return { user: handle.service.setRoles(session.userId, params.id, roles) };
   });
 
+  // 设置页：金额阈值 + 关卡开关。路径名保留 thresholds，避免旧页面与脚本失效。
   app.get("/api/settings/thresholds", async (request) => {
     const session = requireSession(request);
-    return handle.service.thresholdSettings(session.userId);
+    return handle.service.settingsView(session.userId);
   });
 
   app.put("/api/settings/thresholds", async (request) => {
     const session = requireSession(request);
-    const values = body(request).values;
-    if (!values || typeof values !== "object" || Array.isArray(values)) {
+    const input = body(request);
+    const values = input.values;
+    const policies = input.policies;
+    if (values != null && (typeof values !== "object" || Array.isArray(values))) {
       throw new DomainError("INVALID_INPUT", "values 必须是对象");
     }
-    return { thresholds: handle.service.updateThresholds(session.userId, values as Record<string, unknown>) };
+    if (policies != null && (typeof policies !== "object" || Array.isArray(policies))) {
+      throw new DomainError("INVALID_INPUT", "policies 必须是对象");
+    }
+    return handle.service.updateSettings(session.userId, {
+      values: (values as Record<string, unknown>) ?? undefined,
+      policies: (policies as Record<string, unknown>) ?? undefined,
+    });
   });
 
   app.post("/api/pr", { bodyLimit: 14 * 1024 * 1024 }, async (request) => {

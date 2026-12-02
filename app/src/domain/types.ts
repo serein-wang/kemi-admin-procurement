@@ -78,7 +78,7 @@ export type ExpenseStatus =
 export type RefundMode = "refund" | "suspense";
 export type RefundStatus = "requested" | "finance_approved" | "executed" | "rejected";
 export type ReserveStatus = "none" | "soft" | "hard" | "released";
-export type RfqWaiverKind = "below_threshold" | "low_value";
+export type RfqWaiverKind = "below_threshold" | "low_value" | "policy_skip";
 /** Q7。低值易耗仍走路径①，不另开第三路径。 */
 export type PrDocType = "standard" | "low_value";
 export type AssetStatus = "active" | "transferred" | "retired";

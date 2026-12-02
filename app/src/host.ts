@@ -1,3 +1,4 @@
+import type { PolicyConfig } from "./domain/policies.js";
 import type { PrepayPolicy, ThresholdConfig } from "./domain/thresholds.js";
 import type { ErpProInboundPort } from "./erp/inbound.js";
 import type { OidcClient } from "./oidc/client.js";
@@ -10,9 +11,13 @@ import type { MemoryStore } from "./store/memory.js";
  */
 export interface ModuleOptions {
   thresholds: ThresholdConfig;
+  /** 审批关卡开关。缺省全部 auto（只按金额阈值判断）。 */
+  policies?: PolicyConfig;
   /** 缺省为全部未配置，且不允许全额预付。 */
   prepayPolicy?: PrepayPolicy;
-  /** 设置管理员保存阈值时的持久化回调。省略则只改内存。 */
+  /** 设置管理员保存阈值或开关时的持久化回调。省略则只改内存。 */
+  persistSettings?: (state: { thresholds: ThresholdConfig; policies: PolicyConfig }) => void;
+  /** 旧宿主兼容：只持久化阈值。 */
   persistThresholds?: (config: ThresholdConfig) => void;
   oidc: OidcClient;
   allowDevLogin: boolean;

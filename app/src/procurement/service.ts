@@ -18,6 +18,16 @@ import {
   subtractAmount,
   withinRatio,
 } from "../domain/money.js";
+import {
+  emptyPolicies,
+  GATE_POLICY_LABELS,
+  isGatePolicy,
+  isPolicyKey,
+  POLICY_LABELS,
+  type GatePolicy,
+  type PolicyConfig,
+  type PolicyKey,
+} from "../domain/policies.js";
 import { isRole, type Role } from "../domain/roles.js";
 import {
   approvalBand,
@@ -78,10 +88,14 @@ import { MemoryStore } from "../store/memory.js";
 export interface ServiceDeps {
   store: MemoryStore;
   thresholds: ThresholdConfig;
+  /** 审批关卡开关。缺省全部 auto，与只按阈值判断时一致。 */
+  policies?: PolicyConfig;
   prepayPolicy: PrepayPolicy;
   erp: ErpProInboundPort;
   clock?: () => Date;
-  /** 设置管理员保存阈值后由宿主持久化。抛错就不落内存，保持旧值。 */
+  /** 设置管理员保存阈值或开关后由宿主持久化。抛错就不落内存，保持旧值。 */
+  persistSettings?: (state: { thresholds: ThresholdConfig; policies: PolicyConfig }) => void;
+  /** 旧宿主兼容：只关心阈值变更时用这个。 */
   persistThresholds?: (config: ThresholdConfig) => void;
 }
 
@@ -123,15 +137,20 @@ export class ProcurementService {
   private readonly prepayPolicy: PrepayPolicy;
   private readonly erp: ErpProInboundPort;
   private readonly clock: () => Date;
-  private readonly persistThresholds: ((config: ThresholdConfig) => void) | null;
+  private policies: PolicyConfig;
+  private readonly persistSettings: ((state: { thresholds: ThresholdConfig; policies: PolicyConfig }) => void) | null;
 
   constructor(deps: ServiceDeps) {
     this.store = deps.store;
     this.thresholds = deps.thresholds;
+    this.policies = deps.policies ?? emptyPolicies();
     this.prepayPolicy = deps.prepayPolicy;
     this.erp = deps.erp;
     this.clock = deps.clock ?? (() => new Date());
-    this.persistThresholds = deps.persistThresholds ?? null;
+    this.persistSettings = deps.persistSettings
+      ?? (deps.persistThresholds
+        ? (state) => deps.persistThresholds?.(state.thresholds)
+        : null);
   }
 
   upsertFromOidc(profile: OidcUserProfile): User {
@@ -201,14 +220,33 @@ export class ProcurementService {
     return { ...this.thresholds };
   }
 
-  /** 设置管理员读限额。 */
-  thresholdSettings(actorId: string): {
+  /** 当前生效的审批关卡开关。 */
+  policySnapshot(): PolicyConfig {
+    return { ...this.policies };
+  }
+
+  /** 设置管理员读整页规则：金额阈值 + 关卡开关。 */
+  settingsView(actorId: string): {
     thresholds: ThresholdConfig;
     labels: Record<ThresholdKey, string>;
+    policies: PolicyConfig;
+    policyLabels: Record<PolicyKey, string>;
+    gatePolicyLabels: Record<GatePolicy, string>;
   } {
     const actor = this.requireUser(actorId);
     this.requireRole(actor, "settings");
-    return { thresholds: this.thresholdSnapshot(), labels: { ...THRESHOLD_LABELS } };
+    return {
+      thresholds: this.thresholdSnapshot(),
+      labels: { ...THRESHOLD_LABELS },
+      policies: this.policySnapshot(),
+      policyLabels: { ...POLICY_LABELS },
+      gatePolicyLabels: { ...GATE_POLICY_LABELS },
+    };
+  }
+
+  /** 兼容旧接口名。 */
+  thresholdSettings(actorId: string): ReturnType<ProcurementService["settingsView"]> {
+    return this.settingsView(actorId);
   }
 
   /**
@@ -216,21 +254,41 @@ export class ProcurementService {
    * 先持久化成功再换内存值，写文件失败就保持旧值。
    */
   updateThresholds(actorId: string, input: Record<string, unknown>): ThresholdConfig {
+    return this.updateSettings(actorId, { values: input }).thresholds;
+  }
+
+  /** 系统管理员改关卡开关（auto / always / skip）。不改金额，只决定这一步要不要走。 */
+  updatePolicies(actorId: string, input: Record<string, unknown>): PolicyConfig {
+    return this.updateSettings(actorId, { policies: input }).policies;
+  }
+
+  /**
+   * 设置页一次保存金额与开关。两部分分别校验，任何一项不合法都整单拒绝，
+   * 避免出现「金额写进去了、开关没写」的半套规则。
+   */
+  updateSettings(
+    actorId: string,
+    input: { values?: Record<string, unknown>; policies?: Record<string, unknown> },
+  ): { thresholds: ThresholdConfig; policies: PolicyConfig } {
     const actor = this.requireUser(actorId);
     this.requireRole(actor, "settings");
-    if (!input || typeof input !== "object" || Array.isArray(input)) {
+    const before = { thresholds: this.thresholds, policies: this.policies };
+    const nextThresholds: ThresholdConfig = { ...before.thresholds };
+    const nextPolicies: PolicyConfig = { ...before.policies };
+    const changedThresholds: ThresholdKey[] = [];
+    const changedPolicies: PolicyKey[] = [];
+
+    const values = input.values ?? {};
+    if (!values || typeof values !== "object" || Array.isArray(values)) {
       this.fail("INVALID_INPUT", "values 必须是对象");
     }
-    const before = this.thresholds;
-    const next: ThresholdConfig = { ...before };
-    const changed: ThresholdKey[] = [];
-    for (const [key, raw] of Object.entries(input)) {
+    for (const [key, raw] of Object.entries(values)) {
       if (!isThresholdKey(key)) this.fail("INVALID_THRESHOLD_KEY", `未知限额 ${key}`);
       const cleared = raw == null || (typeof raw === "string" && raw.trim() === "");
       if (cleared) {
-        if (next[key] !== null) {
-          next[key] = null;
-          changed.push(key);
+        if (nextThresholds[key] !== null) {
+          nextThresholds[key] = null;
+          changedThresholds.push(key);
         }
         continue;
       }
@@ -246,26 +304,57 @@ export class ProcurementService {
       }
       if (minor <= 0n) this.fail("INVALID_AMOUNT", `${key} 必须大于 0`);
       const normalized = formatAmount(minor);
-      if (next[key] !== normalized) {
-        next[key] = normalized;
-        changed.push(key);
+      if (nextThresholds[key] !== normalized) {
+        nextThresholds[key] = normalized;
+        changedThresholds.push(key);
       }
     }
-    if (!changed.length) return this.thresholdSnapshot();
-    this.persistThresholds?.(next);
-    this.thresholds = next;
-    for (const key of changed) {
+
+    const policies = input.policies ?? {};
+    if (!policies || typeof policies !== "object" || Array.isArray(policies)) {
+      this.fail("INVALID_INPUT", "policies 必须是对象");
+    }
+    for (const [key, raw] of Object.entries(policies)) {
+      if (!isPolicyKey(key)) this.fail("INVALID_POLICY_KEY", `未知开关 ${key}`);
+      const text = String(raw ?? "").trim();
+      if (!isGatePolicy(text)) {
+        this.fail("INVALID_POLICY", `${key} 只能是 auto / always / skip`);
+      }
+      if (nextPolicies[key] !== text) {
+        nextPolicies[key] = text;
+        changedPolicies.push(key);
+      }
+    }
+
+    if (!changedThresholds.length && !changedPolicies.length) {
+      return { thresholds: this.thresholdSnapshot(), policies: this.policySnapshot() };
+    }
+    this.persistSettings?.({ thresholds: nextThresholds, policies: nextPolicies });
+    this.thresholds = nextThresholds;
+    this.policies = nextPolicies;
+    for (const key of changedThresholds) {
       this.audit({
         entity: "SETTING",
         entityId: key,
-        fromStatus: before[key] ?? "unset",
-        toStatus: next[key] ?? "unset",
+        fromStatus: before.thresholds[key] ?? "unset",
+        toStatus: nextThresholds[key] ?? "unset",
         actorId: actor.id,
-        comment: `限额变更 ${THRESHOLD_LABELS[key]}（${key}）：${before[key] ?? "未配置"} → ${next[key] ?? "未配置"}`,
+        comment: `限额变更 ${THRESHOLD_LABELS[key]}（${key}）：${before.thresholds[key] ?? "未配置"} → ${nextThresholds[key] ?? "未配置"}`,
         skipped: false,
       });
     }
-    return this.thresholdSnapshot();
+    for (const key of changedPolicies) {
+      this.audit({
+        entity: "SETTING",
+        entityId: key,
+        fromStatus: before.policies[key],
+        toStatus: nextPolicies[key],
+        actorId: actor.id,
+        comment: `审批开关变更 ${POLICY_LABELS[key]}（${key}）：${GATE_POLICY_LABELS[before.policies[key]]} → ${GATE_POLICY_LABELS[nextPolicies[key]]}`,
+        skipped: false,
+      });
+    }
+    return { thresholds: this.thresholdSnapshot(), policies: this.policySnapshot() };
   }
 
   publicUser(user: User): PublicUser {
@@ -442,17 +531,30 @@ export class ProcurementService {
       this.sod(actor, "PR", pr.id, pr.status, "S3", "S3 申请人不得担任部门审批人");
     }
     const lowValue = pr.docType === "low_value";
-    const band = lowValue
-      ? null
-      : approvalBand(
+    const financePolicy = this.policies.GATE_PR_FINANCE;
+    const ceoPolicy = this.policies.GATE_PR_CEO;
+    // 只有「按金额」的关卡才需要读阈值；全强制或全跳过时不要求先配数字。
+    const needBand = !lowValue && (financePolicy === "auto" || ceoPolicy === "auto");
+    const band = needBand
+      ? approvalBand(
           pr.amount,
           this.readThreshold(pr.currency, "fin"),
           this.readThreshold(pr.currency, "ceo"),
           thresholdKey(pr.currency, "fin"),
           thresholdKey(pr.currency, "ceo"),
-        );
-    // 低额会立刻进入比价判断，阈值缺失时不能先改状态。低值单据不读这三档。
-    if (band === "low") this.readThreshold(pr.currency, "rfq");
+        )
+      : null;
+    const financeRequired = lowValue ? false : this.gateRequired(financePolicy, band, "fin");
+    const ceoRequired = lowValue ? false : this.gateRequired(ceoPolicy, band, "ceo");
+    // 没有后续审批就会立刻进入比价判断，阈值缺失时不能先改状态。低值单据不读这三档。
+    if (
+      !lowValue
+      && !financeRequired
+      && !ceoRequired
+      && this.policies.GATE_RFQ === "auto"
+    ) {
+      this.readThreshold(pr.currency, "rfq");
+    }
     pr.deptApproverId = actor.id;
     pr.status = "dept_approved";
     pr.updatedAt = this.now();
@@ -485,19 +587,36 @@ export class ProcurementService {
         "low_value_matrix",
       );
       this.enterSourcing(pr, actor, "dept_approved");
-    } else if (band === "low") {
-      pr.financeGate = "skipped";
-      pr.ceoGate = "skipped";
-      this.skipGate(pr, actor, "dept_approved", "finance_approved", "①-3 未达财务阈，跳过");
-      this.skipGate(pr, actor, "finance_approved", "ceo_approved", "①-4 未达总经理阈，跳过");
-      this.enterSourcing(pr, actor, "dept_approved");
-    } else if (band === "mid") {
-      pr.financeGate = "required";
-      pr.ceoGate = "skipped";
-    } else {
-      pr.financeGate = "required";
-      pr.ceoGate = "required";
+      return clone(pr);
     }
+    if (financeRequired) {
+      pr.financeGate = "required";
+      pr.ceoGate = ceoRequired ? "required" : "skipped";
+      return clone(pr);
+    }
+    pr.financeGate = "skipped";
+    this.skipGate(
+      pr,
+      actor,
+      "dept_approved",
+      "finance_approved",
+      financePolicy === "skip" ? "①-3 系统设置关闭财务加签，跳过" : "①-3 未达财务阈，跳过",
+      financePolicy === "skip" ? "policy_skip" : "below_threshold",
+    );
+    if (ceoRequired) {
+      pr.ceoGate = "required";
+      return clone(pr);
+    }
+    pr.ceoGate = "skipped";
+    this.skipGate(
+      pr,
+      actor,
+      "finance_approved",
+      "ceo_approved",
+      ceoPolicy === "skip" ? "①-4 系统设置关闭总经理审批，跳过" : "①-4 未达总经理阈，跳过",
+      ceoPolicy === "skip" ? "policy_skip" : "below_threshold",
+    );
+    this.enterSourcing(pr, actor, "dept_approved");
     return clone(pr);
   }
 
@@ -666,7 +785,9 @@ export class ProcurementService {
     this.assertStatus(pr.status, "dept_approved", "请购");
     if (pr.financeGate !== "required") this.fail("INVALID_STATE", "当前请购不需要财务加签", 409);
     this.requireRole(actor, "finance");
-    if (pr.ceoGate === "skipped") this.readThreshold(pr.currency, "rfq");
+    if (pr.ceoGate === "skipped" && this.policies.GATE_RFQ === "auto") {
+      this.readThreshold(pr.currency, "rfq");
+    }
     pr.financeApproverId = actor.id;
     pr.financeGate = "approved";
     pr.status = "finance_approved";
@@ -788,7 +909,11 @@ export class ProcurementService {
     const from = pr.status;
     pr.status = "ready_for_po";
     pr.updatedAt = this.now();
-    const skippedReason = pr.rfqWaiverKind === "low_value" ? "low_value_waiver" : "below_threshold";
+    const skippedReason = pr.rfqWaiverKind === "low_value"
+      ? "low_value_waiver"
+      : pr.rfqWaiverKind === "policy_skip"
+        ? "policy_skip"
+        : "below_threshold";
     this.audit({
       entity: "PR",
       entityId: pr.id,
@@ -4017,6 +4142,9 @@ export class ProcurementService {
   }
 
   private reimburseOver(amount: string, currency: CurrencyCode): boolean {
+    const policy = this.policies.GATE_REIM_COSIGN;
+    if (policy === "always") return true;
+    if (policy === "skip") return false;
     const key = reimburseThresholdKey(currency);
     const value = this.thresholds[key];
     if (value == null) this.fail("THRESHOLD_NOT_CONFIGURED", `${key} 仍为占位符，未注入数值`, 422);
@@ -4158,16 +4286,32 @@ export class ProcurementService {
     return map;
   }
 
-  /** ②-7 财务加签后是否再上总经理。达到 THR_*_REIM_CEO 即为是。 */
+  /** 关卡开关落到单张单据上：always 必须、skip 跳过、auto 看金额档。 */
+  private gateRequired(policy: GatePolicy, band: ApprovalBand | null, kind: "fin" | "ceo"): boolean {
+    if (policy === "always") return true;
+    if (policy === "skip") return false;
+    if (!band) {
+      this.fail("THRESHOLD_NOT_CONFIGURED", "缺少金额档位，无法按阈值判断审批关卡", 500);
+    }
+    return kind === "fin" ? band !== "low" : band === "high";
+  }
+
+  /** ②-7 财务加签后是否再上总经理。always 必须、skip 跳过、auto 达到 THR_*_REIM_CEO。 */
   private reimburseCeoRequired(amount: string, currency: CurrencyCode): boolean {
+    const policy = this.policies.GATE_REIM_CEO;
+    if (policy === "always") return true;
+    if (policy === "skip") return false;
     const key = reimburseCeoThresholdKey(currency);
     const value = this.thresholds[key];
     if (value == null) this.fail("THRESHOLD_NOT_CONFIGURED", `${key} 仍为占位符，未注入数值`, 422);
     return compareAmount(amount, value) >= 0;
   }
 
-  /** ①-12 付款金额达到 THR_*_PAY 时需总经理审批。 */
+  /** ①-12 付款总经理档。always 必须、skip 跳过、auto 达到 THR_*_PAY。 */
   private paymentCeoRequired(amount: string, currency: CurrencyCode): boolean {
+    const policy = this.policies.GATE_PAY_CEO;
+    if (policy === "always") return true;
+    if (policy === "skip") return false;
     const key = paymentCeoThresholdKey(currency);
     const value = this.thresholds[key];
     if (value == null) this.fail("THRESHOLD_NOT_CONFIGURED", `${key} 仍为占位符，未注入数值`, 422);
@@ -4361,6 +4505,12 @@ export class ProcurementService {
     if (pr.docType === "low_value") {
       pr.rfqRequired = false;
       pr.rfqWaiverKind = "low_value";
+    } else if (this.policies.GATE_RFQ === "always") {
+      pr.rfqRequired = true;
+      pr.rfqWaiverKind = null;
+    } else if (this.policies.GATE_RFQ === "skip") {
+      pr.rfqRequired = false;
+      pr.rfqWaiverKind = "policy_skip";
     } else {
       const rfq = this.readThreshold(pr.currency, "rfq");
       const below = compareAmount(pr.amount, rfq) < 0;
