@@ -35,11 +35,20 @@ test("TC-① happy after_delivery 请购到付款", async () => {
     });
     assert.equal(quoted.body.status, "ready_for_po");
 
+    // 下采购单界面要能看到比价结果：工作区返回报价明细和供应商名字
+    const workspace = await call(app, admin, "GET", "/api/workspace");
+    const listedQuote = workspace.body.quotes.find((row: { prId: string }) => row.prId === pr.id);
+    assert.equal(listedQuote.quotes.length, 3);
+    assert.equal(listedQuote.quotes.filter((row: { selected: boolean }) => row.selected).length, 1);
+    const picked = workspace.body.vendors.find((row: { id: string }) => row.id === listedQuote.selectedVendorId);
+    assert.equal(picked.name, "供应商乙");
+
     const po = await call(app, admin, "POST", `/api/pr/${pr.id}/issue-po`, { paymentTerms: "after_delivery" });
     assert.equal(po.body.status, "awaiting_receipt");
     assert.equal(po.body.paymentTerms, "after_delivery");
     assert.equal(handle.store.prs.get(pr.id)?.status, "closed_converted");
     assert.notEqual(po.body.issuerId, applicant.user.id);
+    assert.equal(po.body.vendorId, listedQuote.selectedVendorId);
 
     const grn = await call(app, applicant, "POST", `/api/po/${po.body.id}/receive`, { result: "accepted" });
     assert.equal(grn.body.status, "confirmed");

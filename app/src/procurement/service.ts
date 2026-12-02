@@ -77,9 +77,11 @@ import type {
   PublicUser,
   PurchaseOrder,
   PurchaseRequisition,
+  QuoteCompare,
   QuoteInput,
   TodoItem,
   User,
+  Vendor,
 } from "../domain/types.js";
 import type { ErpProInboundPort } from "../erp/inbound.js";
 import { displayNameFromProfile, type OidcUserProfile } from "../oidc/client.js";
@@ -3961,6 +3963,8 @@ export class ProcurementService {
     assets: AssetCard[];
     budgetHolds: BudgetHold[];
     audits: AuditLog[];
+    quotes: QuoteCompare[];
+    vendors: Vendor[];
   } {
     return {
       users: this.listUsers(),
@@ -3980,6 +3984,8 @@ export class ProcurementService {
     assets: [...this.store.assets.values()].map((row) => clone(row)),
     budgetHolds: [...this.store.budgetHolds.values()].map((row) => clone(row)),
     audits: this.store.audits.map((row) => clone(row)),
+    quotes: [...this.store.quotes.values()].map((row) => clone(row)),
+    vendors: [...this.store.vendors.values()].map((row) => ({ ...row })),
     };
   }
 

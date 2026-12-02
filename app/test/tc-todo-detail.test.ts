@@ -37,6 +37,10 @@ interface View {
   appendPrepayDetail: (parent: El, doc: Record<string, unknown>, po: Record<string, unknown> | null, notes?: string[]) => void;
   appendPayDetail: (parent: El, doc: Record<string, unknown>, po: Record<string, unknown> | null, notes?: string[]) => void;
   todoDecision: (row: { entity: string; queue: string; status: string }) => string[] | null;
+  quoteDetailLines: (
+    quote: { quotes: Array<{ vendorName: string; amount: string; leadTimeDays: number; selected: boolean }> } | null,
+    currency: string,
+  ) => Array<{ text: string; picked: boolean }>;
   setWorkspace: (value: Record<string, unknown> | null) => void;
   setMe: (value: { id: string }) => void;
 }
@@ -70,6 +74,7 @@ function loadView(html: string): View {
     "appendRejectReason",
     "button",
     "todoDecision",
+    "quoteDetailLines",
     "prLineDetail",
     "compactDocLine",
     "renderCompactDoc",
@@ -107,6 +112,7 @@ function loadView(html: string): View {
     return {
       renderTodoCard,
       todoDecision,
+      quoteDetailLines,
       renderCompactDoc,
       appendPurchaseDetail,
       appendExpenseDetail,
@@ -273,7 +279,26 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.equal(tagged(pre, "img")[0]?.alt, "paper.png");
     assert.deepEqual(acts(pre), ["pre-dept", "pre-dept-reject"]);
 
-    // ②-7：财务队列里已审票的报销必须走加签，而不是回头再点审票
+    // ①-5：比价结果按行展开，选定的那家加粗并打勾
+    assert.deepEqual(
+      view.quoteDetailLines(
+        {
+          quotes: [
+            { vendorName: "供应商甲", amount: "2900.00", leadTimeDays: 7, selected: false },
+            { vendorName: "供应商乙", amount: "3000.00", leadTimeDays: 5, selected: true },
+          ],
+        },
+        "CNY",
+      ),
+      [
+        { text: "供应商甲 · 2900.00 CNY · 交期 7 天", picked: false },
+        { text: "供应商乙 · 3000.00 CNY · 交期 5 天", picked: true },
+      ],
+    );
+    assert.match(html, /①-5 比价结果 · 选定/);
+    assert.match(html, /供应商 " \+ \(quotedVendor \|\| "—"\) \+ "（取自比价选定）/);
+
+    // ②-7：财务队列里已审票的报销必须走加签，而不是再点审票
     assert.deepEqual(
       view.todoDecision({ entity: "EXP", queue: "finance", status: "ticket_checked" }),
       ["exp-cosign", "exp-cosign-reject"],

@@ -366,6 +366,15 @@
     .rfq-line { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
     .rfq-line input { width: 130px; }
     .rfq-line select { width: 90px; }
+    .rfq-result {
+      margin: 8px 0;
+      padding: 6px 10px;
+      border-left: 3px solid var(--line, #d8dde6);
+      background: rgba(0, 0, 0, 0.02);
+      border-radius: 4px;
+    }
+    .rfq-view { font-size: 13px; line-height: 1.6; }
+    .rfq-view.picked { font-weight: 600; }
     @media (max-width: 800px) {
       .grid { grid-template-columns: 1fr; }
       .path-choices { grid-template-columns: 1fr; }
@@ -741,6 +750,26 @@
     function userName(id) {
       const found = (workspace && workspace.users || []).find((user) => user.id === id);
       return found ? found.displayName : id;
+    }
+
+    function vendorName(id) {
+      const found = (workspace && workspace.vendors || []).find((vendor) => vendor.id === id);
+      return found ? found.name : id;
+    }
+
+    function quoteOf(prId) {
+      return (workspace && workspace.quotes || []).find((row) => row.prId === prId) || null;
+    }
+
+    function quoteDetailLines(quote, currency) {
+      const lines = [];
+      for (const item of (quote && quote.quotes) || []) {
+        lines.push({
+          text: item.vendorName + " · " + item.amount + " " + currency + " · 交期 " + item.leadTimeDays + " 天",
+          picked: Boolean(item.selected),
+        });
+      }
+      return lines;
     }
 
     function button(label, act, id, className, entity) {
@@ -1175,6 +1204,10 @@
         ].join(" · ");
         const actions = document.createElement("div");
         actions.className = "row";
+        const quote = quoteOf(pr.id);
+        const quotedVendor = quote
+          ? ((quote.quotes || []).find((item) => item.selected) || {}).vendorName || ""
+          : "";
         if ((pr.status === "draft" || pr.status === "rejected") && me && me.id === pr.applicantId) {
           actions.append(button("编辑", "edit", pr.id, "ghost", "PR"));
           actions.append(button(pr.status === "rejected" ? "重新提交" : "提交", "submit", pr.id));
@@ -1240,16 +1273,38 @@
           terms.dataset.field = "terms";
           terms.dataset.id = pr.id;
           terms.innerHTML = "<option value='after_delivery'>货到付款</option><option value='monthly'>月结</option><option value='prepay'>先款后货</option>";
-          const vendor = document.createElement("input");
-          vendor.placeholder = "免比价时的供应商";
-          vendor.value = "行政供应商";
-          vendor.dataset.field = "vendor";
-          vendor.dataset.id = pr.id;
-          actions.append(terms, vendor, button("下采购单", "issue", pr.id));
+          if (quote) {
+            const picked = document.createElement("span");
+            picked.className = "meta";
+            picked.textContent = "供应商 " + (quotedVendor || "—") + "（取自比价选定）";
+            actions.append(terms, picked, button("下采购单", "issue", pr.id));
+          } else {
+            const vendor = document.createElement("input");
+            vendor.placeholder = "免比价时的供应商";
+            vendor.value = "行政供应商";
+            vendor.dataset.field = "vendor";
+            vendor.dataset.id = pr.id;
+            actions.append(terms, vendor, button("下采购单", "issue", pr.id));
+          }
         }
         block.append(title, meta);
         appendRejectReason(block, pr);
         appendPurchaseDetail(block, pr, approvalDetail(pr));
+        if (quote) {
+          const box = document.createElement("div");
+          box.className = "rfq-result";
+          const head = document.createElement("div");
+          head.className = "meta";
+          head.textContent = "①-5 比价结果 · 选定 " + (quotedVendor || "—") + " · 比价人 " + userName(quote.comparerId);
+          box.append(head);
+          for (const item of quoteDetailLines(quote, pr.currency)) {
+            const row = document.createElement("div");
+            row.className = item.picked ? "rfq-view picked" : "rfq-view";
+            row.textContent = (item.picked ? "✔ " : "") + item.text + (item.picked ? " · 选定" : "");
+            box.append(row);
+          }
+          block.append(box);
+        }
         block.append(actions);
         mountDoc("PR", pr.status, block);
       }
@@ -1265,6 +1320,7 @@
         const poDetail = approvalDetail(po);
         if (po.status !== "cancelled" && po.status !== "closed") {
           poDetail.push("下单 " + userName(po.issuerId));
+          poDetail.push("供应商 " + vendorName(po.vendorId));
           poDetail.push("验收人 " + userName(po.applicantId));
           poDetail.push("去向 " + (po.disposition === "asset" ? "固定资产" : po.disposition === "expense" ? "费用" : "未定"));
           if (po.erpInboundRefs.length) poDetail.push("入库 " + po.erpInboundRefs.join(","));
