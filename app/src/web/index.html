@@ -371,6 +371,20 @@
     .rfq-line { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
     .rfq-line input { width: 130px; }
     .rfq-line select { width: 90px; }
+    .rfq-lineitem {
+      display: grid;
+      grid-template-columns: minmax(150px, 1fr) 32px 92px 32px 100px minmax(120px, auto);
+      gap: 8px;
+      align-items: center;
+      margin: 2px 0 8px 14px;
+      padding-left: 10px;
+      border-left: 2px solid #edf1f6;
+    }
+    .rfq-lineitem input { width: 100%; }
+    .rfq-tag { font-size: 11px; color: var(--muted); }
+    @media (max-width: 800px) {
+      .rfq-lineitem { grid-template-columns: 1fr 1fr 1fr; }
+    }
     .rfq-result {
       margin: 8px 0;
       padding: 6px 10px;
@@ -906,11 +920,22 @@
       return (workspace && workspace.quotes || []).find((row) => row.prId === prId) || null;
     }
 
-    function quoteDetailLines(quote, currency) {
+    function quoteDetailLines(quote, currency, pr) {
       const lines = [];
+      const requested = pr && Array.isArray(pr.lines) ? pr.lines : [];
       for (const item of (quote && quote.quotes) || []) {
+        const details = Array.isArray(item.lines) && item.lines.length
+          ? " · " + item.lines.map((line, index) => {
+            const text = (line.itemName || (requested[index] && requested[index].itemName) || "")
+              + " " + line.qty + " × " + line.unitPrice;
+            const diff = requested[index] && Number(requested[index].qty) !== Number(line.qty)
+              ? "（申请 " + requested[index].qty + "）"
+              : "";
+            return text + diff;
+          }).join("，")
+          : "";
         lines.push({
-          text: item.vendorName + " · " + item.amount + " " + currency + " · 交期 " + item.leadTimeDays + " 天",
+          text: item.vendorName + " · " + item.amount + " " + currency + details + " · 交期 " + item.leadTimeDays + " 天",
           picked: Boolean(item.selected),
         });
       }
@@ -1389,17 +1414,24 @@
           head.className = "meta";
           head.textContent = "①-5 登记三家报价，选定 1 家。下面是示例，可直接改。";
           panel.append(head);
+          const totalQty = pr.lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
+          head.textContent = "①-5 登记三家报价，逐行填数量与单价；数量必须等于申请数量（合计 "
+            + totalQty + " 件），选定 1 家。金额按数量 × 单价自动算。";
           const seeds = [
-            { name: "供应商甲", amount: "2900.00", days: "7", selected: false },
-            { name: "供应商乙", amount: "3000.00", days: "5", selected: true },
-            { name: "供应商丙", amount: "3100.00", days: "9", selected: false },
+            { name: "供应商甲", factor: 1.03, days: "7", selected: false },
+            { name: "供应商乙", factor: 1, days: "5", selected: true },
+            { name: "供应商丙", factor: 1.06, days: "9", selected: false },
           ];
+          const priced = (price, factor) => {
+            const value = Number(price);
+            if (!Number.isFinite(value) || value <= 0) return "";
+            return (value * factor).toFixed(2);
+          };
           seeds.forEach((seed, index) => {
             const line = document.createElement("div");
             line.className = "rfq-line";
             line.append(
               fieldInput("rfq-name-" + index, pr.id, "供应商名称", seed.name),
-              fieldInput("rfq-amount-" + index, pr.id, "报价金额", seed.amount),
               fieldInput("rfq-days-" + index, pr.id, "交期(天)", seed.days),
             );
             const pick = document.createElement("select");
@@ -1409,6 +1441,40 @@
             pick.value = seed.selected ? "1" : "0";
             line.append(pick);
             panel.append(line);
+            pr.lines.forEach((prLine, lineIndex) => {
+              const row = document.createElement("div");
+              row.className = "rfq-line rfq-lineitem";
+              const label = document.createElement("span");
+              label.className = "meta";
+              label.textContent = prLine.itemName + "（申请 " + prLine.qty + "）";
+              const qtyTag = document.createElement("span");
+              qtyTag.className = "rfq-tag";
+              qtyTag.textContent = "数量";
+              const priceTag = document.createElement("span");
+              priceTag.className = "rfq-tag";
+              priceTag.textContent = "单价";
+              const qty = fieldInput("rfq-qty-" + index + "-" + lineIndex, pr.id, "数量", String(prLine.qty));
+              const price = fieldInput(
+                "rfq-price-" + index + "-" + lineIndex,
+                pr.id,
+                "单价",
+                priced(prLine.estUnitPrice, seed.factor),
+              );
+              const sub = document.createElement("span");
+              sub.className = "meta";
+              const sync = () => {
+                const q = Number(qty.value);
+                const p = Number(price.value);
+                sub.textContent = Number.isFinite(q) && q > 0 && Number.isFinite(p) && p > 0
+                  ? "小计 " + (q * p).toFixed(2) + " " + pr.currency
+                  : "";
+              };
+              qty.addEventListener("input", sync);
+              price.addEventListener("input", sync);
+              sync();
+              row.append(label, qtyTag, qty, priceTag, price, sub);
+              panel.append(row);
+            });
           });
           actions.append(panel, button("登记比价", "rfq", pr.id));
         }
@@ -1453,7 +1519,7 @@
           head.className = "meta";
           head.textContent = "①-5 比价结果 · 选定 " + (quotedVendor || "—") + " · 比价人 " + userName(quote.comparerId);
           box.append(head);
-          for (const item of quoteDetailLines(quote, pr.currency)) {
+          for (const item of quoteDetailLines(quote, pr.currency, pr)) {
             const row = document.createElement("div");
             row.className = item.picked ? "rfq-view picked" : "rfq-view";
             row.textContent = (item.picked ? "✔ " : "") + item.text + (item.picked ? " · 选定" : "");
@@ -4355,14 +4421,21 @@
         if (act === "ceo-approve") await api("/api/pr/" + id + "/ceo-approve", { method: "POST", body: "{}" });
         if (act === "rfq") {
           const quotes = [];
+          const doc = (workspace.prs || []).find((row) => row.id === id);
+          const prLines = doc && Array.isArray(doc.lines) ? doc.lines : [];
           for (let index = 0; index < 3; index += 1) {
             const vendorName = fieldValue("rfq-name-" + index, id).trim();
-            const amount = fieldValue("rfq-amount-" + index, id).trim();
             const days = fieldValue("rfq-days-" + index, id).trim();
             const selected = fieldValue("rfq-selected-" + index, id) === "1";
-            if (!vendorName && !amount && !days) continue;
-            if (!vendorName || !amount || days === "") {
-              notice("error", "第 " + (index + 1) + " 家要同时填供应商名称、报价金额和交期");
+            const lines = prLines.map((prLine, lineIndex) => ({
+              qty: fieldValue("rfq-qty-" + index + "-" + lineIndex, id),
+              unitPrice: fieldValue("rfq-price-" + index + "-" + lineIndex, id).trim(),
+            }));
+            const touched = vendorName || days !== ""
+              || lines.some((line) => line.unitPrice !== "" || line.qty !== "");
+            if (!touched) continue;
+            if (!vendorName || days === "") {
+              notice("error", "第 " + (index + 1) + " 家要填供应商名称和交期");
               return;
             }
             const leadTimeDays = Number(days);
@@ -4370,7 +4443,27 @@
               notice("error", "第 " + (index + 1) + " 家交期必须是非负整数天");
               return;
             }
-            quotes.push({ vendorName, amount, leadTimeDays, selected });
+            for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+              const qty = Number(lines[lineIndex].qty);
+              const prLine = prLines[lineIndex];
+              if (!Number.isInteger(qty) || qty <= 0) {
+                notice("error", "第 " + (index + 1) + " 家第 " + (lineIndex + 1) + " 行数量必须是正整数");
+                return;
+              }
+              if (selected && prLine && qty !== Number(prLine.qty)) {
+                notice(
+                  "error",
+                  "第 " + (index + 1) + " 家第 " + (lineIndex + 1) + " 行数量 " + qty
+                    + " 与申请数量 " + prLine.qty + " 不一致，选定家必须按申请数量报价",
+                );
+                return;
+              }
+              if (!lines[lineIndex].unitPrice) {
+                notice("error", "第 " + (index + 1) + " 家第 " + (lineIndex + 1) + " 行要填单价");
+                return;
+              }
+            }
+            quotes.push({ vendorName, leadTimeDays, selected, lines });
           }
           if (quotes.length < 3) {
             notice("error", "三家比价至少要登记 3 家，且选定 1 家");

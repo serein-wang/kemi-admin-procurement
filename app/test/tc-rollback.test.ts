@@ -22,9 +22,9 @@ async function toReadyForPo(app: FastifyInstance, people: People, unitPrice = "1
   if (current.body.rfqRequired) {
     const quoted = await call(app, people.admin, "POST", `/api/pr/${pr.id}/rfq`, {
       quotes: [
-        { vendorName: "供应商甲", amount: pr.amount, leadTimeDays: 3, selected: true },
-        { vendorName: "供应商乙", amount: pr.amount, leadTimeDays: 4, selected: false },
-        { vendorName: "供应商丙", amount: pr.amount, leadTimeDays: 5, selected: false },
+        { vendorName: "供应商甲", leadTimeDays: 3, selected: true, lines: [{ qty: 1, unitPrice }] },
+        { vendorName: "供应商乙", leadTimeDays: 4, selected: false, lines: [{ qty: 1, unitPrice }] },
+        { vendorName: "供应商丙", leadTimeDays: 5, selected: false, lines: [{ qty: 1, unitPrice }] },
       ],
     });
     assert.equal(quoted.status, 200, JSON.stringify(quoted.body));

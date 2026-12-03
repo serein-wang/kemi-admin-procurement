@@ -13,9 +13,9 @@ async function untilFinanceApproved(app: FastifyInstance, sessions: {
   assert.equal((await call(app, sessions.dept, "POST", `/api/pr/${pr.id}/dept-approve`)).status, 200);
   const quoted = await call(app, sessions.admin, "POST", `/api/pr/${pr.id}/rfq`, {
     quotes: [
-      { vendorName: "供应商甲", amount: "2900.00", leadTimeDays: 7, selected: false },
-      { vendorName: "供应商乙", amount: "3000.00", leadTimeDays: 5, selected: true },
-      { vendorName: "供应商丙", amount: "3100.00", leadTimeDays: 9, selected: false },
+      { vendorName: "供应商甲", leadTimeDays: 7, selected: false, lines: [{ qty: 2, unitPrice: "1450.00" }] },
+      { vendorName: "供应商乙", leadTimeDays: 5, selected: true, lines: [{ qty: 2, unitPrice: "1500.00" }] },
+      { vendorName: "供应商丙", leadTimeDays: 9, selected: false, lines: [{ qty: 2, unitPrice: "1550.00" }] },
     ],
   });
   assert.equal(quoted.status, 200, JSON.stringify(quoted.body));

@@ -81,6 +81,8 @@ import type {
   PurchaseRequisition,
   QuoteCompare,
   QuoteInput,
+  QuoteLine,
+  VendorQuote,
   TodoItem,
   User,
   Vendor,
@@ -852,26 +854,78 @@ export class ProcurementService {
     const names = new Set<string>();
     let selected = 0;
     let selectedName = "";
-    const normalized = quotes.map((quote) => {
+    let selectedQuote: VendorQuote | null = null;
+    const normalized = quotes.map((quote, quoteIndex) => {
       const vendorName = this.requiredText(quote.vendorName, "供应商");
       if (names.has(vendorName)) this.fail("RFQ_QUOTES", "供应商名称重复", 422);
       names.add(vendorName);
       if (!Number.isInteger(quote.leadTimeDays) || quote.leadTimeDays < 0) {
         this.fail("RFQ_QUOTES", "交期必须是非负整数天", 422);
       }
-      parseAmount(quote.amount);
+      // 比价必须按请购行逐行报数量与单价，行数不一致直接拒绝。
+      if (!Array.isArray(quote.lines) || quote.lines.length !== pr.lines.length) {
+        this.fail(
+          "RFQ_LINES",
+          `第 ${quoteIndex + 1} 家（${vendorName}）的比价明细要有 ${pr.lines.length} 行，与请购行数一致`,
+          422,
+        );
+      }
+      const lines: QuoteLine[] = pr.lines.map((line, index) => {
+        const input = quote.lines[index];
+        const qty = Number(input?.qty);
+        if (!Number.isInteger(qty) || qty <= 0) {
+          this.fail(
+            "RFQ_QTY",
+            `第 ${quoteIndex + 1} 家（${vendorName}）第 ${index + 1} 行数量必须是正整数`,
+            422,
+          );
+        }
+        const unitPrice = formatStored(input?.unitPrice);
+        const amount = formatAmount(parseAmount(unitPrice) * BigInt(qty));
+        return { itemName: line.itemName, qty, unitPrice, amount };
+      });
+      const amount = formatAmount(lines.reduce((sum, line) => sum + parseAmount(line.amount), 0n));
       if (quote.selected) {
         selected += 1;
         selectedName = vendorName;
+        selectedQuote = {
+          vendorName,
+          amount,
+          leadTimeDays: quote.leadTimeDays,
+          selected: true,
+          lines,
+        };
       }
       return {
         vendorName,
-        amount: formatStored(quote.amount),
+        amount,
         leadTimeDays: quote.leadTimeDays,
         selected: Boolean(quote.selected),
+        lines,
       };
     });
     if (selected !== 1) this.fail("RFQ_QUOTES", "必须且只能选定 1 家供应商", 422);
+    // 选定的报价必须逐行对上申请数量，数量不符不许选定、更不许下推。
+    const pickedQuote = selectedQuote as VendorQuote | null;
+    if (pickedQuote) {
+      for (const [index, line] of pr.lines.entries()) {
+        const quoted = pickedQuote.lines[index];
+        if (quoted.qty !== line.qty) {
+          this.fail(
+            "RFQ_QTY_MISMATCH",
+            `选定供应商「${pickedQuote.vendorName}」第 ${index + 1} 行（${line.itemName}）报价数量 ${quoted.qty}，申请数量 ${line.qty}，数量必须一致`,
+            422,
+          );
+        }
+      }
+      if (parseAmount(pickedQuote.amount) > parseAmount(pr.amount)) {
+        this.fail(
+          "RFQ_OVER_REQUEST",
+          `选定报价 ${pickedQuote.amount} 超过申请金额 ${pr.amount}，请退回申请人调整申请金额后再比价`,
+          422,
+        );
+      }
+    }
     const vendor = this.store.upsertVendor(selectedName);
     const id = this.store.nextId("RFQ");
     this.store.quotes.set(id, {
@@ -955,29 +1009,61 @@ export class ProcurementService {
       this.fail("INVALID_TERMS", "只有月结填写账期天数");
     }
     const quote = this.store.quoteByPr(pr.id);
+    const pickedQuote = quote?.quotes.find((row) => row.selected) ?? null;
     let vendorId: string;
     if (quote) {
       vendorId = quote.selectedVendorId;
+      // 下推前再核一次：比价数量必须等于申请数量，历史数据也不放过。
+      if (pickedQuote) {
+        for (const [index, line] of pr.lines.entries()) {
+          const quoted = pickedQuote.lines?.[index];
+          if (!quoted) break;
+          if (quoted.qty !== line.qty) {
+            this.fail(
+              "RFQ_QTY_MISMATCH",
+              `比价数量与申请数量不符：第 ${index + 1} 行（${line.itemName}）报价 ${quoted.qty}，申请 ${line.qty}，请退回比价改正`,
+              422,
+            );
+          }
+        }
+        if (parseAmount(pickedQuote.amount) > parseAmount(pr.amount)) {
+          this.fail(
+            "RFQ_OVER_REQUEST",
+            `选定报价 ${pickedQuote.amount} 超过申请金额 ${pr.amount}，请退回申请人调整`,
+            422,
+          );
+        }
+      }
     } else {
       const vendorName = this.requiredText(input.vendorName ?? "", "供应商");
       vendorId = this.store.upsertVendor(vendorName).id;
     }
     const now = this.now();
     const id = this.store.nextId("PO");
+    const poLines = pr.lines.map((line, index) => {
+      const quoted = pickedQuote?.lines?.[index];
+      if (!quoted) return { ...line };
+      return {
+        ...line,
+        qty: quoted.qty,
+        estUnitPrice: quoted.unitPrice,
+        estAmount: quoted.amount,
+      };
+    });
     const po: PurchaseOrder = {
       id,
       docNo: id,
       prId: pr.id,
       companyCode: pr.companyCode,
       currency: pr.currency,
-      amount: pr.amount,
+      amount: pickedQuote ? pickedQuote.amount : pr.amount,
       status: "issued",
       applicantId: pr.applicantId,
       issuerId: actor.id,
       vendorId,
       paymentTerms: terms,
       paymentTermsDays: days,
-      lines: pr.lines.map((line) => ({ ...line })),
+      lines: poLines,
       disposition: "unset",
       dispositionMode: null,
       dispositionDone: false,
@@ -995,7 +1081,9 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "issued",
       actorId: actor.id,
-      comment: "①-6 下行政采购单",
+      comment: pickedQuote
+        ? `①-6 下行政采购单，按比价选定金额 ${pickedQuote.amount} ${po.currency}`
+        : "①-6 下行政采购单",
       skipped: false,
     });
     const parked = terms === "prepay" ? "awaiting_prepay" : "awaiting_receipt";

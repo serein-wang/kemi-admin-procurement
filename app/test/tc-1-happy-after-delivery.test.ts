@@ -28,9 +28,9 @@ test("TC-① happy after_delivery 请购到付款", async () => {
 
     const quoted = await call(app, admin, "POST", `/api/pr/${pr.id}/rfq`, {
       quotes: [
-        { vendorName: "供应商甲", amount: "2900.00", leadTimeDays: 7, selected: false },
-        { vendorName: "供应商乙", amount: "3000.00", leadTimeDays: 5, selected: true },
-        { vendorName: "供应商丙", amount: "3100.00", leadTimeDays: 9, selected: false },
+        { vendorName: "供应商甲", leadTimeDays: 7, selected: false, lines: [{ qty: 2, unitPrice: "1450.00" }] },
+        { vendorName: "供应商乙", leadTimeDays: 5, selected: true, lines: [{ qty: 2, unitPrice: "1500.00" }] },
+        { vendorName: "供应商丙", leadTimeDays: 9, selected: false, lines: [{ qty: 2, unitPrice: "1550.00" }] },
       ],
     });
     assert.equal(quoted.body.status, "ready_for_po");

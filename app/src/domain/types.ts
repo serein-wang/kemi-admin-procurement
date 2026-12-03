@@ -182,11 +182,22 @@ export interface Vendor {
   name: string;
 }
 
+export interface QuoteLine {
+  itemName: string;
+  /** 该供应商对这条请购行的报价数量。 */
+  qty: number;
+  unitPrice: string;
+  /** qty × unitPrice，金额由服务端计算，不让人另填。 */
+  amount: string;
+}
+
 export interface VendorQuote {
   vendorName: string;
+  /** 该供应商报价合计 = 各行 amount 之和。 */
   amount: string;
   leadTimeDays: number;
   selected: boolean;
+  lines: QuoteLine[];
 }
 
 export interface QuoteCompare {
@@ -662,7 +673,10 @@ export interface CreatePrInput {
 
 export interface QuoteInput {
   vendorName: string;
-  amount: string;
+  /** 兼容旧调用：给了也以行项数量 × 单价计算为准。 */
+  amount?: string;
   leadTimeDays: number;
   selected: boolean;
+  /** 逐行报价数量与单价，行数必须与请购行一致。 */
+  lines: Array<{ qty: number; unitPrice: string }>;
 }

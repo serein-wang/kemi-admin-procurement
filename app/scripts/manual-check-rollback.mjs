@@ -133,19 +133,44 @@ if (rfqDoc.status === "finance_approved") rfqDoc = (await api(people.ceo, "POST"
 check("进入比价", rfqDoc.status === "sourcing" && rfqDoc.rfqRequired === true, rfqDoc);
 const twoQuotes = await api(people.admin, "POST", `/api/pr/${rfqPr.body.id}/rfq`, {
   quotes: [
-    { vendorName: "只有甲", amount: "4800.00", leadTimeDays: 1, selected: true },
-    { vendorName: "只有乙", amount: "4900.00", leadTimeDays: 2, selected: false },
+    { vendorName: "只有甲", leadTimeDays: 1, selected: true, lines: [{ qty: 1, unitPrice: "4800.00" }] },
+    { vendorName: "只有乙", leadTimeDays: 2, selected: false, lines: [{ qty: 1, unitPrice: "4900.00" }] },
   ],
 });
 check("少于 3 家被拒", twoQuotes.status === 422, twoQuotes.body);
+const wrongQty = await api(people.admin, "POST", `/api/pr/${rfqPr.body.id}/rfq`, {
+  quotes: [
+    { vendorName: "数量甲", leadTimeDays: 6, selected: false, lines: [{ qty: 1, unitPrice: "4800.00" }] },
+    { vendorName: "数量乙", leadTimeDays: 4, selected: true, lines: [{ qty: 2, unitPrice: "4900.00" }] },
+    { vendorName: "数量丙", leadTimeDays: 8, selected: false, lines: [{ qty: 1, unitPrice: "5100.00" }] },
+  ],
+});
+check("选定家数量与申请不符被拒", wrongQty.status === 422 && wrongQty.body.error === "RFQ_QTY_MISMATCH", wrongQty.body);
+const overAmount = await api(people.admin, "POST", `/api/pr/${rfqPr.body.id}/rfq`, {
+  quotes: [
+    { vendorName: "超价甲", leadTimeDays: 6, selected: false, lines: [{ qty: 1, unitPrice: "4800.00" }] },
+    { vendorName: "超价乙", leadTimeDays: 4, selected: true, lines: [{ qty: 1, unitPrice: "5200.00" }] },
+    { vendorName: "超价丙", leadTimeDays: 8, selected: false, lines: [{ qty: 1, unitPrice: "5100.00" }] },
+  ],
+});
+check("选定报价超申请金额被拒", overAmount.status === 422 && overAmount.body.error === "RFQ_OVER_REQUEST", overAmount.body);
 const quoted = await api(people.admin, "POST", `/api/pr/${rfqPr.body.id}/rfq`, {
   quotes: [
-    { vendorName: "比价甲", amount: "4800.00", leadTimeDays: 6, selected: false },
-    { vendorName: "比价乙", amount: "4900.00", leadTimeDays: 4, selected: true },
-    { vendorName: "比价丙", amount: "5100.00", leadTimeDays: 8, selected: false },
+    { vendorName: "比价甲", leadTimeDays: 6, selected: false, lines: [{ qty: 1, unitPrice: "4800.00" }] },
+    { vendorName: "比价乙", leadTimeDays: 4, selected: true, lines: [{ qty: 1, unitPrice: "4900.00" }] },
+    { vendorName: "比价丙", leadTimeDays: 8, selected: false, lines: [{ qty: 1, unitPrice: "5100.00" }] },
   ],
 });
 check("三家报价选定 1 家后进入下单", quoted.status === 200 && quoted.body.status === "ready_for_po", quoted.body);
+const rfqPo = await api(people.admin, "POST", `/api/pr/${rfqPr.body.id}/issue-po`, { paymentTerms: "after_delivery" });
+check(
+  "下推金额取选定报价且数量对得上",
+  rfqPo.status === 200
+    && rfqPo.body.amount === "4900.00"
+    && rfqPo.body.lines[0].qty === 1
+    && rfqPo.body.lines[0].estUnitPrice === "4900.00",
+  rfqPo.body,
+);
 
 console.log("①-8b 处理选项（费用化 / 低值入库）");
 await api(people.settings, "PUT", "/api/settings/thresholds", { values: { THR_CNY_CAPEX: "8000.00" } });
