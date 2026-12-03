@@ -22,6 +22,7 @@ import type {
   RoleAssignment,
   User,
   Vendor,
+  Warehouse,
 } from "../domain/types.js";
 
 /** 进程内存储。嵌入宿主时可以换成同一套仓储接口，不绑定 Canvas。 */
@@ -46,11 +47,25 @@ export class MemoryStore {
   readonly budgetHolds = new Map<string, BudgetHold>();
   readonly vendors = new Map<string, Vendor>();
   readonly quotes = new Map<string, QuoteCompare>();
+  readonly warehouses = new Map<string, Warehouse>();
   /** 请购行贴图字节。单据上只保存 id 与元数据。 */
   readonly images = new Map<string, { mime: ImageMime; bytes: Buffer; name: string }>();
   readonly audits: AuditLog[] = [];
   roleAssignments: RoleAssignment[] = [];
   private seq = 0;
+
+  constructor() {
+    // 仓库是主数据，先给一组可选的默认仓；不影响单据的进程内存储约定。
+    const seeded: Array<Omit<Warehouse, "createdAt">> = [
+      { id: "WH-001", name: "行政仓库", location: "3F 东侧", companyCode: "SZ", active: true },
+      { id: "WH-002", name: "前台备品柜", location: "1F 前台", companyCode: "SZ", active: true },
+      { id: "WH-003", name: "实验室工具柜", location: "5F 实验室", companyCode: "SZ", active: true },
+      { id: "WH-004", name: "香港行政仓", location: "HK Office", companyCode: "HK", active: true },
+    ];
+    for (const row of seeded) {
+      this.warehouses.set(row.id, { ...row, createdAt: "2026-12-01T00:00:00.000Z" });
+    }
+  }
 
   nextId(prefix: string): string {
     this.seq += 1;

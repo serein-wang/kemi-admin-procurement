@@ -8,15 +8,16 @@
     /* Tokens from erp-pro public CSS (Element Plus + shell). Not from KEMI One Canvas. */
     :root {
       color-scheme: light;
-      --ink: #243b57;
-      --muted: #77879a;
-      --line: #e2e8f0;
-      --paper: #f6f8fb;
+      --ink: #192b40;
+      --muted: #63758a;
+      --line: #e0e8f1;
+      --paper: #f4f7fb;
       --card: #fff;
-      --blue: #306bb2;
-      --blue-soft: #eef5ff;
-      --el-primary: #409eff;
-      --el-primary-hover: #66b1ff;
+      --blue: #245dcc;
+      --blue-soft: #eaf1ff;
+      --navy: #14283f;
+      --el-primary: #245dcc;
+      --el-primary-hover: #194eb4;
       --danger: #f56c6c;
       --danger-hover: #f78989;
       --success: #67c23a;
@@ -24,15 +25,15 @@
       --info: #909399;
       --text: #334155;
       --control: #dcdfe6;
-      --radius: 4px;
-      --radius-card: 8px;
+      --radius: 8px;
+      --radius-card: 14px;
       --el-font: "Helvetica Neue", Helvetica, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "微软雅黑", Arial, sans-serif;
     }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     body {
       margin: 0;
-      font: 14px/1.5 var(--el-font);
+      font: 14px/1.55 Inter, "Helvetica Neue", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
       color: var(--ink);
       background: var(--paper);
     }
@@ -40,8 +41,8 @@
       position: sticky;
       top: 0;
       z-index: 20;
-      background: #f6f8fb;
-      border-bottom: 1px solid #e2e8f0;
+      background: #fff;
+      border-bottom: 1px solid var(--line);
     }
     .topbar-inner, main {
       width: min(1180px, calc(100% - 32px));
@@ -70,14 +71,15 @@
       flex: none;
     }
     .product { font-size: 12px; color: var(--muted); line-height: 1.2; }
-    h1 { font-size: 16px; font-weight: 600; margin: 0; color: var(--ink); line-height: 1.35; }
+    h1 { font-size: 18px; font-weight: 680; margin: 0; color: var(--ink); line-height: 1.3; letter-spacing: -0.01em; }
     h2 {
-      font-size: 14px;
-      font-weight: 600;
-      margin: -14px -14px 12px;
-      padding: 10px 14px;
+      font-size: 15px;
+      font-weight: 650;
+      margin: -18px -18px 14px;
+      padding: 14px 18px;
       border-bottom: 1px solid var(--line);
       color: var(--ink);
+      letter-spacing: -0.01em;
     }
     .session {
       font-size: 13px;
@@ -103,22 +105,23 @@
       background: var(--card);
       border: 1px solid var(--line);
       border-radius: var(--radius-card);
-      padding: 14px;
-      margin-bottom: 12px;
+      padding: 18px;
+      margin-bottom: 16px;
       overflow: hidden;
+      box-shadow: 0 2px 5px rgba(27, 64, 98, 0.04);
     }
     label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
     input, select, textarea, button { font: inherit; }
     input, select, textarea {
       width: 100%;
       padding: 0 10px;
-      border: 1px solid var(--control);
-      border-radius: var(--radius);
+      border: 1px solid #d4deeb;
+      border-radius: 7px;
       background: #fff;
       color: var(--ink);
       outline: none;
     }
-    input, select { height: 32px; }
+    input, select { height: 36px; }
     textarea {
       min-height: 72px;
       padding: 6px 10px;
@@ -137,12 +140,13 @@
       box-shadow: 0 0 0 2px rgba(64, 158, 255, 0.16);
     }
     button, .linkish {
-      height: 32px;
+      height: 36px;
       padding: 0 14px;
-      border-radius: var(--radius);
+      border-radius: 8px;
       border: 1px solid var(--el-primary);
       background: var(--el-primary);
       color: #fff;
+      font-weight: 600;
       cursor: pointer;
       text-decoration: none;
       display: inline-flex;
@@ -207,8 +211,8 @@
     #notice .banner { margin-bottom: 12px; }
     .doc {
       border: 1px solid var(--line);
-      border-radius: var(--radius-card);
-      padding: 10px 12px;
+      border-radius: 12px;
+      padding: 14px 16px;
       margin-top: 10px;
       background: #fff;
     }
@@ -260,9 +264,10 @@
     .doc-detail a { color: var(--blue); overflow-wrap: anywhere; }
     #ended-docs { margin-top: 4px; }
     #ended-bar { margin-top: 4px; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; border: 1px solid #ebeef5; }
-    th, td { text-align: left; border-bottom: 1px solid #ebeef5; padding: 8px 10px; vertical-align: top; }
-    th { background: #f5f7fa; color: var(--muted); font-weight: 500; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; border-bottom: 1px solid #edf1f6; padding: 9px 10px; vertical-align: middle; }
+    th { background: #f5f8fc; color: #536781; font-weight: 650; }
+    .table-scroll { max-width: 100%; overflow-x: auto; }
     td { color: var(--text); }
     tbody tr:hover td { background: #f6f8fb; }
     .dropzone {
@@ -375,8 +380,58 @@
     }
     .rfq-view { font-size: 13px; line-height: 1.6; }
     .rfq-view.picked { font-weight: 600; }
-    .disposition-choice { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
-    .disposition-choice label { font-size: 13px; }
+    .disposition-choice { display: grid; gap: 10px; margin: 8px 0 2px; flex: 1 1 100%; width: 100%; }
+    .disposition-choice .choice-title { font-size: 13px; font-weight: 650; color: var(--ink); }
+    .disposition-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .disposition-option {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      margin: 0;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fff;
+      cursor: pointer;
+      color: var(--ink);
+    }
+    .disposition-option:hover { border-color: #b9cdf1; background: #f8faff; }
+    .disposition-option:has(input:checked) { border-color: var(--blue); background: var(--blue-soft); }
+    .disposition-option input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--blue); flex: none; }
+    .disposition-option b { display: block; font-size: 13px; font-weight: 650; }
+    .disposition-option small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+    .disposition-fields { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(150px, 1.4fr) auto; gap: 8px; align-items: center; }
+    .disposition-fields label { margin: 0; font-size: 12px; color: var(--muted); }
+    .disposition-fields input, .disposition-fields select { width: 100%; max-width: none; flex: none; }
+    .wh-toolbar { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 10px; padding: 0 0 14px; align-items: end; }
+    .wh-toolbar label { margin: 0; font-size: 12px; color: var(--muted); }
+    .wh-tabs { display: flex; gap: 6px; margin: 0 0 14px; border-bottom: 1px solid var(--line); padding-bottom: 0; }
+    .wh-tabs button {
+      height: 38px;
+      padding: 0 14px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .wh-tabs button:hover { background: transparent; color: var(--blue); }
+    .wh-tabs button.selected { color: var(--blue); border-bottom-color: var(--blue); background: transparent; }
+    .wh-counts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .wh-chip { padding: 4px 10px; border-radius: 999px; background: #eff4fb; color: #405673; font-size: 12px; font-weight: 600; }
+    .wh-chip.blue { background: var(--blue-soft); color: var(--blue); }
+    .wh-chip.green { background: #e7f6ee; color: #15644b; }
+    .wh-table { min-width: 760px; }
+    .wh-empty { padding: 26px 10px; text-align: center; color: var(--muted); font-size: 13px; }
+    .wh-status { display: inline-block; padding: 3px 8px; border-radius: 5px; background: #eff2f6; color: #53647a; font-size: 12px; font-weight: 650; white-space: nowrap; }
+    .wh-status.green { background: #e7f6ee; color: #15644b; }
+    .wh-status.blue { background: #ebf2ff; color: #2456a8; }
+    @media (max-width: 800px) {
+      .disposition-options { grid-template-columns: 1fr; }
+      .disposition-fields { grid-template-columns: 1fr; }
+      .wh-toolbar { grid-template-columns: 1fr 1fr; }
+    }
     @media (max-width: 800px) {
       .grid { grid-template-columns: 1fr; }
       .path-choices { grid-template-columns: 1fr; }
@@ -506,6 +561,10 @@
         <h2>待办事项</h2>
         <div id="todos" class="meta">登录并选择路径后显示你的待办。</div>
       </div>
+      <div class="card" id="warehouse-card" hidden>
+        <h2>仓库台账 <span id="warehouse-count" class="meta"></span></h2>
+        <div id="warehouse-panel"></div>
+      </div>
       <div class="card">
         <h2>单据</h2>
         <div id="docs" class="meta">选择路径后显示该路径的单据。</div>
@@ -548,6 +607,8 @@
     let todos = [];
     let selectedPath = null;
     let showEnded = false;
+    let warehouseTab = "stock";
+    const warehouseFilter = { warehouseId: "", status: "", recipientId: "", keyword: "" };
     let auditDocNo = "";
     const REJECT_URL = {
       "dept-reject": (id) => "/api/pr/" + id + "/dept-reject",
@@ -757,6 +818,11 @@
     function vendorName(id) {
       const found = (workspace && workspace.vendors || []).find((vendor) => vendor.id === id);
       return found ? found.name : id;
+    }
+
+    function warehouseName(id) {
+      const found = (workspace && workspace.warehouses || []).find((row) => row.id === id);
+      return found ? found.name : (id || "—");
     }
 
     function quoteOf(prId) {
@@ -1382,13 +1448,17 @@
           const choice = document.createElement("div");
           choice.className = "disposition-choice";
           const legend = document.createElement("div");
-          legend.className = "meta";
+          legend.className = "choice-title";
           legend.textContent = "①-8b 处理选项（二选一）";
+          const options = document.createElement("div");
+          options.className = "disposition-options";
+          const radios = [];
           for (const option of [
-            { value: "expense", text: "费用化 · 直接进当期费用，不入库存、不跟踪实物" },
-            { value: "inventory", text: "低值入库 · 进低值易耗品台账，领用时摊销，管实物" },
+            { value: "expense", title: "费用化", desc: "直接进当期费用，不入库存、不跟踪实物" },
+            { value: "inventory", title: "低值入库", desc: "进低值易耗品台账，领用时摊销，管实物" },
           ]) {
             const label = document.createElement("label");
+            label.className = "disposition-option";
             const radio = document.createElement("input");
             radio.type = "radio";
             radio.name = "disp-" + po.id;
@@ -1396,15 +1466,56 @@
             radio.checked = option.value === "expense";
             radio.dataset.field = "disp-" + po.id;
             radio.dataset.id = po.id;
-            label.append(radio, document.createTextNode(" " + option.text));
-            choice.append(label);
+            const copy = document.createElement("span");
+            const bold = document.createElement("b");
+            bold.textContent = option.title;
+            const small = document.createElement("small");
+            small.textContent = option.desc;
+            copy.append(bold, small);
+            label.append(radio, copy);
+            options.append(label);
+            radios.push(radio);
           }
-          const location = document.createElement("input");
-          location.placeholder = "低值入库的存放位置（选费用化可留空）";
-          location.value = "行政仓库";
-          location.dataset.field = "inventory-location";
-          location.dataset.id = po.id;
-          choice.append(location, button("确认 ①-8b", "disposition", po.id));
+          const warehouseLabel = document.createElement("label");
+          warehouseLabel.textContent = "入库仓库";
+          const warehouse = document.createElement("select");
+          warehouse.dataset.field = "inventory-warehouse";
+          warehouse.dataset.id = po.id;
+          const warehouses = (workspace.warehouses || [])
+            .slice()
+            .sort((left, right) => Number(right.companyCode === po.companyCode) - Number(left.companyCode === po.companyCode));
+          for (const row of warehouses) {
+            const option = document.createElement("option");
+            option.value = row.id;
+            option.textContent = row.name + " · " + row.location;
+            warehouse.append(option);
+          }
+          if (!warehouses.length) {
+            const option = document.createElement("option");
+            option.value = "";
+            option.textContent = "没有可用仓库";
+            warehouse.append(option);
+          }
+          warehouseLabel.append(warehouse);
+          const shelfLabel = document.createElement("label");
+          shelfLabel.textContent = "货架位（选填）";
+          const shelf = document.createElement("input");
+          shelf.placeholder = "如 A 架 2 层";
+          shelf.dataset.field = "inventory-shelf";
+          shelf.dataset.id = po.id;
+          shelfLabel.append(shelf);
+          const fields = document.createElement("div");
+          fields.className = "disposition-fields";
+          fields.append(warehouseLabel, shelfLabel, button("确认 ①-8b", "disposition", po.id));
+          const syncFields = () => {
+            const picked = radios.find((row) => row.checked);
+            const isInventory = picked && picked.value === "inventory";
+            warehouse.disabled = !isInventory;
+            shelf.disabled = !isInventory;
+          };
+          for (const radio of radios) radio.addEventListener("change", syncFields);
+          syncFields();
+          choice.append(legend, options, fields);
           actions.append(choice);
         }
         if (po.status === "fully_received" && !po.dispositionDone && po.disposition === "asset" && hasRole("admin")) {
@@ -1516,7 +1627,7 @@
           "低值台账",
           item.spec || "无规格",
           "单价 " + item.unitPrice + " " + item.currency,
-          "存放 " + item.location,
+          "仓库 " + warehouseName(item.warehouseId) + (item.location ? " · 货架 " + item.location : ""),
           "保管 " + userName(item.keeperId),
           "已领用 " + item.issuedQty + "/" + item.qty,
         ].join(" · ");
@@ -1896,7 +2007,284 @@
         wrap.append(bar, endedWrap);
       }
       docsEl.append(wrap);
+      renderWarehouse();
       renderAudits();
+    }
+
+    function renderWarehouse() {
+      const card = document.querySelector("#warehouse-card");
+      const panel = document.querySelector("#warehouse-panel");
+      const countEl = document.querySelector("#warehouse-count");
+      const items = workspace && Array.isArray(workspace.inventory) ? workspace.inventory : [];
+      if (!workspace || selectedPath !== "company" || !items.length) {
+        card.hidden = true;
+        panel.innerHTML = "";
+        return;
+      }
+      card.hidden = false;
+      panel.innerHTML = "";
+
+      const live = items.filter((row) => row.status !== "cancelled");
+      const inStock = live.filter((row) => row.issuedQty === 0);
+      const partly = live.filter((row) => row.issuedQty > 0 && row.issuedQty < row.qty);
+      const allOut = live.filter((row) => row.issuedQty >= row.qty);
+      const stockQty = live.reduce((sum, row) => sum + Math.max(0, row.qty - row.issuedQty), 0);
+      const holders = new Set();
+      for (const row of live) for (const issue of row.issues || []) if (!issue.returnedAt) holders.add(issue.recipientId);
+      countEl.textContent = live.length + " 条台账";
+      countEl.className = "meta";
+
+      const chips = document.createElement("div");
+      chips.className = "wh-counts";
+      for (const [tone, text] of [
+        ["green", "在库 " + stockQty + " 件"],
+        ["blue", "在库条目 " + inStock.length],
+        ["", "部分领用 " + partly.length],
+        ["", "已领完 " + allOut.length],
+        ["", "当前领用 " + holders.size + " 人"],
+      ]) {
+        const chip = document.createElement("span");
+        chip.className = "wh-chip " + tone;
+        chip.textContent = text;
+        chips.append(chip);
+      }
+      panel.append(chips);
+
+      const tabs = document.createElement("div");
+      tabs.className = "wh-tabs";
+      for (const [key, label] of [["stock", "库存台账"], ["records", "领用记录"]]) {
+        const tab = document.createElement("button");
+        tab.type = "button";
+        tab.textContent = label;
+        tab.className = key === warehouseTab ? "selected" : "";
+        tab.addEventListener("click", () => {
+          warehouseTab = key;
+          warehouseFilter.status = "";
+          renderWarehouse();
+        });
+        tabs.append(tab);
+      }
+      panel.append(tabs);
+
+      const recipients = [...new Set(items.flatMap((row) => (row.issues || []).map((issue) => issue.recipientId)))];
+      const toolbar = document.createElement("div");
+      toolbar.className = "wh-toolbar";
+
+      const makeField = (labelText, control) => {
+        const label = document.createElement("label");
+        label.textContent = labelText;
+        label.append(control);
+        return label;
+      };
+
+      const warehouseSelect = document.createElement("select");
+      const allWarehouse = document.createElement("option");
+      allWarehouse.value = "";
+      allWarehouse.textContent = "全部仓库";
+      warehouseSelect.append(allWarehouse);
+      for (const row of workspace.warehouses || []) {
+        const option = document.createElement("option");
+        option.value = row.id;
+        option.textContent = row.name;
+        option.selected = row.id === warehouseFilter.warehouseId;
+        warehouseSelect.append(option);
+      }
+
+      const statusSelect = document.createElement("select");
+      const statusOptions = warehouseTab === "stock"
+        ? [["", "全部状态"], ["in_stock", "在库"], ["partially_issued", "部分领用"], ["issued", "已领完"], ["cancelled", "已撤销"]]
+        : [["", "全部状态"], ["open", "领用中"], ["returned", "已归还"]];
+      for (const [value, text] of statusOptions) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = text;
+        option.selected = value === warehouseFilter.status;
+        statusSelect.append(option);
+      }
+
+      const recipientSelect = document.createElement("select");
+      const allRecipient = document.createElement("option");
+      allRecipient.value = "";
+      allRecipient.textContent = "全部领用人";
+      recipientSelect.append(allRecipient);
+      for (const id of recipients) {
+        const option = document.createElement("option");
+        option.value = id;
+        option.textContent = userName(id);
+        option.selected = id === warehouseFilter.recipientId;
+        recipientSelect.append(option);
+      }
+
+      const keyword = document.createElement("input");
+      keyword.placeholder = "物品、编号或规格";
+      keyword.value = warehouseFilter.keyword;
+      keyword.setAttribute("aria-label", "仓库台账搜索");
+
+      const tableWrap = document.createElement("div");
+      tableWrap.className = "table-scroll";
+
+      const paint = () => {
+        while (tableWrap.firstChild) tableWrap.removeChild(tableWrap.firstChild);
+        if (warehouseTab === "stock") {
+          const keywordText = warehouseFilter.keyword.trim().toLowerCase();
+          const matched = items.filter((row) => {
+            if (warehouseFilter.warehouseId && row.warehouseId !== warehouseFilter.warehouseId) return false;
+            if (warehouseFilter.status && row.status !== warehouseFilter.status) return false;
+            const openFor = (row.issues || []).filter((issue) => !issue.returnedAt);
+            if (warehouseFilter.recipientId && !openFor.some((issue) => issue.recipientId === warehouseFilter.recipientId)) return false;
+            if (keywordText) {
+              const haystack = [row.docNo, row.itemName, row.spec, warehouseName(row.warehouseId)]
+                .concat(openFor.map((issue) => userName(issue.recipientId)))
+                .join(" ").toLowerCase();
+              if (!haystack.includes(keywordText)) return false;
+            }
+            return true;
+          });
+          if (!matched.length) {
+            const empty = document.createElement("div");
+            empty.className = "wh-empty";
+            empty.textContent = "没有符合条件的库存台账。";
+            tableWrap.append(empty);
+            return;
+          }
+          const table = document.createElement("table");
+          table.className = "wh-table";
+          const head = document.createElement("thead");
+          const headRow = document.createElement("tr");
+          for (const text of ["物品", "台账号", "仓库", "在库/入库", "已领用", "状态", "当前领用人", "最近领用"]) {
+            const th = document.createElement("th");
+            th.textContent = text;
+            headRow.append(th);
+          }
+          head.append(headRow);
+          const body = document.createElement("tbody");
+          for (const row of matched) {
+            const tr = document.createElement("tr");
+            const openFor = (row.issues || []).filter((issue) => !issue.returnedAt);
+            const latest = (row.issues || []).slice().sort((left, right) => String(right.issuedAt).localeCompare(String(left.issuedAt)))[0];
+            const cells = [
+              (row.itemName || "") + (row.spec ? " · " + row.spec : ""),
+              row.docNo,
+              warehouseName(row.warehouseId) + (row.location ? " · " + row.location : ""),
+              Math.max(0, row.qty - row.issuedQty) + " / " + row.qty,
+              String(row.issuedQty),
+            ];
+            for (const text of cells) {
+              const td = document.createElement("td");
+              td.textContent = text;
+              tr.append(td);
+            }
+            const statusTd = document.createElement("td");
+            const status = document.createElement("span");
+            status.className = "wh-status " + (row.status === "in_stock" ? "green" : row.status === "partially_issued" ? "blue" : "");
+            status.textContent = inventoryStatusLabel(row.status);
+            statusTd.append(status);
+            tr.append(statusTd);
+            const holderTd = document.createElement("td");
+            holderTd.textContent = openFor.length ? openFor.map((issue) => userName(issue.recipientId)).join("、") : "—";
+            tr.append(holderTd);
+            const latestTd = document.createElement("td");
+            latestTd.textContent = latest ? String(latest.issuedAt).slice(0, 10) : "—";
+            tr.append(latestTd);
+            body.append(tr);
+          }
+          table.append(head, body);
+          tableWrap.append(table);
+          return;
+        }
+
+        const keywordText = warehouseFilter.keyword.trim().toLowerCase();
+        const records = [];
+        for (const row of items) {
+          if (warehouseFilter.warehouseId && row.warehouseId !== warehouseFilter.warehouseId) continue;
+          for (const issue of row.issues || []) {
+            if (warehouseFilter.recipientId && issue.recipientId !== warehouseFilter.recipientId) continue;
+            const state = issue.returnedAt ? "returned" : "open";
+            if (warehouseFilter.status && warehouseFilter.status !== state) continue;
+            if (keywordText) {
+              const haystack = [row.docNo, row.itemName, row.spec, userName(issue.recipientId), userName(issue.issuedById), issue.note || ""]
+                .join(" ").toLowerCase();
+              if (!haystack.includes(keywordText)) continue;
+            }
+            records.push({ row, issue, state });
+          }
+        }
+        records.sort((left, right) => String(right.issue.issuedAt).localeCompare(String(left.issue.issuedAt)));
+        if (!records.length) {
+          const empty = document.createElement("div");
+          empty.className = "wh-empty";
+          empty.textContent = "没有符合条件的领用记录。";
+          tableWrap.append(empty);
+          return;
+        }
+        const table = document.createElement("table");
+        table.className = "wh-table";
+        const head = document.createElement("thead");
+        const headRow = document.createElement("tr");
+        for (const text of ["领用时间", "物品", "仓库", "数量", "领用人", "经办人", "状态", "备注"]) {
+          const th = document.createElement("th");
+          th.textContent = text;
+          headRow.append(th);
+        }
+        head.append(headRow);
+        const body = document.createElement("tbody");
+        for (const entry of records) {
+          const tr = document.createElement("tr");
+          const cells = [
+            String(entry.issue.issuedAt).slice(0, 10),
+            entry.row.itemName,
+            warehouseName(entry.row.warehouseId),
+            String(entry.issue.qty),
+            userName(entry.issue.recipientId),
+            userName(entry.issue.issuedById),
+          ];
+          for (const text of cells) {
+            const td = document.createElement("td");
+            td.textContent = text;
+            tr.append(td);
+          }
+          const stateTd = document.createElement("td");
+          const state = document.createElement("span");
+          state.className = "wh-status " + (entry.state === "open" ? "blue" : "");
+          state.textContent = entry.state === "open" ? "领用中" : "已归还";
+          stateTd.append(state);
+          tr.append(stateTd);
+          const noteTd = document.createElement("td");
+          noteTd.textContent = entry.issue.returnedAt
+            ? (entry.issue.returnReason ? "归还：" + entry.issue.returnReason : "已归还")
+            : (entry.issue.note || "—");
+          tr.append(noteTd);
+          body.append(tr);
+        }
+        table.append(head, body);
+        tableWrap.append(table);
+      };
+
+      warehouseSelect.addEventListener("change", () => {
+        warehouseFilter.warehouseId = warehouseSelect.value;
+        paint();
+      });
+      statusSelect.addEventListener("change", () => {
+        warehouseFilter.status = statusSelect.value;
+        paint();
+      });
+      recipientSelect.addEventListener("change", () => {
+        warehouseFilter.recipientId = recipientSelect.value;
+        paint();
+      });
+      keyword.addEventListener("input", () => {
+        warehouseFilter.keyword = keyword.value;
+        paint();
+      });
+
+      toolbar.append(
+        makeField("仓库", warehouseSelect),
+        makeField(warehouseTab === "stock" ? "状态" : "领用状态", statusSelect),
+        makeField("领用人", recipientSelect),
+        makeField("搜索", keyword),
+      );
+      panel.append(toolbar, tableWrap);
+      paint();
     }
 
     function renderAudits() {
@@ -3868,7 +4256,10 @@
           if (mode === "inventory") {
             await api("/api/po/" + id + "/inventory", {
               method: "POST",
-              body: JSON.stringify({ location: fieldValue("inventory-location", id) }),
+              body: JSON.stringify({
+                warehouseId: fieldValue("inventory-warehouse", id),
+                location: fieldValue("inventory-shelf", id),
+              }),
             });
           } else {
             await api("/api/po/" + id + "/expense", { method: "POST", body: "{}" });

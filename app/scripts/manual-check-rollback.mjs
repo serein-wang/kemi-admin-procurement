@@ -169,7 +169,13 @@ async function lowValuePo(qty, itemName) {
   return po.body;
 }
 const inboundPo = await lowValuePo(5, "工具箱");
-const inbound = await api(people.admin, "POST", `/api/po/${inboundPo.id}/inventory`, { location: "行政仓库 B 架" });
+const warehouseList = (await api(people.admin, "GET", "/api/warehouses")).body.warehouses;
+const inboundWarehouse = warehouseList.find((row) => row.name === "行政仓库") || warehouseList[0];
+check("仓库可选", warehouseList.length >= 1, warehouseList);
+const inbound = await api(people.admin, "POST", `/api/po/${inboundPo.id}/inventory`, {
+  warehouseId: inboundWarehouse.id,
+  location: "B 架",
+});
 check("低值入库生成台账", inbound.status === 200 && inbound.body.items[0].status === "in_stock", inbound.body);
 const itemId = inbound.body.items[0].id;
 const peopleList = (await api(people.admin, "GET", "/api/workspace")).body.users;
@@ -198,12 +204,12 @@ const inventoryAfterExpense = (await api(people.admin, "GET", "/api/workspace"))
 check("费用化不入库存", exp.status === 200 && exp.body.dispositionMode === "expense" && inventoryAfterExpense.length === 0, exp.body);
 check(
   "已费用化不能再入库",
-  (await api(people.admin, "POST", `/api/po/${expPo.id}/inventory`, { location: "仓库" })).status === 409,
+  (await api(people.admin, "POST", `/api/po/${expPo.id}/inventory`, { warehouseId: inboundWarehouse.id })).status === 409,
 );
 const ledger = (await api(people.admin, "GET", "/api/workspace")).body.inventory.find((row) => row.id === itemId);
 check(
   "台账可查物品、领用人、状态",
-  ledger.itemName === "工具箱" && ledger.status === "in_stock"
+  ledger.itemName === "工具箱" && ledger.status === "in_stock" && ledger.warehouseId === inboundWarehouse.id
     && ledger.issues.some((row) => row.recipientId === recipient.id && row.returnedAt !== null),
   ledger,
 );

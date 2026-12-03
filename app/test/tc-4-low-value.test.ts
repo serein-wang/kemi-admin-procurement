@@ -104,7 +104,8 @@ test("TC-Q7 低值批量收货一次收完，标准单不能走批量，缺审�
     assert.equal(handle.store.pos.get(po.body.id)?.disposition, "expense");
     assert.equal(handle.store.grns.size, 1);
     const inbound = await call(app, people.admin, "POST", `/api/po/${po.body.id}/inventory`, {
-      location: "行政仓库 B 架",
+      warehouseId: "WH-001",
+      location: "B 架",
     });
     assert.equal(inbound.status, 200, JSON.stringify(inbound.body));
     assert.equal(inbound.body.po.dispositionMode, "inventory");
@@ -112,6 +113,7 @@ test("TC-Q7 低值批量收货一次收完，标准单不能走批量，缺审�
     assert.equal(inbound.body.items[0].itemName, "回形针");
     assert.equal(inbound.body.items[0].qty, 10);
     assert.equal(inbound.body.items[0].status, "in_stock");
+    assert.equal(inbound.body.items[0].warehouseId, "WH-001");
     assert.equal(erp.calls.length, 1);
     assert.equal(erp.calls[0]?.lines[0]?.category, "low_value");
     assert.equal(erp.calls[0]?.sessionKind, "admin_inbound");

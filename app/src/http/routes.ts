@@ -466,7 +466,23 @@ export async function registerRoutes(
     const session = requireSession(request);
     const input = body(request);
     return handle.service.postInventory(session.userId, (request.params as { id: string }).id, {
+      warehouseId: typeof input.warehouseId === "string" ? input.warehouseId : undefined,
       location: typeof input.location === "string" ? input.location : undefined,
+    });
+  });
+
+  app.get("/api/warehouses", async (request) => {
+    requireSession(request);
+    return { warehouses: handle.service.listWarehouses() };
+  });
+
+  app.post("/api/warehouses", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    return handle.service.createWarehouse(session.userId, {
+      name: text(input.name),
+      location: typeof input.location === "string" ? input.location : undefined,
+      companyCode: typeof input.companyCode === "string" ? input.companyCode : undefined,
     });
   });
 

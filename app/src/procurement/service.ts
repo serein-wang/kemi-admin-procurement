@@ -84,6 +84,7 @@ import type {
   TodoItem,
   User,
   Vendor,
+  Warehouse,
 } from "../domain/types.js";
 import type { ErpProInboundPort } from "../erp/inbound.js";
 import { displayNameFromProfile, type OidcUserProfile } from "../oidc/client.js";
@@ -1278,7 +1279,7 @@ export class ProcurementService {
   async postInventory(
     actorId: string,
     poId: string,
-    input: { location?: string } = {},
+    input: { warehouseId?: string; location?: string } = {},
   ): Promise<{ po: PurchaseOrder; items: InventoryItem[] }> {
     const actor = this.requireUser(actorId);
     const po = this.po(poId);
@@ -1287,7 +1288,8 @@ export class ProcurementService {
     if (po.disposition !== "expense") this.fail("NEED_ASSET_CARD", "D4 判定为固定资产，请建卡", 409);
     if (po.dispositionDone) this.fail("INVALID_STATE", "①-8 去向已办理", 409);
     if (po.lines.length === 0) this.fail("INVALID_STATE", "采购单没有可入库的行项", 409);
-    const location = this.requiredText(input.location ?? "行政仓库", "存放位置");
+    const warehouse = this.pickWarehouse(input.warehouseId);
+    const location = (input.location ?? "").trim();
     const grn = this.confirmedGrns(po).at(-1) ?? null;
     const ack = await this.erp.pushAdminInbound({
       sourceDocNo: po.docNo,
@@ -1310,6 +1312,7 @@ export class ProcurementService {
         grnId: grn?.id ?? null,
         companyCode: po.companyCode,
         currency: po.currency,
+        warehouseId: warehouse.id,
         itemName: line.itemName,
         spec: line.spec,
         category: line.category,
@@ -1332,7 +1335,7 @@ export class ProcurementService {
         fromStatus: null,
         toStatus: "in_stock",
         actorId: actor.id,
-        comment: `①-8b 低值入库：${line.itemName} × ${line.qty}，存放 ${location}`,
+        comment: `①-8b 低值入库：${line.itemName} × ${line.qty} → ${warehouse.name}${location ? " " + location : ""}`,
         skipped: false,
       });
       return item;
@@ -1518,6 +1521,38 @@ export class ProcurementService {
 
   getInventory(id: string): InventoryItem {
     return clone(this.inventoryItem(id));
+  }
+
+  listWarehouses(): Warehouse[] {
+    return [...this.store.warehouses.values()]
+      .filter((row) => row.active)
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .map((row) => ({ ...row }));
+  }
+
+  createWarehouse(
+    actorId: string,
+    input: { name: string; location?: string; companyCode?: string },
+  ): Warehouse {
+    const actor = this.requireUser(actorId);
+    this.requireRole(actor, "admin");
+    const name = this.requiredText(input.name, "仓库名称");
+    const companyCode = (input.companyCode ?? "SZ") as Warehouse["companyCode"];
+    if (companyCode !== "SZ" && companyCode !== "HK") this.fail("INVALID_COMPANY", "公司只能是 SZ 或 HK");
+    if ([...this.store.warehouses.values()].some((row) => row.name === name && row.active)) {
+      this.fail("DUPLICATE_WAREHOUSE", "仓库名称已存在", 409);
+    }
+    const id = this.store.nextId("WH");
+    const row: Warehouse = {
+      id,
+      name,
+      location: (input.location ?? "").trim(),
+      companyCode,
+      active: true,
+      createdAt: this.now(),
+    };
+    this.store.warehouses.set(row.id, row);
+    return { ...row };
   }
 
   transferAsset(
@@ -4173,6 +4208,7 @@ export class ProcurementService {
     audits: AuditLog[];
     quotes: QuoteCompare[];
     vendors: Vendor[];
+    warehouses: Warehouse[];
   } {
     return {
       users: this.listUsers(),
@@ -4195,6 +4231,7 @@ export class ProcurementService {
     audits: this.store.audits.map((row) => clone(row)),
     quotes: [...this.store.quotes.values()].map((row) => clone(row)),
     vendors: [...this.store.vendors.values()].map((row) => ({ ...row })),
+    warehouses: this.listWarehouses(),
     };
   }
 
@@ -5247,6 +5284,14 @@ export class ProcurementService {
   private inventoryItem(id: string): InventoryItem {
     const row = this.store.inventory.get(id);
     if (!row) this.fail("NOT_FOUND", "库存台账不存在", 404);
+    return row;
+  }
+
+  private pickWarehouse(id: string | undefined): Warehouse {
+    const raw = (id ?? "").trim();
+    if (!raw) this.fail("WAREHOUSE_REQUIRED", "低值入库必须选择仓库", 422);
+    const row = this.store.warehouses.get(raw);
+    if (!row || !row.active) this.fail("WAREHOUSE_NOT_FOUND", "仓库不存在或已停用", 422);
     return row;
   }
 

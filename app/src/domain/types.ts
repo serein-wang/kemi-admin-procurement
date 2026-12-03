@@ -243,6 +243,16 @@ export interface Grn {
   createdBy: string;
 }
 
+export interface Warehouse {
+  id: string;
+  name: string;
+  /** 仓库所在地点，如「3F 东侧」。 */
+  location: string;
+  companyCode: CompanyCode;
+  active: boolean;
+  createdAt: string;
+}
+
 export type InventoryStatus = "in_stock" | "partially_issued" | "issued" | "cancelled";
 
 export interface InventoryIssue {
@@ -264,6 +274,7 @@ export interface InventoryItem {
   grnId: string | null;
   companyCode: CompanyCode;
   currency: CurrencyCode;
+  warehouseId: string;
   itemName: string;
   spec: string;
   category: AdminCategory;
@@ -271,7 +282,7 @@ export interface InventoryItem {
   issuedQty: number;
   unitPrice: string;
   amount: string;
-  /** 存放位置，如「行政仓库 A 架」。 */
+  /** 仓库内的货架位，可空；仓库本身见 warehouseId。 */
   location: string;
   /** 入库登记人，默认也是未领用时的保管人。 */
   keeperId: string;

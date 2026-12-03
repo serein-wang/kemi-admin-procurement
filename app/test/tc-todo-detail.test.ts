@@ -239,8 +239,11 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(html, /button\("退回申请人", "pr-return-applicant", pr\.id, "danger"\)/);
     assert.match(html, /button\("撤销去向", "po-undo-disposition", po\.id, "ghost"\)/);
     assert.match(html, /①-8b 处理选项（二选一）/);
-    assert.match(html, /费用化 · 直接进当期费用，不入库存、不跟踪实物/);
-    assert.match(html, /低值入库 · 进低值易耗品台账，领用时摊销，管实物/);
+    assert.match(html, /直接进当期费用，不入库存、不跟踪实物/);
+    assert.match(html, /进低值易耗品台账，领用时摊销，管实物/);
+    assert.match(html, /disposition-option/);
+    assert.match(html, /function renderWarehouse\(\)/);
+    assert.match(html, /allWarehouse\.textContent = "全部仓库"/);
     assert.match(html, /button\("确认 ①-8b", "disposition", po\.id\)/);
     assert.match(html, /button\("领用", "inventory-issue", item\.id\)/);
     assert.match(html, /button\("全部归还", "inventory-return", item\.id, "ghost"\)/);

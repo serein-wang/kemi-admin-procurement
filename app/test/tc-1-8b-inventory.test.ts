@@ -39,12 +39,15 @@ test("①-8b 费用化不入库存，低值入库生成台账，领用与归还�
     assert.equal(handle.store.inventory.size, 0);
     assert.equal(erp.calls.length, 0);
     // 已费用化后不能再入库
-    const lateInbound = await call(app, people.admin, "POST", `/api/po/${expPo.id}/inventory`, { location: "行政仓库" });
+    const lateInbound = await call(app, people.admin, "POST", `/api/po/${expPo.id}/inventory`, { warehouseId: "WH-001" });
     assert.equal(lateInbound.status, 409);
 
     // 低值入库：生成台账
     const po = await receivedLowValue(app, people, 5, "100.00");
-    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { location: "行政仓库 B 架" });
+    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, {
+      warehouseId: "WH-001",
+      location: "B 架",
+    });
     assert.equal(inbound.status, 200, JSON.stringify(inbound.body));
     assert.equal(inbound.body.po.dispositionMode, "inventory");
     assert.equal(inbound.body.items.length, 1);
@@ -53,7 +56,8 @@ test("①-8b 费用化不入库存，低值入库生成台账，领用与归还�
     assert.equal(inbound.body.items[0].qty, 5);
     assert.equal(inbound.body.items[0].issuedQty, 0);
     assert.equal(inbound.body.items[0].status, "in_stock");
-    assert.equal(inbound.body.items[0].location, "行政仓库 B 架");
+    assert.equal(inbound.body.items[0].warehouseId, "WH-001");
+    assert.equal(inbound.body.items[0].location, "B 架");
     assert.equal(inbound.body.items[0].keeperId, people.admin.user.id);
     assert.equal(erp.calls.length, 1);
     assert.equal(erp.calls[0]?.sessionKind, "admin_inbound");
@@ -134,24 +138,33 @@ test("①-8b 费用化不入库存，低值入库生成台账，领用与归还�
 });
 
 test("①-8b 只有行政能办，财务和申请人不能替办；台账可按状态和领用人查", async () => {
-  const { app } = await boot();
+  const { app, handle } = await boot();
   try {
     const people = await loginActors(app);
     const po = await receivedLowValue(app, people, 3, "100.00");
 
     assert.equal(
-      (await call(app, people.finance, "POST", `/api/po/${po.id}/inventory`, { location: "财务柜" })).status,
+      (await call(app, people.finance, "POST", `/api/po/${po.id}/inventory`, { warehouseId: "WH-001" })).status,
       403,
     );
     assert.equal(
-      (await call(app, people.applicant, "POST", `/api/po/${po.id}/inventory`, { location: "工位" })).status,
+      (await call(app, people.applicant, "POST", `/api/po/${po.id}/inventory`, { warehouseId: "WH-001" })).status,
       403,
     );
 
-    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, {});
+    // 不选仓库直接拒绝
+    const noWarehouse = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, {});
+    assert.equal(noWarehouse.status, 422);
+    assert.equal(noWarehouse.body.error, "WAREHOUSE_REQUIRED");
+    assert.equal(handle.store.inventory.size, 0);
+
+    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { warehouseId: "WH-002" });
     assert.equal(inbound.status, 200, JSON.stringify(inbound.body));
     const itemId = inbound.body.items[0].id as string;
-    assert.equal(inbound.body.items[0].location, "行政仓库");
+    assert.equal(inbound.body.items[0].warehouseId, "WH-002");
+    assert.equal(inbound.body.items[0].location, "");
+    const warehouses = await call(app, people.applicant, "GET", "/api/warehouses");
+    assert.equal(warehouses.body.warehouses.some((row: { id: string }) => row.id === "WH-002"), true);
 
     assert.equal(
       (await call(app, people.finance, "POST", `/api/inventory/${itemId}/issue`, { recipientId: people.finance.user.id, qty: 1 })).status,
@@ -169,6 +182,45 @@ test("①-8b 只有行政能办，财务和申请人不能替办；台账可按�
     assert.equal(row.issuedQty, 3);
     assert.equal(row.issues[0].recipientId, people.dept.user.id);
     assert.equal(row.poId, po.id);
+  } finally {
+    await app.close();
+  }
+});
+
+test("仓库是主数据：可选、必须有、行政可新增，重名与越权被拒", async () => {
+  const { app } = await boot();
+  try {
+    const people = await loginActors(app);
+
+    const listed = await call(app, people.applicant, "GET", "/api/warehouses");
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.warehouses.length >= 3, true);
+    assert.equal(listed.body.warehouses.every((row: { active: boolean }) => row.active), true);
+
+    const created = await call(app, people.admin, "POST", "/api/warehouses", {
+      name: "测试分仓",
+      location: "B1 储物间",
+      companyCode: "SZ",
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.equal(created.body.name, "测试分仓");
+    const duplicated = await call(app, people.admin, "POST", "/api/warehouses", { name: "测试分仓" });
+    assert.equal(duplicated.status, 409);
+    assert.equal(
+      (await call(app, people.finance, "POST", "/api/warehouses", { name: "财务私仓" })).status,
+      403,
+    );
+
+    const po = await receivedLowValue(app, people, 2, "100.00");
+    const badWarehouse = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { warehouseId: "WH-999" });
+    assert.equal(badWarehouse.status, 422);
+    assert.equal(badWarehouse.body.error, "WAREHOUSE_NOT_FOUND");
+    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, {
+      warehouseId: created.body.id,
+      location: "1 号架",
+    });
+    assert.equal(inbound.status, 200, JSON.stringify(inbound.body));
+    assert.equal(inbound.body.items[0].warehouseId, created.body.id);
   } finally {
     await app.close();
   }
