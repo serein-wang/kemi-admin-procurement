@@ -60,6 +60,8 @@ import type {
   ExpenseClaim,
   ExpenseLine,
   Grn,
+  InventoryItem,
+  InventoryIssue,
   InvoiceRegister,
   MatchSheet,
   OverdueChase,
@@ -976,6 +978,7 @@ export class ProcurementService {
       paymentTermsDays: days,
       lines: pr.lines.map((line) => ({ ...line })),
       disposition: "unset",
+      dispositionMode: null,
       dispositionDone: false,
       erpInboundRefs: [],
       reserveStatus: "hard",
@@ -1242,25 +1245,18 @@ export class ProcurementService {
     return clone(grn);
   }
 
-  async postExpense(actorId: string, poId: string): Promise<PurchaseOrder> {
+  /**
+   * ①-8b 费用化：买回来直接进当期费用，不进库存台账、不做实物跟踪。
+   * 需要跟踪实物时走 postInventory（①-8b 低值入库）。
+   */
+  postExpense(actorId: string, poId: string): PurchaseOrder {
     const actor = this.requireUser(actorId);
     const po = this.po(poId);
     this.requireRole(actor, "admin");
     if (po.status !== "fully_received") this.fail("INVALID_STATE", "须全部收货后才能费用化", 409);
     if (po.disposition !== "expense") this.fail("NEED_ASSET_CARD", "D4 判定为固定资产，请建卡", 409);
-    if (po.dispositionDone) this.fail("INVALID_STATE", "费用化已完成", 409);
-    const inboundLines = po.lines
-      .filter((line) => line.category === "consumable" || line.category === "low_value")
-      .map((line) => ({ itemName: line.itemName, qty: line.qty, category: line.category }));
-    if (inboundLines.length > 0) {
-      const ack = await this.erp.pushAdminInbound({
-        sourceDocNo: po.docNo,
-        companyCode: po.companyCode,
-        lines: inboundLines,
-        sessionKind: "admin_inbound",
-      });
-      po.erpInboundRefs.push(ack.ref);
-    }
+    if (po.dispositionDone) this.fail("INVALID_STATE", "①-8 去向已办理", 409);
+    po.dispositionMode = "expense";
     po.dispositionDone = true;
     po.updatedAt = this.now();
     this.audit({
@@ -1269,10 +1265,193 @@ export class ProcurementService {
       fromStatus: po.status,
       toStatus: po.status,
       actorId: actor.id,
-      comment: inboundLines.length > 0 ? "①-8b 费用化，并提交行政入库 stub" : "①-8b 费用化（纯服务，不入库）",
+      comment: "①-8b 费用化：直接进当期费用，不入库存、不做实物台账",
       skipped: false,
     });
     return clone(po);
+  }
+
+  /**
+   * ①-8b 低值入库：进低值易耗品台账，领用时再摊销，记实物、领用与盘点。
+   * 与费用化是同一节点的二选一，已办费用化或建卡时拒绝。
+   */
+  async postInventory(
+    actorId: string,
+    poId: string,
+    input: { location?: string } = {},
+  ): Promise<{ po: PurchaseOrder; items: InventoryItem[] }> {
+    const actor = this.requireUser(actorId);
+    const po = this.po(poId);
+    this.requireRole(actor, "admin");
+    if (po.status !== "fully_received") this.fail("INVALID_STATE", "须全部收货后才能入库", 409);
+    if (po.disposition !== "expense") this.fail("NEED_ASSET_CARD", "D4 判定为固定资产，请建卡", 409);
+    if (po.dispositionDone) this.fail("INVALID_STATE", "①-8 去向已办理", 409);
+    if (po.lines.length === 0) this.fail("INVALID_STATE", "采购单没有可入库的行项", 409);
+    const location = this.requiredText(input.location ?? "行政仓库", "存放位置");
+    const grn = this.confirmedGrns(po).at(-1) ?? null;
+    const ack = await this.erp.pushAdminInbound({
+      sourceDocNo: po.docNo,
+      companyCode: po.companyCode,
+      lines: po.lines.map((line) => ({
+        itemName: line.itemName,
+        qty: line.qty,
+        category: line.category,
+      })),
+      sessionKind: "admin_inbound",
+    });
+    po.erpInboundRefs.push(ack.ref);
+    const now = this.now();
+    const items: InventoryItem[] = po.lines.map((line) => {
+      const id = this.store.nextId("INVT");
+      const item: InventoryItem = {
+        id,
+        docNo: id,
+        poId: po.id,
+        grnId: grn?.id ?? null,
+        companyCode: po.companyCode,
+        currency: po.currency,
+        itemName: line.itemName,
+        spec: line.spec,
+        category: line.category,
+        qty: line.qty,
+        issuedQty: 0,
+        unitPrice: line.estUnitPrice,
+        amount: line.estAmount,
+        location,
+        keeperId: actor.id,
+        status: "in_stock",
+        issues: [],
+        note: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.store.inventory.set(item.id, item);
+      this.audit({
+        entity: "INVT",
+        entityId: item.id,
+        fromStatus: null,
+        toStatus: "in_stock",
+        actorId: actor.id,
+        comment: `①-8b 低值入库：${line.itemName} × ${line.qty}，存放 ${location}`,
+        skipped: false,
+      });
+      return item;
+    });
+    po.dispositionMode = "inventory";
+    po.dispositionDone = true;
+    po.updatedAt = now;
+    this.audit({
+      entity: "PO",
+      entityId: po.id,
+      fromStatus: po.status,
+      toStatus: po.status,
+      actorId: actor.id,
+      comment: `①-8b 低值入库：生成 ${items.length} 条台账，提交行政入库 stub`,
+      skipped: false,
+    });
+    return { po: clone(po), items: items.map((item) => clone(item)) };
+  }
+
+  /** ①-8b 领用：记谁领了、领了几件、什么时候领的，可分批。 */
+  issueInventory(
+    actorId: string,
+    itemId: string,
+    input: { recipientId: string; qty: number; note?: string | null },
+  ): InventoryItem {
+    const actor = this.requireUser(actorId);
+    this.requireRole(actor, "admin");
+    const item = this.inventoryItem(itemId);
+    if (item.status === "cancelled") this.fail("INVALID_STATE", "台账已撤销，不能领用", 409);
+    const remaining = item.qty - item.issuedQty;
+    if (remaining <= 0) this.fail("INVENTORY_EMPTY", "该台账已全部领用", 409);
+    const qty = input.qty;
+    if (!Number.isInteger(qty) || qty < 1 || qty > remaining) {
+      this.fail("INVALID_QTY", `领用数量须为 1 到 ${remaining} 的整数`, 422);
+    }
+    const recipient = this.requireCustodian(input.recipientId);
+    const now = this.now();
+    const issue: InventoryIssue = {
+      id: this.store.nextId("ISSUE"),
+      qty,
+      recipientId: recipient.id,
+      issuedById: actor.id,
+      issuedAt: now,
+      returnedAt: null,
+      returnReason: null,
+      note: (input.note ?? "").trim() || null,
+    };
+    item.issues.push(issue);
+    item.issuedQty += qty;
+    item.status = this.inventoryStatus(item);
+    item.updatedAt = now;
+    this.audit({
+      entity: "INVT",
+      entityId: item.id,
+      fromStatus: "in_stock",
+      toStatus: item.status,
+      actorId: actor.id,
+      comment: `①-8b 领用：${item.itemName} × ${qty} 给 ${recipient.displayName}`,
+      skipped: false,
+    });
+    return clone(item);
+  }
+
+  /** ①-8b 归还：领用人把实物退回台账，按最新领用记录先冲。 */
+  returnInventory(
+    actorId: string,
+    itemId: string,
+    input: { qty?: number; reason?: string | null },
+  ): InventoryItem {
+    const actor = this.requireUser(actorId);
+    this.requireRole(actor, "admin");
+    const item = this.inventoryItem(itemId);
+    if (item.status === "cancelled") this.fail("INVALID_STATE", "台账已撤销，不能归还", 409);
+    const open = item.issues.filter((issue) => issue.returnedAt === null);
+    const openQty = open.reduce((sum, issue) => sum + issue.qty, 0);
+    if (openQty === 0) this.fail("INVENTORY_NOT_ISSUED", "该台账没有未归还的领用", 409);
+    const qty = input.qty ?? openQty;
+    if (!Number.isInteger(qty) || qty < 1 || qty > openQty) {
+      this.fail("INVALID_QTY", `归还数量须为 1 到 ${openQty} 的整数`, 422);
+    }
+    const reason = (input.reason ?? "").trim() || null;
+    const now = this.now();
+    let left = qty;
+    for (let index = open.length - 1; index >= 0 && left > 0; index -= 1) {
+      const issue = open[index]!;
+      if (issue.qty <= left) {
+        issue.returnedAt = now;
+        issue.returnReason = reason;
+        left -= issue.qty;
+      } else {
+        // 部分归还：拆成一条已归还和一条仍在领用的记录，保留原时间。
+        const back: InventoryIssue = {
+          id: this.store.nextId("ISSUE"),
+          qty: left,
+          recipientId: issue.recipientId,
+          issuedById: issue.issuedById,
+          issuedAt: issue.issuedAt,
+          returnedAt: now,
+          returnReason: reason,
+          note: issue.note,
+        };
+        issue.qty -= left;
+        item.issues.push(back);
+        left = 0;
+      }
+    }
+    item.issuedQty -= qty;
+    item.status = this.inventoryStatus(item);
+    item.updatedAt = now;
+    this.audit({
+      entity: "INVT",
+      entityId: item.id,
+      fromStatus: "issued",
+      toStatus: item.status,
+      actorId: actor.id,
+      comment: this.note(`①-8b 归还：${item.itemName} × ${qty}`, reason ?? undefined),
+      skipped: false,
+    });
+    return clone(item);
   }
 
   createAssetCard(
@@ -1335,6 +1514,10 @@ export class ProcurementService {
     const card = this.store.assets.get(id);
     if (!card) this.fail("NOT_FOUND", "资产卡不存在", 404);
     return clone(card);
+  }
+
+  getInventory(id: string): InventoryItem {
+    return clone(this.inventoryItem(id));
   }
 
   transferAsset(
@@ -1406,6 +1589,24 @@ export class ProcurementService {
     if (this.store.invoiceByPo(po.id)) this.fail("INVALID_STATE", "已登记正式发票，先作废发票", 409);
     if (this.store.matchByPo(po.id)) this.fail("INVALID_STATE", "已三单匹配，先撤销匹配", 409);
     const reason = this.rejectReasonText(comment);
+    const inventory = [...this.store.inventory.values()].filter((row) => row.poId === po.id && row.status !== "cancelled");
+    if (inventory.some((row) => row.issuedQty > 0)) {
+      this.fail("INVENTORY_ISSUED", "台账还有已领用未归还的物品，先全部归还再撤销", 409);
+    }
+    for (const row of inventory) {
+      const from = row.status;
+      row.status = "cancelled";
+      row.updatedAt = this.now();
+      this.audit({
+        entity: "INVT",
+        entityId: row.id,
+        fromStatus: from,
+        toStatus: "cancelled",
+        actorId: actor.id,
+        comment: this.note("①-8b 撤销低值入库，台账作废留档", reason),
+        skipped: false,
+      });
+    }
     const card = [...this.store.assets.values()].find((row) => row.poId === po.id && row.status !== "retired");
     if (card) {
       card.status = "retired";
@@ -1420,15 +1621,21 @@ export class ProcurementService {
         skipped: false,
       });
     }
+    po.dispositionMode = null;
     po.dispositionDone = false;
     po.updatedAt = this.now();
+    const modeLabel = po.disposition === "asset"
+      ? "①-8a 撤销固定资产建卡"
+      : inventory.length > 0
+        ? "①-8b 撤销低值入库"
+        : "①-8b 撤销费用化";
     this.audit({
       entity: "PO",
       entityId: po.id,
       fromStatus: po.status,
       toStatus: po.status,
       actorId: actor.id,
-      comment: this.note(po.disposition === "asset" ? "①-8a 撤销固定资产建卡" : "①-8b 撤销费用化", reason),
+      comment: this.note(modeLabel, reason),
       skipped: false,
     });
     return clone(po);
@@ -3961,6 +4168,7 @@ export class ProcurementService {
     pres: PreApproval[];
     expenses: ExpenseClaim[];
     assets: AssetCard[];
+    inventory: InventoryItem[];
     budgetHolds: BudgetHold[];
     audits: AuditLog[];
     quotes: QuoteCompare[];
@@ -3982,6 +4190,7 @@ export class ProcurementService {
       pres: [...this.store.pres.values()].map((row) => clone(row)),
       expenses: [...this.store.expenses.values()].map((row) => clone(row)),
     assets: [...this.store.assets.values()].map((row) => clone(row)),
+    inventory: [...this.store.inventory.values()].map((row) => clone(row)),
     budgetHolds: [...this.store.budgetHolds.values()].map((row) => clone(row)),
     audits: this.store.audits.map((row) => clone(row)),
     quotes: [...this.store.quotes.values()].map((row) => clone(row)),
@@ -5033,6 +5242,19 @@ export class ProcurementService {
     const row = this.store.pos.get(id);
     if (!row) this.fail("NOT_FOUND", "采购单不存在", 404);
     return row;
+  }
+
+  private inventoryItem(id: string): InventoryItem {
+    const row = this.store.inventory.get(id);
+    if (!row) this.fail("NOT_FOUND", "库存台账不存在", 404);
+    return row;
+  }
+
+  private inventoryStatus(item: InventoryItem): InventoryItem["status"] {
+    if (item.status === "cancelled") return "cancelled";
+    if (item.issuedQty <= 0) return "in_stock";
+    if (item.issuedQty >= item.qty) return "issued";
+    return "partially_issued";
   }
 
   private grn(id: string): Grn {

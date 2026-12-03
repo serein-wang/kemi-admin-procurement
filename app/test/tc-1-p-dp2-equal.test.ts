@@ -45,8 +45,7 @@ test("TC-①-P-D-P2-equal 预付等于正式票额则关闭且不再付款", asy
 
     assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" })).status, 200);
     assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`)).status, 200);
-    assert.equal(erp.calls.length, 1);
-    assert.equal(erp.calls[0]?.sessionKind, "admin_inbound");
+    assert.equal(erp.calls.length, 0);
 
     const earlyMatch = await call(app, people.finance, "POST", "/api/matches", { poId: po.id });
     assert.equal(earlyMatch.status, 422);

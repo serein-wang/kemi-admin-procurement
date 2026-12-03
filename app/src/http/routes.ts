@@ -462,6 +462,38 @@ export async function registerRoutes(
     return handle.service.postExpense(session.userId, (request.params as { id: string }).id);
   });
 
+  app.post("/api/po/:id/inventory", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    return handle.service.postInventory(session.userId, (request.params as { id: string }).id, {
+      location: typeof input.location === "string" ? input.location : undefined,
+    });
+  });
+
+  app.get("/api/inventory/:id", async (request) => {
+    requireSession(request);
+    return handle.service.getInventory((request.params as { id: string }).id);
+  });
+
+  app.post("/api/inventory/:id/issue", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    return handle.service.issueInventory(session.userId, (request.params as { id: string }).id, {
+      recipientId: text(input.recipientId),
+      qty: typeof input.qty === "number" ? input.qty : Number(input.qty),
+      note: typeof input.note === "string" ? input.note : null,
+    });
+  });
+
+  app.post("/api/inventory/:id/return", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    return handle.service.returnInventory(session.userId, (request.params as { id: string }).id, {
+      qty: input.qty === undefined ? undefined : typeof input.qty === "number" ? input.qty : Number(input.qty),
+      reason: typeof input.reason === "string" ? input.reason : null,
+    });
+  });
+
   app.post("/api/po/:id/asset-card", async (request) => {
     const session = requireSession(request);
     const input = body(request);

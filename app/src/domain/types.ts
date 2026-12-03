@@ -215,6 +215,8 @@ export interface PurchaseOrder {
   lines: PrLine[];
   /** D4。unset 表示尚未收齐。 */
   disposition: "unset" | "asset" | "expense";
+  /** ①-8 实际选定：①-8a 建卡、①-8b 费用化或低值入库。未办为 null。 */
+  dispositionMode: "asset" | "expense" | "inventory" | null;
   dispositionDone: boolean;
   /** ①-8b stub 回执。无真实 erp-pro 调用。 */
   erpInboundRefs: string[];
@@ -239,6 +241,45 @@ export interface Grn {
   createdAt: string;
   updatedAt: string;
   createdBy: string;
+}
+
+export type InventoryStatus = "in_stock" | "partially_issued" | "issued" | "cancelled";
+
+export interface InventoryIssue {
+  id: string;
+  qty: number;
+  recipientId: string;
+  issuedById: string;
+  issuedAt: string;
+  returnedAt: string | null;
+  returnReason: string | null;
+  note: string | null;
+}
+
+/** ①-8b 低值入库后的实物台账。费用化不产生记录。 */
+export interface InventoryItem {
+  id: string;
+  docNo: string;
+  poId: string;
+  grnId: string | null;
+  companyCode: CompanyCode;
+  currency: CurrencyCode;
+  itemName: string;
+  spec: string;
+  category: AdminCategory;
+  qty: number;
+  issuedQty: number;
+  unitPrice: string;
+  amount: string;
+  /** 存放位置，如「行政仓库 A 架」。 */
+  location: string;
+  /** 入库登记人，默认也是未领用时的保管人。 */
+  keeperId: string;
+  status: InventoryStatus;
+  issues: InventoryIssue[];
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface InvoiceRegister {
@@ -551,6 +592,7 @@ export interface AuditLog {
     | "MATCH"
     | "PAY"
     | "ASSET"
+    | "INVT"
     | "USER"
     | "PREPAY"
     | "SETTLE"

@@ -60,10 +60,10 @@ test("TC-① happy after_delivery 请购到付款", async () => {
     const expense = await call(app, admin, "POST", `/api/po/${po.body.id}/expense`);
     assert.equal(expense.status, 200, JSON.stringify(expense.body));
     assert.equal(expense.body.dispositionDone, true);
-    assert.equal(erp.calls.length, 1);
-    assert.equal(erp.calls[0]?.sessionKind, "admin_inbound");
-    assert.equal("cookie" in (erp.calls[0] ?? {}), false);
-    assert.equal(erp.calls[0]?.lines[0]?.category, "consumable");
+    assert.equal(expense.body.dispositionMode, "expense");
+    // 费用化不入库存，也不产生台账
+    assert.equal(erp.calls.length, 0);
+    assert.equal(handle.store.inventory.size, 0);
 
     const invoice = await call(app, finance, "POST", "/api/invoices", {
       poId: po.body.id,

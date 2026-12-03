@@ -375,6 +375,8 @@
     }
     .rfq-view { font-size: 13px; line-height: 1.6; }
     .rfq-view.picked { font-weight: 600; }
+    .disposition-choice { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+    .disposition-choice label { font-size: 13px; }
     @media (max-width: 800px) {
       .grid { grid-template-columns: 1fr; }
       .path-choices { grid-template-columns: 1fr; }
@@ -845,6 +847,16 @@
       return Object.prototype.hasOwnProperty.call(labels, code) ? labels[code] : code;
     }
 
+    function inventoryStatusLabel(status) {
+      const labels = {
+        in_stock: "在库",
+        partially_issued: "部分领用",
+        issued: "已领完",
+        cancelled: "已撤销",
+      };
+      return labels[status] || status || "—";
+    }
+
     function isEndedDoc(kind, status) {
       const ended = {
         PR: ["cancelled", "closed_converted"],
@@ -871,6 +883,7 @@
         PO: "采购单",
         GRN: "验收",
         ASSET: "资产",
+        INVT: "低值台账",
         INV: "发票",
         MATCH: "匹配",
         PAY: "付款",
@@ -1322,7 +1335,10 @@
           poDetail.push("下单 " + userName(po.issuerId));
           poDetail.push("供应商 " + vendorName(po.vendorId));
           poDetail.push("验收人 " + userName(po.applicantId));
-          poDetail.push("去向 " + (po.disposition === "asset" ? "固定资产" : po.disposition === "expense" ? "费用" : "未定"));
+          poDetail.push("D4 " + (po.disposition === "asset" ? "固定资产" : po.disposition === "expense" ? "费用/低值" : "未定"));
+          if (po.dispositionMode === "asset") poDetail.push("①-8a 已建资产卡");
+          if (po.dispositionMode === "expense") poDetail.push("①-8b 已费用化（不入库存）");
+          if (po.dispositionMode === "inventory") poDetail.push("①-8b 已低值入库（见台账）");
           if (po.erpInboundRefs.length) poDetail.push("入库 " + po.erpInboundRefs.join(","));
         }
         for (const note of invoiceNotes(po.id)) poDetail.push(note);
@@ -1363,7 +1379,33 @@
           actions.append(button("关闭并释放预算", "po-close", po.id));
         }
         if (po.status === "fully_received" && !po.dispositionDone && po.disposition === "expense" && hasRole("admin")) {
-          actions.append(button("费用化 / 行政入库", "expense", po.id));
+          const choice = document.createElement("div");
+          choice.className = "disposition-choice";
+          const legend = document.createElement("div");
+          legend.className = "meta";
+          legend.textContent = "①-8b 处理选项（二选一）";
+          for (const option of [
+            { value: "expense", text: "费用化 · 直接进当期费用，不入库存、不跟踪实物" },
+            { value: "inventory", text: "低值入库 · 进低值易耗品台账，领用时摊销，管实物" },
+          ]) {
+            const label = document.createElement("label");
+            const radio = document.createElement("input");
+            radio.type = "radio";
+            radio.name = "disp-" + po.id;
+            radio.value = option.value;
+            radio.checked = option.value === "expense";
+            radio.dataset.field = "disp-" + po.id;
+            radio.dataset.id = po.id;
+            label.append(radio, document.createTextNode(" " + option.text));
+            choice.append(label);
+          }
+          const location = document.createElement("input");
+          location.placeholder = "低值入库的存放位置（选费用化可留空）";
+          location.value = "行政仓库";
+          location.dataset.field = "inventory-location";
+          location.dataset.id = po.id;
+          choice.append(location, button("确认 ①-8b", "disposition", po.id));
+          actions.append(choice);
         }
         if (po.status === "fully_received" && !po.dispositionDone && po.disposition === "asset" && hasRole("admin")) {
           const location = document.createElement("input");
@@ -1461,6 +1503,77 @@
         block.append(title, meta, actions);
         appendDetail(block, ["建卡 " + userName(card.creatorId), card.companyCode]);
         mountDoc("ASSET", card.status, block);
+      }
+      const inventoryRows = selectedPath === "company" ? (workspace.inventory || []) : [];
+      for (const item of inventoryRows) {
+        const block = document.createElement("div");
+        block.className = "doc";
+        const title = document.createElement("strong");
+        title.textContent = item.docNo + " · " + item.itemName + " × " + item.qty + " · " + inventoryStatusLabel(item.status);
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        meta.textContent = [
+          "低值台账",
+          item.spec || "无规格",
+          "单价 " + item.unitPrice + " " + item.currency,
+          "存放 " + item.location,
+          "保管 " + userName(item.keeperId),
+          "已领用 " + item.issuedQty + "/" + item.qty,
+        ].join(" · ");
+        block.append(title, meta);
+        appendRejectReason(block, item);
+        if (item.issues && item.issues.length) {
+          const list = document.createElement("div");
+          list.className = "rfq-result";
+          const head = document.createElement("div");
+          head.className = "meta";
+          head.textContent = "领用记录";
+          list.append(head);
+          for (const issue of item.issues) {
+            const row = document.createElement("div");
+            row.className = "rfq-view";
+            const state = issue.returnedAt ? "已归还" : "领用中";
+            row.textContent = userName(issue.recipientId) + " · " + issue.qty + " 件 · "
+              + (issue.issuedAt || "").slice(0, 10) + " 领用 · " + state
+              + (issue.note ? " · " + issue.note : "");
+            list.append(row);
+          }
+          block.append(list);
+        }
+        const actions = document.createElement("div");
+        actions.className = "row";
+        const remaining = item.qty - item.issuedQty;
+        if (item.status !== "cancelled" && hasRole("admin") && remaining > 0) {
+          const recipient = document.createElement("select");
+          recipient.dataset.field = "inventory-recipient";
+          recipient.dataset.id = item.id;
+          for (const user of workspace.users) {
+            if (user.status && user.status !== "active") continue;
+            const option = document.createElement("option");
+            option.value = user.id;
+            option.textContent = user.displayName;
+            recipient.append(option);
+          }
+          const qty = document.createElement("input");
+          qty.placeholder = "领用数量";
+          qty.value = "1";
+          qty.dataset.field = "inventory-qty";
+          qty.dataset.id = item.id;
+          const note = document.createElement("input");
+          note.placeholder = "领用备注，可空";
+          note.dataset.field = "inventory-note";
+          note.dataset.id = item.id;
+          actions.append(recipient, qty, note, button("领用", "inventory-issue", item.id));
+        }
+        if (item.status !== "cancelled" && hasRole("admin") && item.issuedQty > 0) {
+          const reason = document.createElement("input");
+          reason.placeholder = "归还原因，可空";
+          reason.dataset.field = "inventory-return-reason";
+          reason.dataset.id = item.id;
+          actions.append(reason, button("全部归还", "inventory-return", item.id, "ghost"));
+        }
+        if (actions.childElementCount > 0) block.append(actions);
+        mountDoc("INVT", item.status, block);
       }
       for (const prepay of selectedPath === "company" ? (workspace.prepays || []) : []) {
         if (docListedInTodos(todos, prepay.id)) {
@@ -3749,7 +3862,35 @@
           });
         }
         if (act === "asset-retire") await api("/api/assets/" + id + "/retire", { method: "POST", body: "{}" });
-        if (act === "expense") await api("/api/po/" + id + "/expense", { method: "POST", body: "{}" });
+        if (act === "disposition") {
+          const pickup = document.querySelector("input[name='disp-" + id + "']:checked");
+          const mode = pickup ? pickup.value : "expense";
+          if (mode === "inventory") {
+            await api("/api/po/" + id + "/inventory", {
+              method: "POST",
+              body: JSON.stringify({ location: fieldValue("inventory-location", id) }),
+            });
+          } else {
+            await api("/api/po/" + id + "/expense", { method: "POST", body: "{}" });
+          }
+        }
+        if (act === "inventory-issue") {
+          const qtyText = fieldValue("inventory-qty", id);
+          await api("/api/inventory/" + id + "/issue", {
+            method: "POST",
+            body: JSON.stringify({
+              recipientId: fieldValue("inventory-recipient", id),
+              qty: Number(qtyText),
+              note: fieldValue("inventory-note", id),
+            }),
+          });
+        }
+        if (act === "inventory-return") {
+          await api("/api/inventory/" + id + "/return", {
+            method: "POST",
+            body: JSON.stringify({ reason: fieldValue("inventory-return-reason", id) }),
+          });
+        }
         if (act === "asset") {
           await api("/api/po/" + id + "/asset-card", {
             method: "POST",

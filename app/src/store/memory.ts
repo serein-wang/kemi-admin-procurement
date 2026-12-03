@@ -6,6 +6,7 @@ import type {
   BudgetHold,
   ExpenseClaim,
   Grn,
+  InventoryItem,
   InvoiceRegister,
   MatchSheet,
   OverdueChase,
@@ -41,6 +42,7 @@ export class MemoryStore {
   readonly pres = new Map<string, PreApproval>();
   readonly expenses = new Map<string, ExpenseClaim>();
   readonly assets = new Map<string, AssetCard>();
+  readonly inventory = new Map<string, InventoryItem>();
   readonly budgetHolds = new Map<string, BudgetHold>();
   readonly vendors = new Map<string, Vendor>();
   readonly quotes = new Map<string, QuoteCompare>();

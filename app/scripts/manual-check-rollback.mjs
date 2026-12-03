@@ -147,6 +147,67 @@ const quoted = await api(people.admin, "POST", `/api/pr/${rfqPr.body.id}/rfq`, {
 });
 check("三家报价选定 1 家后进入下单", quoted.status === 200 && quoted.body.status === "ready_for_po", quoted.body);
 
+console.log("①-8b 处理选项（费用化 / 低值入库）");
+await api(people.settings, "PUT", "/api/settings/thresholds", { values: { THR_CNY_CAPEX: "8000.00" } });
+async function lowValuePo(qty, itemName) {
+  const pr = await api(people.applicant, "POST", "/api/pr", {
+    companyCode: "SZ",
+    currency: "CNY",
+    deptId: "D-ADMIN",
+    purpose: "低值入库走查",
+    budgetId: null,
+    lines: [{ itemName, qty, estUnitPrice: "100.00", category: "low_value" }],
+  });
+  await api(people.applicant, "POST", `/api/pr/${pr.body.id}/submit`);
+  await api(people.dept, "POST", `/api/pr/${pr.body.id}/dept-approve`);
+  await api(people.admin, "POST", `/api/pr/${pr.body.id}/rfq-waive`, { reasonCode: "LOW_VALUE" });
+  const po = await api(people.admin, "POST", `/api/pr/${pr.body.id}/issue-po`, {
+    paymentTerms: "after_delivery",
+    vendorName: "低值供应商",
+  });
+  await api(people.applicant, "POST", `/api/po/${po.body.id}/receive-batch`, { result: "accepted" });
+  return po.body;
+}
+const inboundPo = await lowValuePo(5, "工具箱");
+const inbound = await api(people.admin, "POST", `/api/po/${inboundPo.id}/inventory`, { location: "行政仓库 B 架" });
+check("低值入库生成台账", inbound.status === 200 && inbound.body.items[0].status === "in_stock", inbound.body);
+const itemId = inbound.body.items[0].id;
+const peopleList = (await api(people.admin, "GET", "/api/workspace")).body.users;
+const recipient = peopleList.find((user) => user.ucUserId === "uc-applicant");
+const issue = await api(people.admin, "POST", `/api/inventory/${itemId}/issue`, {
+  recipientId: recipient.id,
+  qty: 2,
+  note: "走查领用",
+});
+check(
+  "领用记人记时间",
+  issue.status === 200
+    && issue.body.status === "partially_issued"
+    && issue.body.issues[0].recipientId === recipient.id
+    && Boolean(issue.body.issues[0].issuedAt),
+  issue.body,
+);
+const issueOver = await api(people.admin, "POST", `/api/inventory/${itemId}/issue`, { recipientId: recipient.id, qty: 99 });
+check("超量领用被拒", issueOver.status === 422, issueOver.body);
+const returnedItem = await api(people.admin, "POST", `/api/inventory/${itemId}/return`, { reason: "走查归还" });
+check("归还后回到在库", returnedItem.status === 200 && returnedItem.body.status === "in_stock", returnedItem.body);
+const expPo = await lowValuePo(1, "打印纸");
+const exp = await api(people.admin, "POST", `/api/po/${expPo.id}/expense`);
+const inventoryAfterExpense = (await api(people.admin, "GET", "/api/workspace")).body.inventory
+  .filter((row) => row.poId === expPo.id);
+check("费用化不入库存", exp.status === 200 && exp.body.dispositionMode === "expense" && inventoryAfterExpense.length === 0, exp.body);
+check(
+  "已费用化不能再入库",
+  (await api(people.admin, "POST", `/api/po/${expPo.id}/inventory`, { location: "仓库" })).status === 409,
+);
+const ledger = (await api(people.admin, "GET", "/api/workspace")).body.inventory.find((row) => row.id === itemId);
+check(
+  "台账可查物品、领用人、状态",
+  ledger.itemName === "工具箱" && ledger.status === "in_stock"
+    && ledger.issues.some((row) => row.recipientId === recipient.id && row.returnedAt !== null),
+  ledger,
+);
+
 console.log("审批关卡开关");
 check("财务改开关 403", (await api(people.finance, "PUT", "/api/settings/thresholds", { policies: { GATE_PR_FINANCE: "always" } })).status === 403);
 const settingsNow = await api(people.settings, "GET", "/api/settings/thresholds");
