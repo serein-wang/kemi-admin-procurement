@@ -167,9 +167,14 @@ test("①-5 页面按行登记数量与单价，选定家数量与申请不符�
     const html = String(page.body);
     assert.match(html, /rfq-qty-/);
     assert.match(html, /rfq-price-/);
-    assert.match(html, /数量必须等于申请数量/);
+    assert.match(html, /数量按申请数量/);
+    assert.match(html, /供应商名称/);
+    assert.match(html, /交期（天）/);
+    assert.match(html, /是否选定/);
+    assert.match(html, /品名（申请数量）/);
     assert.match(html, /与申请数量/);
-    assert.match(html, /小计 /);
+    assert.match(html, /报价数量/);
+    assert.match(html, /小计/);
     // 旧的自由填金额输入已移除
     assert.equal(html.includes('"rfq-amount-"'), false);
   } finally {
