@@ -214,6 +214,42 @@ check(
   ledger,
 );
 
+console.log("仓库公共查询与权限");
+const applicantWarehouses = await api(people.applicant, "GET", "/api/warehouses");
+const applicantLedger = await api(people.applicant, "GET", "/api/inventory");
+check(
+  "申请人可查仓库与全部台账",
+  applicantWarehouses.status === 200
+    && applicantWarehouses.body.warehouses.length >= 3
+    && applicantLedger.status === 200
+    && applicantLedger.body.items.some((row) => row.id === itemId),
+  applicantLedger.body,
+);
+check(
+  "申请人对单条台账只读可查",
+  (await api(people.applicant, "GET", `/api/inventory/${itemId}`)).status === 200,
+);
+check(
+  "申请人不能新建仓库",
+  (await api(people.applicant, "POST", "/api/warehouses", { name: "越权仓" })).status === 403,
+);
+check(
+  "申请人不能领用",
+  (await api(people.applicant, "POST", `/api/inventory/${itemId}/issue`, { recipientId: recipient.id, qty: 1 })).status === 403,
+);
+const settingsWarehouse = await api(people.settings, "POST", "/api/warehouses", { name: "走查仓", location: "B1", companyCode: "SZ" });
+check("系统管理员可新建仓库", settingsWarehouse.status === 200 && settingsWarehouse.body.active === true, settingsWarehouse.body);
+const deactivated = await api(people.settings, "POST", `/api/warehouses/${settingsWarehouse.body.id}/active`, { active: false });
+check("空仓可停用", deactivated.status === 200 && deactivated.body.active === false, deactivated.body);
+check(
+  "停用后不在公共下拉",
+  (await api(people.applicant, "GET", "/api/warehouses")).body.warehouses.every((row) => row.id !== settingsWarehouse.body.id),
+);
+check(
+  "在用仓不能停用",
+  (await api(people.admin, "POST", `/api/warehouses/${inboundWarehouse.id}/active`, { active: false })).status === 409,
+);
+
 console.log("审批关卡开关");
 check("财务改开关 403", (await api(people.finance, "PUT", "/api/settings/thresholds", { policies: { GATE_PR_FINANCE: "always" } })).status === 403);
 const settingsNow = await api(people.settings, "GET", "/api/settings/thresholds");

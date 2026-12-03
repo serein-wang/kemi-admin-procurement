@@ -476,6 +476,22 @@ export async function registerRoutes(
     return { warehouses: handle.service.listWarehouses() };
   });
 
+  app.post("/api/warehouses/:id/active", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    return handle.service.setWarehouseActive(
+      session.userId,
+      (request.params as { id: string }).id,
+      input.active === true,
+    );
+  });
+
+  // 公共查询入口：任何登录用户都能查全部低值台账，写操作仍只开给仓库管理员。
+  app.get("/api/inventory", async (request) => {
+    requireSession(request);
+    return { items: handle.service.listInventory() };
+  });
+
   app.post("/api/warehouses", async (request) => {
     const session = requireSession(request);
     const input = body(request);

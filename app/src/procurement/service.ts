@@ -28,7 +28,7 @@ import {
   type PolicyConfig,
   type PolicyKey,
 } from "../domain/policies.js";
-import { isRole, type Role } from "../domain/roles.js";
+import { canManageWarehouse, isRole, type Role } from "../domain/roles.js";
 import {
   approvalBand,
   companyForCurrency,
@@ -1253,7 +1253,7 @@ export class ProcurementService {
   postExpense(actorId: string, poId: string): PurchaseOrder {
     const actor = this.requireUser(actorId);
     const po = this.po(poId);
-    this.requireRole(actor, "admin");
+    this.requireWarehouseManager(actor);
     if (po.status !== "fully_received") this.fail("INVALID_STATE", "须全部收货后才能费用化", 409);
     if (po.disposition !== "expense") this.fail("NEED_ASSET_CARD", "D4 判定为固定资产，请建卡", 409);
     if (po.dispositionDone) this.fail("INVALID_STATE", "①-8 去向已办理", 409);
@@ -1530,12 +1530,45 @@ export class ProcurementService {
       .map((row) => ({ ...row }));
   }
 
+  /** 公共查询：任何登录用户都能看到全部低值台账（含已撤销，前端默认过滤）。 */
+  listInventory(): InventoryItem[] {
+    return [...this.store.inventory.values()]
+      .sort((left, right) => left.docNo.localeCompare(right.docNo))
+      .map((row) => clone(row));
+  }
+
+  /** 仓库管理员停用/启用仓库；仓内还有在用台账时不许停用。 */
+  setWarehouseActive(actorId: string, id: string, active: boolean): Warehouse {
+    const actor = this.requireUser(actorId);
+    this.requireWarehouseManager(actor);
+    const row = this.store.warehouses.get(id);
+    if (!row) this.fail("WAREHOUSE_NOT_FOUND", "仓库不存在", 422);
+    if (!active) {
+      const live = [...this.store.inventory.values()].filter(
+        (item) => item.warehouseId === row.id && item.status !== "cancelled",
+      );
+      if (live.length) this.fail("WAREHOUSE_IN_USE", "该仓库还有未撤销的低值台账，不能停用", 409);
+    }
+    const before = row.active;
+    row.active = active === true;
+    this.audit({
+      entity: "WH",
+      entityId: row.id,
+      fromStatus: before ? "active" : "inactive",
+      toStatus: row.active ? "active" : "inactive",
+      actorId: actor.id,
+      comment: "仓库 " + row.name + (row.active ? " 启用" : " 停用"),
+      skipped: false,
+    });
+    return { ...row };
+  }
+
   createWarehouse(
     actorId: string,
     input: { name: string; location?: string; companyCode?: string },
   ): Warehouse {
     const actor = this.requireUser(actorId);
-    this.requireRole(actor, "admin");
+    this.requireWarehouseManager(actor);
     const name = this.requiredText(input.name, "仓库名称");
     const companyCode = (input.companyCode ?? "SZ") as Warehouse["companyCode"];
     if (companyCode !== "SZ" && companyCode !== "HK") this.fail("INVALID_COMPANY", "公司只能是 SZ 或 HK");
@@ -1617,7 +1650,7 @@ export class ProcurementService {
    */
   undoDisposition(actorId: string, poId: string, comment?: string): PurchaseOrder {
     const actor = this.requireUser(actorId);
-    this.requireRole(actor, "admin");
+    this.requireWarehouseManager(actor);
     const po = this.po(poId);
     this.assertStatus(po.status, "fully_received", "采购单");
     if (!po.dispositionDone) this.fail("INVALID_STATE", "还没有做去向，无需撤销", 409);
@@ -5285,6 +5318,12 @@ export class ProcurementService {
     const row = this.store.inventory.get(id);
     if (!row) this.fail("NOT_FOUND", "库存台账不存在", 404);
     return row;
+  }
+
+  private requireWarehouseManager(actor: User): void {
+    if (!canManageWarehouse(this.store.rolesOf(actor.id))) {
+      this.fail("FORBIDDEN", "只有仓库管理员（行政专员 / 系统管理员）可以办理仓库业务，其他账号只读查询", 403);
+    }
   }
 
   private pickWarehouse(id: string | undefined): Warehouse {

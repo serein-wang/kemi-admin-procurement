@@ -427,6 +427,33 @@
     .wh-status { display: inline-block; padding: 3px 8px; border-radius: 5px; background: #eff2f6; color: #53647a; font-size: 12px; font-weight: 650; white-space: nowrap; }
     .wh-status.green { background: #e7f6ee; color: #15644b; }
     .wh-status.blue { background: #ebf2ff; color: #2456a8; }
+    .wh-status.gray { background: #eff2f6; color: #6b7c92; }
+    .view-tabs { display: flex; gap: 4px; margin: 0 0 16px; border-bottom: 1px solid var(--line); }
+    .view-tabs button {
+      height: 40px;
+      padding: 0 16px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      color: var(--muted);
+      font-weight: 650;
+    }
+    .view-tabs button:hover { background: transparent; color: var(--blue); }
+    .view-tabs button.selected { color: var(--blue); border-bottom-color: var(--blue); background: transparent; }
+    .view-tabs .tab-badge { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: #eff4fb; color: #405673; font-size: 12px; }
+    .wh-admin { display: grid; gap: 10px; }
+    .wh-admin-form { display: grid; grid-template-columns: 1.4fr 1.6fr 120px auto; gap: 10px; align-items: end; }
+    .wh-admin-form label, .wh-admin-row label { margin: 0; font-size: 12px; color: var(--muted); }
+    .wh-admin-list { display: grid; gap: 8px; }
+    .wh-admin-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fbfcfe; }
+    .wh-admin-row .wh-admin-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .wh-note { padding: 10px 12px; border-radius: 10px; background: #f2f6fc; color: #47607f; font-size: 13px; }
+    .wh-hero { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .wh-hero p { margin: 0; color: var(--muted); font-size: 13px; }
+    @media (max-width: 800px) {
+      .wh-admin-form { grid-template-columns: 1fr 1fr; }
+    }
     @media (max-width: 800px) {
       .disposition-options { grid-template-columns: 1fr; }
       .disposition-fields { grid-template-columns: 1fr; }
@@ -453,6 +480,11 @@
     </div>
   </header>
   <main>
+    <nav id="view-tabs" class="view-tabs" hidden aria-label="模块切换">
+      <button type="button" data-view="work" class="selected">采购办理</button>
+      <button type="button" data-view="warehouse">仓库查询<span id="view-wh-count" class="tab-badge" hidden></span></button>
+    </nav>
+    <div id="view-work">
     <p class="lede">登录后第一步选择办理路径。公司采购走请购与采购（货到付款 / 月结 / 预付 / 超期例外）。员工垫付报销走强制事前申请后再报销。身份走 KEMI OIDC。角色、SoD 与阈值都在本模块。不做金蝶回写。</p>
     <div class="card">
       <h2>登录</h2>
@@ -561,12 +593,11 @@
         <h2>待办事项</h2>
         <div id="todos" class="meta">登录并选择路径后显示你的待办。</div>
       </div>
-      <div class="card" id="warehouse-card" hidden>
-        <h2>仓库台账 <span id="warehouse-count" class="meta"></span></h2>
-        <div id="warehouse-panel"></div>
-      </div>
       <div class="card">
         <h2>单据</h2>
+        <div class="row" style="margin-bottom:10px">
+          <button type="button" id="open-warehouse" class="ghost">打开仓库查询（公共）</button>
+        </div>
         <div id="docs" class="meta">选择路径后显示该路径的单据。</div>
       </div>
       <div class="card">
@@ -580,6 +611,34 @@
       </div>
     </section>
     </div>
+    </div>
+    </div>
+    <div id="view-warehouse" hidden>
+      <div class="card">
+        <h2>仓库台账 <span id="warehouse-count" class="meta"></span></h2>
+        <div class="wh-hero">
+          <p>公共查询入口：所有登录账号都能查全部低值易耗品的库存、领用人和领用记录。维护仓库、领用与归还只对仓库管理员开放。</p>
+          <span id="warehouse-role" class="wh-status"></span>
+        </div>
+        <div id="warehouse-panel"></div>
+      </div>
+      <div class="card" id="warehouse-admin-card" hidden>
+        <h2>仓库管理 <span class="meta">仅仓库管理员</span></h2>
+        <div class="wh-admin">
+          <form id="warehouse-form" class="wh-admin-form">
+            <label>仓库名称<input name="name" maxlength="40" placeholder="如 二号行政仓" required /></label>
+            <label>地点<input name="location" maxlength="60" placeholder="如 6F 西侧" /></label>
+            <label>公司
+              <select name="whCompany">
+                <option value="SZ">SZ 深圳</option>
+                <option value="HK">HK 香港</option>
+              </select>
+            </label>
+            <button type="submit">新建仓库</button>
+          </form>
+          <div id="warehouse-admin-list" class="wh-admin-list"></div>
+        </div>
+      </div>
     </div>
   </main>
   <div id="reject-modal" class="modal-backdrop" hidden>
@@ -607,6 +666,7 @@
     let todos = [];
     let selectedPath = null;
     let showEnded = false;
+    let currentView = "work";
     let warehouseTab = "stock";
     const warehouseFilter = { warehouseId: "", status: "", recipientId: "", keyword: "" };
     let auditDocNo = "";
@@ -701,6 +761,23 @@
 
     function hasRole(role) {
       return Boolean(me && me.roles && me.roles.includes(role));
+    }
+
+    /** 仓库管理员：行政专员 + 系统管理员。其余账号只读查询。 */
+    function canManageWarehouse() {
+      return hasRole("admin") || hasRole("settings");
+    }
+
+    function applyView() {
+      const tabs = document.querySelector("#view-tabs");
+      if (!me) currentView = "work";
+      tabs.hidden = !me;
+      for (const btn of tabs.querySelectorAll("button[data-view]")) {
+        btn.classList.toggle("selected", btn.dataset.view === currentView);
+      }
+      document.querySelector("#view-work").hidden = currentView !== "work";
+      document.querySelector("#view-warehouse").hidden = currentView !== "warehouse";
+      if (currentView === "warehouse" && me) renderWarehouse();
     }
 
     let thresholdSettings = null;
@@ -1444,7 +1521,7 @@
         if (po.status === "paid" && hasRole("admin")) {
           actions.append(button("关闭并释放预算", "po-close", po.id));
         }
-        if (po.status === "fully_received" && !po.dispositionDone && po.disposition === "expense" && hasRole("admin")) {
+        if (po.status === "fully_received" && !po.dispositionDone && po.disposition === "expense" && canManageWarehouse()) {
           const choice = document.createElement("div");
           choice.className = "disposition-choice";
           const legend = document.createElement("div");
@@ -1654,7 +1731,7 @@
         const actions = document.createElement("div");
         actions.className = "row";
         const remaining = item.qty - item.issuedQty;
-        if (item.status !== "cancelled" && hasRole("admin") && remaining > 0) {
+        if (item.status !== "cancelled" && canManageWarehouse() && remaining > 0) {
           const recipient = document.createElement("select");
           recipient.dataset.field = "inventory-recipient";
           recipient.dataset.id = item.id;
@@ -1676,7 +1753,7 @@
           note.dataset.id = item.id;
           actions.append(recipient, qty, note, button("领用", "inventory-issue", item.id));
         }
-        if (item.status !== "cancelled" && hasRole("admin") && item.issuedQty > 0) {
+        if (item.status !== "cancelled" && canManageWarehouse() && item.issuedQty > 0) {
           const reason = document.createElement("input");
           reason.placeholder = "归还原因，可空";
           reason.dataset.field = "inventory-return-reason";
@@ -2012,19 +2089,41 @@
     }
 
     function renderWarehouse() {
-      const card = document.querySelector("#warehouse-card");
       const panel = document.querySelector("#warehouse-panel");
       const countEl = document.querySelector("#warehouse-count");
-      const items = workspace && Array.isArray(workspace.inventory) ? workspace.inventory : [];
-      if (!workspace || selectedPath !== "company" || !items.length) {
-        card.hidden = true;
-        panel.innerHTML = "";
+      const roleEl = document.querySelector("#warehouse-role");
+      const adminCard = document.querySelector("#warehouse-admin-card");
+      const badge = document.querySelector("#view-wh-count");
+      const manage = canManageWarehouse();
+      if (roleEl) {
+        roleEl.textContent = manage ? "仓库管理员 · 可维护与办理" : "只读查询";
+        roleEl.className = "wh-status " + (manage ? "blue" : "gray");
+      }
+      if (adminCard) adminCard.hidden = !manage || !workspace;
+      panel.innerHTML = "";
+      countEl.textContent = "";
+      if (!workspace) {
+        badge.hidden = true;
+        const empty = document.createElement("div");
+        empty.className = "wh-empty";
+        empty.textContent = "登录后可查询仓库台账。";
+        panel.append(empty);
         return;
       }
-      card.hidden = false;
-      panel.innerHTML = "";
+      const items = Array.isArray(workspace.inventory) ? workspace.inventory : [];
+      badge.hidden = false;
+      badge.textContent = String(items.filter((row) => row.status !== "cancelled").length);
+      renderWarehouseAdmin();
 
       const live = items.filter((row) => row.status !== "cancelled");
+      if (!items.length) {
+        countEl.textContent = "0 条台账";
+        const empty = document.createElement("div");
+        empty.className = "wh-empty";
+        empty.textContent = "还没有低值入库。①-8b 选「低值入库」后，台账会出现在这里。";
+        panel.append(empty);
+        return;
+      }
       const inStock = live.filter((row) => row.issuedQty === 0);
       const partly = live.filter((row) => row.issuedQty > 0 && row.issuedQty < row.qty);
       const allOut = live.filter((row) => row.issuedQty >= row.qty);
@@ -2151,7 +2250,7 @@
           table.className = "wh-table";
           const head = document.createElement("thead");
           const headRow = document.createElement("tr");
-          for (const text of ["物品", "台账号", "仓库", "在库/入库", "已领用", "状态", "当前领用人", "最近领用"]) {
+          for (const text of ["物品", "台账编号", "仓库", "在库/入库", "已领用", "状态", "当前领用人", "最近领用"]) {
             const th = document.createElement("th");
             th.textContent = text;
             headRow.append(th);
@@ -2285,6 +2384,52 @@
       );
       panel.append(toolbar, tableWrap);
       paint();
+    }
+
+    function renderWarehouseAdmin() {
+      const card = document.querySelector("#warehouse-admin-card");
+      const list = document.querySelector("#warehouse-admin-list");
+      if (!card || !list || card.hidden) return;
+      list.innerHTML = "";
+      for (const row of workspace.warehouses || []) {
+        const line = document.createElement("div");
+        line.className = "wh-admin-row";
+        const meta = document.createElement("div");
+        meta.className = "wh-admin-meta";
+        const name = document.createElement("strong");
+        name.textContent = row.name;
+        const bits = document.createElement("span");
+        bits.className = "meta";
+        bits.textContent = [row.id, row.location || "未填地点", row.companyCode].join(" · ");
+        const status = document.createElement("span");
+        status.className = "wh-status " + (row.active ? "green" : "gray");
+        status.textContent = row.active ? "启用中" : "已停用";
+        meta.append(name, bits, status);
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = row.active ? "ghost" : "";
+        toggle.textContent = row.active ? "停用" : "启用";
+        toggle.addEventListener("click", async () => {
+          try {
+            await api("/api/warehouses/" + row.id + "/active", {
+              method: "POST",
+              body: JSON.stringify({ active: !row.active }),
+            });
+            notice("ok", "仓库「" + row.name + "」已" + (row.active ? "停用" : "启用"));
+            await refresh();
+          } catch (error) {
+            notice("error", error.message);
+          }
+        });
+        line.append(meta, toggle);
+        list.append(line);
+      }
+      if (!list.childElementCount) {
+        const empty = document.createElement("div");
+        empty.className = "meta";
+        empty.textContent = "还没有仓库，先在上面新建一个。";
+        list.append(empty);
+      }
     }
 
     function renderAudits() {
@@ -2751,6 +2896,7 @@
       }
       await loadSettings();
       applyPathView();
+      applyView();
       renderDocs();
       syncEditOwner();
     }
@@ -2771,6 +2917,39 @@
       notice("", "");
       applyPathView();
       renderDocs();
+    });
+
+    for (const tab of document.querySelectorAll("#view-tabs button[data-view]")) {
+      tab.addEventListener("click", () => {
+        currentView = tab.dataset.view;
+        applyView();
+      });
+    }
+
+    document.querySelector("#open-warehouse").addEventListener("click", () => {
+      currentView = "warehouse";
+      applyView();
+      document.querySelector("#view-tabs").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+
+    document.querySelector("#warehouse-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.target;
+      try {
+        const created = await api("/api/warehouses", {
+          method: "POST",
+          body: JSON.stringify({
+            name: form.elements.name.value.trim(),
+            location: form.elements.location.value.trim(),
+            companyCode: form.elements.whCompany.value,
+          }),
+        });
+        form.reset();
+        notice("ok", "已新建仓库「" + created.name + "」");
+        await refresh();
+      } catch (error) {
+        notice("error", error.message);
+      }
     });
 
     document.querySelector("#settings-save").addEventListener("click", () => {

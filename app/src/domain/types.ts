@@ -604,6 +604,7 @@ export interface AuditLog {
     | "PAY"
     | "ASSET"
     | "INVT"
+    | "WH"
     | "USER"
     | "PREPAY"
     | "SETTLE"
