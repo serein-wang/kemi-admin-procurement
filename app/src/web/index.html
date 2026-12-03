@@ -368,48 +368,107 @@
     .settings-item code { font-size: 11px; color: var(--muted); }
     .settings-item input,
     .settings-item select { width: 100%; }
-    .rfq-panel { display: grid; gap: 10px; margin: 8px 0 4px; width: 100%; flex: 1 1 100%; }
-    .rfq-vendor {
+    .rfq-matrix {
+      display: grid;
+      grid-template-columns: 112px repeat(var(--rfq-n, 3), minmax(0, 1fr));
+      column-gap: 16px;
+      row-gap: 10px;
+      align-items: center;
+      width: 100%;
+      flex: 1 1 100%;
+      margin: 8px 0 10px;
+      padding: 14px 16px 16px;
       border: 1px solid var(--line);
-      border-radius: 10px;
+      border-radius: 12px;
       background: #fff;
-      padding: 12px 14px;
-      transition: border-color .15s, background .15s;
       box-shadow: 0 1px 2px rgba(27, 64, 98, 0.03);
     }
-    .rfq-vendor.picked { border-color: var(--blue); background: #f8faff; }
-    .rfq-vendor-head {
-      display: grid;
-      grid-template-columns: minmax(200px, 1.6fr) 130px 130px;
-      gap: 10px;
-      align-items: end;
-    }
-    .rfq-vendor-head label { margin: 0; font-size: 12px; color: var(--muted); display: grid; gap: 4px; }
-    .rfq-vendor-head input, .rfq-vendor-head select { width: 100%; }
-    .rfq-item-head, .rfq-item-row {
-      display: grid;
-      grid-template-columns: minmax(150px, 1fr) 92px 110px 150px;
-      gap: 10px;
-      align-items: center;
-    }
-    .rfq-item-head {
-      margin-top: 10px;
-      padding: 6px 0 4px;
-      border-top: 1px dashed #e6edf6;
+    .rfq-matrix > * { min-width: 0; }
+    .rfq-matrix-head {
+      grid-column: 1 / -1;
       font-size: 12px;
       color: var(--muted);
+      line-height: 1.55;
     }
-    .rfq-item-row { margin: 4px 0; }
-    .rfq-item-row input { width: 100%; }
-    .rfq-item-name { font-size: 13px; color: var(--ink); }
-    .rfq-item-name small { display: block; color: var(--muted); font-size: 11px; }
-    .rfq-item-sub { text-align: right; font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; }
-    .rfq-item-sub.empty { font-weight: 400; color: var(--muted); }
-    @media (max-width: 800px) {
-      .rfq-vendor-head { grid-template-columns: 1fr 1fr; }
-      .rfq-item-head { display: none; }
-      .rfq-item-row { grid-template-columns: 1fr 84px; }
-      .rfq-item-row .rfq-item-sub { text-align: left; }
+    .rfq-colhead {
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--ink);
+      padding-bottom: 2px;
+      transition: color .15s;
+    }
+    .rfq-colhead.picked { color: var(--blue); }
+    .rfq-rowlabel { font-size: 12px; color: var(--muted); }
+    .rfq-divider { grid-column: 1 / -1; height: 1px; background: var(--line); margin: 4px 0; }
+    .rfq-section { grid-column: 1 / -1; font-size: 12px; color: var(--muted); padding-top: 2px; }
+    .rfq-itemlabel { font-size: 13px; color: var(--ink); }
+    .rfq-itemlabel small { display: block; color: var(--muted); font-size: 11px; }
+    .rfq-cell {
+      display: grid;
+      grid-template-columns: 56px 12px minmax(0, 1fr);
+      column-gap: 5px;
+      row-gap: 2px;
+      align-items: center;
+    }
+    .rfq-cell input, .rfq-days { min-width: 0; width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
+    .rfq-op { font-size: 12px; color: var(--muted); text-align: center; }
+    .rfq-sub {
+      grid-column: 1 / -1;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+    .rfq-sub.empty { font-weight: 400; color: var(--muted); }
+    .rfq-total { font-size: 14px; font-weight: 700; color: var(--ink); white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+    .rfq-total.empty { color: var(--muted); font-weight: 500; }
+    .rfq-pickbar {
+      width: 100%;
+      flex: 1 1 100%;
+      margin: 0 0 10px;
+      padding: 12px 16px 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #f7f9fd;
+    }
+    .rfq-pickbar-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; }
+    .rfq-pickbar-head strong { font-size: 13px; color: var(--ink); }
+    .rfq-picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .rfq-pick {
+      display: grid;
+      gap: 1px;
+      justify-items: start;
+      height: auto;
+      min-height: 62px;
+      padding: 8px 12px;
+      border: 1.5px solid var(--line);
+      border-radius: 9px;
+      background: #fff;
+      color: var(--ink);
+      font-weight: 400;
+      white-space: normal;
+      text-align: left;
+      transition: border-color .15s, background .15s, box-shadow .15s;
+    }
+    .rfq-pick:hover { background: #fff; border-color: #b8cdf0; }
+    .rfq-pick-name { font-size: 13px; font-weight: 650; color: var(--ink); }
+    .rfq-pick-amount { font-size: 15px; font-weight: 700; color: var(--ink); }
+    .rfq-pick-state { font-size: 11px; color: var(--muted); }
+    .rfq-pick.picked {
+      border-color: var(--blue);
+      background: var(--blue-soft);
+      box-shadow: 0 0 0 3px rgba(36, 93, 204, 0.08);
+    }
+    .rfq-pick.picked:hover { background: var(--blue-soft); border-color: var(--blue); }
+    .rfq-pick.picked .rfq-pick-name,
+    .rfq-pick.picked .rfq-pick-amount { color: var(--blue); }
+    .rfq-pick.picked .rfq-pick-state { color: var(--blue); font-weight: 650; }
+    @media (max-width: 860px) {
+      .rfq-matrix { grid-template-columns: 88px repeat(var(--rfq-n, 3), minmax(0, 1fr)); column-gap: 8px; padding: 12px; }
+      .rfq-cell { grid-template-columns: 48px 10px minmax(0, 1fr); column-gap: 4px; }
+      .rfq-picks { grid-template-columns: 1fr; }
     }
     .rfq-result {
       margin: 8px 0;
@@ -1436,98 +1495,218 @@
         }
         if (pr.status === "sourcing" && hasRole("admin") && pr.rfqRequired) {
           const panel = document.createElement("div");
-          const head = document.createElement("div");
-          head.className = "meta";
-          head.textContent = "①-5 登记三家报价，选定 1 家。下面是示例，可直接改。";
-          panel.append(head);
-          const totalQty = pr.lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
-          head.textContent = "①-5 登记三家报价 · 数量按申请数量（合计 " + totalQty
-            + " 件），逐行填单价，金额自动算；选定 1 家后下采购单。";
+          panel.className = "rfq-matrix";
           const seeds = [
             { name: "供应商甲", factor: 1.03, days: "7", selected: false },
             { name: "供应商乙", factor: 1, days: "5", selected: true },
             { name: "供应商丙", factor: 1.06, days: "9", selected: false },
           ];
+          panel.style.setProperty("--rfq-n", String(seeds.length));
           const priced = (price, factor) => {
             const value = Number(price);
             if (!Number.isFinite(value) || value <= 0) return "";
             return (value * factor).toFixed(2);
           };
-          panel.className = "rfq-panel";
+          const totalQty = pr.lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
+
+          const head = document.createElement("div");
+          head.className = "rfq-matrix-head";
+          head.textContent = "①-5 登记三家报价 · 数量按申请数量（合计 " + totalQty
+            + " 件），单价自填，小计自动算；在下方选定 1 家后下采购单。";
+          panel.append(head);
+
+          const corner = document.createElement("div");
+          corner.className = "rfq-colhead";
+          panel.append(corner);
+          const colHeads = seeds.map((seed, index) => {
+            const cell = document.createElement("div");
+            cell.className = "rfq-colhead";
+            cell.textContent = "第 " + (index + 1) + " 家";
+            panel.append(cell);
+            return cell;
+          });
+
+          const nameLabel = document.createElement("div");
+          nameLabel.className = "rfq-rowlabel";
+          nameLabel.textContent = "供应商名称";
+          panel.append(nameLabel);
+          const nameInputs = seeds.map((seed, index) => {
+            const el = fieldInput("rfq-name-" + index, pr.id, "如 供应商甲", seed.name);
+            panel.append(el);
+            return el;
+          });
+
+          const daysLabel = document.createElement("div");
+          daysLabel.className = "rfq-rowlabel";
+          daysLabel.textContent = "交期（天）";
+          panel.append(daysLabel);
           seeds.forEach((seed, index) => {
-            const cardBox = document.createElement("div");
-            cardBox.className = "rfq-vendor" + (seed.selected ? " picked" : "");
+            const el = fieldInput("rfq-days-" + index, pr.id, "如 7", seed.days);
+            el.className = "rfq-days";
+            panel.append(el);
+          });
 
-            const vendorHead = document.createElement("div");
-            vendorHead.className = "rfq-vendor-head";
-            const nameLabel = document.createElement("label");
-            nameLabel.textContent = "供应商名称";
-            nameLabel.append(fieldInput("rfq-name-" + index, pr.id, "供应商名称", seed.name));
-            const daysLabel = document.createElement("label");
-            daysLabel.textContent = "交期（天）";
-            daysLabel.append(fieldInput("rfq-days-" + index, pr.id, "如 7", seed.days));
-            const pickLabel = document.createElement("label");
-            pickLabel.textContent = "是否选定";
-            const pick = document.createElement("select");
-            pick.dataset.field = "rfq-selected-" + index;
-            pick.dataset.id = pr.id;
-            pick.innerHTML = "<option value='0'>不选</option><option value='1'>选定这家</option>";
-            pick.value = seed.selected ? "1" : "0";
-            pick.addEventListener("change", () => {
-              cardBox.classList.toggle("picked", pick.value === "1");
-            });
-            pickLabel.append(pick);
-            vendorHead.append(nameLabel, daysLabel, pickLabel);
-            cardBox.append(vendorHead);
+          const divider = document.createElement("div");
+          divider.className = "rfq-divider";
+          panel.append(divider);
 
-            const itemHead = document.createElement("div");
-            itemHead.className = "rfq-item-head";
-            for (const text of ["品名（申请数量）", "报价数量", "单价", "小计"]) {
-              const cell = document.createElement("span");
-              cell.textContent = text;
-              itemHead.append(cell);
-            }
-            itemHead.lastElementChild.style.textAlign = "right";
-            cardBox.append(itemHead);
+          const section = document.createElement("div");
+          section.className = "rfq-section";
+          section.textContent = "报价明细 · 品名 / 报价数量 / 单价 / 小计（金额自动算）";
+          panel.append(section);
 
-            pr.lines.forEach((prLine, lineIndex) => {
-              const row = document.createElement("div");
-              row.className = "rfq-item-row";
-              const itemName = document.createElement("span");
-              itemName.className = "rfq-item-name";
-              itemName.textContent = prLine.itemName;
-              const requested = document.createElement("small");
-              requested.textContent = "申请 " + prLine.qty + " 件";
-              itemName.append(requested);
+          const rows = seeds.map(() => []);
+          pr.lines.forEach((prLine, lineIndex) => {
+            const label = document.createElement("div");
+            label.className = "rfq-itemlabel";
+            const itemName = document.createElement("span");
+            itemName.textContent = prLine.itemName;
+            const requested = document.createElement("small");
+            requested.textContent = "申请 " + prLine.qty + " 件";
+            label.append(itemName, requested);
+            panel.append(label);
+            seeds.forEach((seed, index) => {
+              const cell = document.createElement("div");
+              cell.className = "rfq-cell";
               const qty = fieldInput("rfq-qty-" + index + "-" + lineIndex, pr.id, "数量", String(prLine.qty));
+              qty.className = "rfq-qty";
+              const op = document.createElement("span");
+              op.className = "rfq-op";
+              op.textContent = "×";
               const price = fieldInput(
                 "rfq-price-" + index + "-" + lineIndex,
                 pr.id,
                 "单价",
                 priced(prLine.estUnitPrice, seed.factor),
               );
+              price.className = "rfq-price";
               const sub = document.createElement("span");
-              sub.className = "rfq-item-sub empty";
-              const sync = () => {
-                const q = Number(qty.value);
-                const p = Number(price.value);
-                if (Number.isFinite(q) && q > 0 && Number.isFinite(p) && p > 0) {
-                  sub.textContent = (q * p).toFixed(2) + " " + pr.currency;
-                  sub.classList.remove("empty");
-                } else {
-                  sub.textContent = "—";
-                  sub.classList.add("empty");
-                }
-              };
-              qty.addEventListener("input", sync);
-              price.addEventListener("input", sync);
-              sync();
-              row.append(itemName, qty, price, sub);
-              cardBox.append(row);
+              sub.className = "rfq-sub empty";
+              sub.textContent = "小计 —";
+              cell.append(qty, op, price, sub);
+              panel.append(cell);
+              rows[index].push({ qty, price, sub });
             });
-            panel.append(cardBox);
           });
-          actions.append(panel, button("登记比价", "rfq", pr.id));
+
+          // 只有多行时才单独列合计，单行时合计就等于小计，不再重复一行。
+          const totalCells = seeds.map(() => null);
+          if (pr.lines.length > 1) {
+            const divider2 = document.createElement("div");
+            divider2.className = "rfq-divider";
+            panel.append(divider2);
+            const totalLabel = document.createElement("div");
+            totalLabel.className = "rfq-rowlabel";
+            totalLabel.textContent = "合计";
+            panel.append(totalLabel);
+            seeds.forEach((seed, index) => {
+              const cell = document.createElement("div");
+              cell.className = "rfq-total empty";
+              cell.textContent = "—";
+              panel.append(cell);
+              totalCells[index] = cell;
+            });
+          }
+
+          const pickBar = document.createElement("div");
+          pickBar.className = "rfq-pickbar";
+          const pickHead = document.createElement("div");
+          pickHead.className = "rfq-pickbar-head";
+          const pickTitle = document.createElement("strong");
+          pickTitle.textContent = "选定供应商（只能选 1 家）";
+          const pickHint = document.createElement("span");
+          pickHint.className = "meta";
+          pickHint.textContent = "采购单按选定这家的金额与单价生成";
+          pickHead.append(pickTitle, pickHint);
+          const picks = document.createElement("div");
+          picks.className = "rfq-picks";
+          const store = document.createElement("div");
+          store.hidden = true;
+          const selectEls = seeds.map((seed, index) => {
+            const sel = document.createElement("select");
+            sel.dataset.field = "rfq-selected-" + index;
+            sel.dataset.id = pr.id;
+            sel.innerHTML = "<option value='0'>不选</option><option value='1'>选定这家</option>";
+            sel.value = seed.selected ? "1" : "0";
+            store.append(sel);
+            return sel;
+          });
+          const pickButtons = seeds.map((seed, index) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "rfq-pick";
+            btn.setAttribute("aria-pressed", "false");
+            const name = document.createElement("span");
+            name.className = "rfq-pick-name";
+            name.textContent = seed.name;
+            const amount = document.createElement("span");
+            amount.className = "rfq-pick-amount";
+            amount.textContent = "待填";
+            const state = document.createElement("span");
+            state.className = "rfq-pick-state";
+            state.textContent = "点击选定这家";
+            btn.append(name, amount, state);
+            btn.addEventListener("click", () => setPick(index));
+            picks.append(btn);
+            return { btn, name, amount, state };
+          });
+          pickBar.append(pickHead, picks, store);
+
+          let pickedIndex = seeds.findIndex((seed) => seed.selected);
+          if (pickedIndex < 0) pickedIndex = 0;
+
+          function setPick(index) {
+            pickedIndex = index;
+            selectEls.forEach((sel, i) => {
+              sel.value = i === index ? "1" : "0";
+            });
+            pickButtons.forEach((row, i) => {
+              const on = i === index;
+              row.btn.classList.toggle("picked", on);
+              row.btn.setAttribute("aria-pressed", on ? "true" : "false");
+              row.state.textContent = on ? "✓ 已选定" : "点击选定这家";
+              colHeads[i].classList.toggle("picked", on);
+            });
+          }
+
+          function syncVendor(index) {
+            let sum = 0;
+            let hasValue = false;
+            for (const row of rows[index]) {
+              const q = Number(row.qty.value);
+              const price = Number(row.price.value);
+              if (Number.isFinite(q) && q > 0 && Number.isFinite(price) && price > 0) {
+                const amount = q * price;
+                sum += amount;
+                hasValue = true;
+                row.sub.textContent = "小计 " + amount.toFixed(2);
+                row.sub.classList.remove("empty");
+              } else {
+                row.sub.textContent = "小计 —";
+                row.sub.classList.add("empty");
+              }
+            }
+            if (totalCells[index]) {
+              totalCells[index].textContent = hasValue ? sum.toFixed(2) + " " + pr.currency : "—";
+              totalCells[index].classList.toggle("empty", !hasValue);
+            }
+            pickButtons[index].amount.textContent = hasValue ? sum.toFixed(2) + " " + pr.currency : "待填";
+          }
+
+          seeds.forEach((seed, index) => {
+            for (const row of rows[index]) {
+              row.qty.addEventListener("input", () => syncVendor(index));
+              row.price.addEventListener("input", () => syncVendor(index));
+            }
+            nameInputs[index].addEventListener("input", () => {
+              pickButtons[index].name.textContent = nameInputs[index].value.trim()
+                || "第 " + (index + 1) + " 家";
+            });
+            syncVendor(index);
+          });
+          setPick(pickedIndex);
+
+          actions.append(panel, pickBar, button("登记比价", "rfq", pr.id));
         }
         if (pr.status === "sourcing" && hasRole("admin") && pr.rfqRequired === false) {
           const reason = document.createElement("input");

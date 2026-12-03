@@ -170,11 +170,13 @@ test("①-5 页面按行登记数量与单价，选定家数量与申请不符�
     assert.match(html, /数量按申请数量/);
     assert.match(html, /供应商名称/);
     assert.match(html, /交期（天）/);
-    assert.match(html, /是否选定/);
-    assert.match(html, /品名（申请数量）/);
+    assert.match(html, /选定供应商（只能选 1 家）/);
+    assert.match(html, /品名 \/ 报价数量 \/ 单价 \/ 小计/);
     assert.match(html, /与申请数量/);
-    assert.match(html, /报价数量/);
-    assert.match(html, /小计/);
+    assert.match(html, /rfq-pick/);
+    assert.match(html, /合计/);
+    // 选定控件在最后单独一块，不再混进表头
+    assert.equal(html.includes("是否选定"), false);
     // 旧的自由填金额输入已移除
     assert.equal(html.includes('"rfq-amount-"'), false);
   } finally {
