@@ -519,6 +519,30 @@
     .rfq-view.picked { font-weight: 600; }
     .disposition-choice { display: grid; gap: 10px; margin: 8px 0 2px; flex: 1 1 100%; width: 100%; }
     .disposition-choice .choice-title { font-size: 13px; font-weight: 650; color: var(--ink); }
+    .three-way {
+      flex: 1 1 100%;
+      padding: 10px 14px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fbfcfe;
+    }
+    .three-way-head { font-size: 13px; font-weight: 650; color: var(--ink); }
+    .three-way-list { display: grid; gap: 4px; margin-top: 8px; }
+    .three-way-item {
+      display: grid;
+      grid-template-columns: 20px 84px minmax(0, 1fr);
+      gap: 8px;
+      font-size: 13px;
+      align-items: baseline;
+    }
+    .three-way-item .no { color: var(--muted); }
+    .three-way-item .name { color: var(--ink); font-weight: 600; }
+    .three-way-item .val { color: var(--muted); overflow-wrap: anywhere; }
+    .three-way-item.missing .name { color: var(--danger); }
+    .three-way-foot { margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
+    .three-way-foot.ok { color: #1f7a4d; }
+    .three-way-foot.wait { color: #8a6410; }
+    .three-way-foot.bad { color: var(--danger); }
     .disposition-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .disposition-option {
       display: flex;
@@ -2072,6 +2096,7 @@
         if (po.status === "matched" && hasRole("admin") && livePrepay && livePrepay.status === "settled_with_balance") {
           actions.append(button("发起尾款", "pay-request", po.id));
         }
+        if (po.status === "fully_received" || po.status === "matched") actions.prepend(threeWayPanel(po));
         block.append(actions);
         mountDoc("PO", po.status, block);
       }
@@ -3008,6 +3033,101 @@
         if (invoice.kind === "formal" && invoice.status !== "cancelled") return invoice;
       }
       return null;
+    }
+
+    function threeWayPanel(po) {
+      const grns = (workspace.grns || []).filter((row) => row.poId === po.id && row.status === "confirmed");
+      const invoice = liveFormalInvoice(po.id);
+      const match = (workspace.matches || []).find((row) => row.poId === po.id && row.status === "matched");
+      const prepay = (workspace.prepays || []).find(
+        (row) => row.poId === po.id && row.status !== "rejected" && row.status !== "cancelled",
+      );
+      const box = document.createElement("div");
+      box.className = "three-way";
+      box.dataset.role = "three-way";
+      const head = document.createElement("div");
+      head.className = "three-way-head";
+      head.textContent = "①-10 三单匹配：采购单、收货单、进项发票三张单据核对一致后才能付款";
+      box.append(head);
+
+      const list = document.createElement("div");
+      list.className = "three-way-list";
+      const item = (no, name, value, ok) => {
+        const row = document.createElement("div");
+        row.className = "three-way-item" + (ok ? "" : " missing");
+        const n = document.createElement("span");
+        n.className = "no";
+        n.textContent = no;
+        const t = document.createElement("span");
+        t.className = "name";
+        t.textContent = name;
+        const v = document.createElement("span");
+        v.className = "val";
+        v.textContent = value;
+        row.append(n, t, v);
+        list.append(row);
+      };
+
+      item("①", "采购单", po.docNo + " · " + po.amount + " " + po.currency + " · " + statusLabel(po.paymentTerms), true);
+      if (grns.length === 1) {
+        const grn = grns[0];
+        item(
+          "②",
+          "收货单",
+          grn.docNo + " · 验收 " + grn.qtyReceived + " 件 · " + userName(grn.accepterId)
+            + " · " + String(grn.receivedAt || "").slice(0, 10),
+          true,
+        );
+      } else {
+        item(
+          "②",
+          "收货单",
+          grns.length ? "已确认收货单有 " + grns.length + " 张，匹配只认 1 张" : "还没有已确认的收货单，等申请人提交验收",
+          false,
+        );
+      }
+      if (invoice) {
+        item("③", "进项发票", invoice.invoiceNo + " · " + invoice.amount + " " + po.currency + " · 正式发票", true);
+      } else {
+        item("③", "进项发票", "还没有正式进项发票（形式发票不算，需财务先「登记正式发票」）", false);
+      }
+      box.append(list);
+
+      const foot = document.createElement("div");
+      const sameAmount = invoice ? Number(invoice.amount) === Number(po.amount) : false;
+      const prepayReady = prepay && prepay.status === "awaiting_delivery";
+      if (match) {
+        foot.className = "three-way-foot ok";
+        foot.textContent = "已匹配（" + match.docNo + " · 记账人 " + userName(match.matchedBy) + "），可以发起付款";
+      } else if (!po.dispositionDone) {
+        foot.className = "three-way-foot wait";
+        foot.textContent = "还差一步：行政先完成 ①-8a 建卡 或 ①-8b 费用化 / 低值入库";
+      } else if (grns.length !== 1) {
+        foot.className = "three-way-foot wait";
+        foot.textContent = "还差一步：需要恰好 1 张已确认收货单";
+      } else if (!invoice) {
+        foot.className = "three-way-foot wait";
+        foot.textContent = "还差一步：财务先登记正式进项发票（①-9）";
+      } else if (po.paymentTerms === "prepay") {
+        if (!prepayReady) {
+          foot.className = "three-way-foot wait";
+          foot.textContent = "还差一步：预付单要处于「待到货」，才能把预付额与正式发票一起核对";
+        } else {
+          foot.className = "three-way-foot ok";
+          foot.textContent = "三单齐了：核对预付 " + prepay.docNo + " · " + prepay.amount + " " + po.currency
+            + " 与正式发票是否一致，一致就可以匹配";
+        }
+      } else if (!sameAmount) {
+        foot.className = "three-way-foot bad";
+        foot.textContent = "金额对不上：采购单 " + po.amount + " " + po.currency
+          + " ≠ 发票 " + invoice.amount + " " + po.currency + "，先作废重登发票或更正采购单再匹配";
+      } else {
+        foot.className = "three-way-foot ok";
+        foot.textContent = "三单一致（数量 " + grns[0].qtyReceived + " 件、金额 " + po.amount + " " + po.currency
+          + "），可以匹配";
+      }
+      box.append(foot);
+      return box;
     }
 
     function invoiceNotes(poId) {
