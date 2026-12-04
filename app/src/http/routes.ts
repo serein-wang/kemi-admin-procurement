@@ -538,6 +538,10 @@ export async function registerRoutes(
       custodianId: text(input.custodianId),
       location: text(input.location),
       name: text(input.name),
+      spec: text(input.spec),
+      deptId: text(input.deptId),
+      purchaseDate: text(input.purchaseDate),
+      assetNo: text(input.assetNo),
     });
   });
 

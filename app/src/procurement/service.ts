@@ -1573,7 +1573,15 @@ export class ProcurementService {
   createAssetCard(
     actorId: string,
     poId: string,
-    input: { custodianId: string; location: string; name?: string },
+    input: {
+      custodianId: string;
+      location: string;
+      name?: string;
+      spec?: string;
+      deptId?: string;
+      purchaseDate?: string;
+      assetNo?: string;
+    },
   ): AssetCard {
     const actor = this.requireUser(actorId);
     const po = this.po(poId);
@@ -1590,7 +1598,21 @@ export class ProcurementService {
     if (!grn) this.fail("INVALID_STATE", "缺少已确认收货单", 409);
     const now = this.now();
     const id = this.store.nextId("AST");
-    const name = this.requiredText(input.name ?? po.lines[0]?.itemName ?? "资产", "资产名称");
+    const line = po.lines[0];
+    const name = this.requiredText((input.name ?? "").trim() || (line?.itemName ?? "资产"), "资产名称");
+    const spec = (input.spec ?? "").trim() || (line?.spec ?? "");
+    const pr = this.store.prs.get(po.prId);
+    const deptId = this.requiredText((input.deptId ?? "").trim() || (pr?.deptId ?? ""), "保管部门");
+    const typedDate = (input.purchaseDate ?? "").trim();
+    const purchaseDate = typedDate
+      ? this.isoDate(typedDate, "购入日期")
+      : String(grn.receivedAt ?? now).slice(0, 10);
+    const typedNo = (input.assetNo ?? "").trim();
+    const assetNo = typedNo || id;
+    const duplicated = [...this.store.assets.values()].some(
+      (row) => row.assetNo.toLowerCase() === assetNo.toLowerCase(),
+    );
+    if (duplicated) this.fail("ASSET_NO_DUPLICATE", `资产编号 ${assetNo} 已被占用`, 422);
     const card: AssetCard = {
       id,
       docNo: id,
@@ -1602,8 +1624,11 @@ export class ProcurementService {
       createdAt: now,
       updatedAt: now,
       createdBy: actor.id,
-      assetNo: id,
+      assetNo,
       name,
+      spec,
+      deptId,
+      purchaseDate,
       poId: po.id,
       grnId: grn.id,
       custodianId: custodian.id,
@@ -1620,7 +1645,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "active",
       actorId: actor.id,
-      comment: "①-8a 固定资产建卡。S4 建卡人与保管人分离",
+      comment: `①-8a 固定资产建卡：${assetNo} ${name}（规格 ${spec || "未填"}，保管部门 ${deptId}，购入 ${purchaseDate}）。S4 建卡人与保管人分离`,
       skipped: false,
     });
     return clone(card);

@@ -386,6 +386,12 @@ export interface AssetCard {
   createdBy: string;
   assetNo: string;
   name: string;
+  /** 规格名称，取自请购行规格，建卡时可改。 */
+  spec: string;
+  /** 保管部门。 */
+  deptId: string;
+  /** 购入日期 YYYY-MM-DD，默认取收货日期。 */
+  purchaseDate: string;
   poId: string;
   grnId: string;
   custodianId: string;

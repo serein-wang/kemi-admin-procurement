@@ -519,6 +519,20 @@
     .rfq-view.picked { font-weight: 600; }
     .disposition-choice { display: grid; gap: 10px; margin: 8px 0 2px; flex: 1 1 100%; width: 100%; }
     .disposition-choice .choice-title { font-size: 13px; font-weight: 650; color: var(--ink); }
+    .asset-form {
+      flex: 1 1 100%;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      align-items: end;
+      padding: 12px 14px 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fbfcfe;
+    }
+    .asset-form-title { grid-column: 1 / -1; font-size: 13px; font-weight: 650; color: var(--ink); }
+    .asset-form .labeled { max-width: none; }
+    .asset-form button { justify-self: start; }
     .three-way {
       flex: 1 1 100%;
       padding: 10px 14px 12px;
@@ -2032,11 +2046,23 @@
           actions.append(choice);
         }
         if (po.status === "fully_received" && !po.dispositionDone && po.disposition === "asset" && hasRole("admin")) {
-          const location = document.createElement("input");
-          location.placeholder = "如 前台 / 三楼机房";
-          location.value = "前台";
-          location.dataset.field = "location";
-          location.dataset.id = po.id;
+          const sourcePr = (workspace.prs || []).find((row) => row.id === po.prId);
+          const line = po.lines[0] || {};
+          const makeField = (field, placeholder, value) => {
+            const el = document.createElement("input");
+            el.placeholder = placeholder;
+            el.value = value == null ? "" : String(value);
+            el.dataset.field = field;
+            el.dataset.id = po.id;
+            return el;
+          };
+          const assetNo = makeField("asset-no", "留空自动生成", "");
+          const name = makeField("asset-name", "如 笔记本", line.itemName);
+          const spec = makeField("asset-spec", "如 ThinkPad T14 / 14 寸 16G", line.spec);
+          const dept = makeField("asset-dept", "如 D-ADMIN", sourcePr ? sourcePr.deptId : "");
+          const purchaseDate = makeField("asset-purchase-date", "", new Date().toISOString().slice(0, 10));
+          purchaseDate.type = "date";
+          const location = makeField("location", "如 前台 / 三楼机房", "前台");
           const custodian = document.createElement("select");
           custodian.dataset.field = "custodian";
           custodian.dataset.id = po.id;
@@ -2048,12 +2074,23 @@
             custodian.append(option);
           }
           if (po.applicantId) custodian.value = po.applicantId;
-          actions.classList.add("with-labels");
-          actions.append(
-            labeled("存放位置", location),
+          const form = document.createElement("div");
+          form.className = "asset-form";
+          const title = document.createElement("div");
+          title.className = "asset-form-title";
+          title.textContent = "①-8a 固定资产建卡：资产编号、资产名称、规格名称、保管部门、保管人、购入日期、存放位置";
+          form.append(
+            title,
+            labeled("资产编号", assetNo),
+            labeled("资产名称", name),
+            labeled("规格名称", spec),
+            labeled("保管部门", dept),
             labeled("保管人（使用人）", custodian),
+            labeled("购入日期", purchaseDate),
+            labeled("存放位置", location),
             button("固定资产建卡", "asset", po.id),
           );
+          actions.append(form);
         }
         const formalInvoice = liveFormalInvoice(po.id);
         const livePrepay = (workspace.prepays || []).find((row) => row.poId === po.id && row.status !== "rejected" && row.status !== "cancelled");
@@ -2107,9 +2144,13 @@
         title.textContent = card.assetNo + " · " + card.name + " · " + card.capitalizedAmount + " " + card.currency;
         const meta = document.createElement("div");
         meta.className = "meta";
-        meta.textContent = "资产 · " + statusLabel(card.status)
-          + " · 保管 " + userName(card.custodianId)
-          + " · " + card.location;
+        const assetBits = ["资产", statusLabel(card.status)];
+        if (card.spec) assetBits.push("规格 " + card.spec);
+        if (card.deptId) assetBits.push("保管部门 " + card.deptId);
+        assetBits.push("保管 " + userName(card.custodianId));
+        assetBits.push("存放 " + card.location);
+        if (card.purchaseDate) assetBits.push("购入 " + card.purchaseDate);
+        meta.textContent = assetBits.join(" · ");
         const actions = document.createElement("div");
         actions.className = "row";
         if (card.status !== "retired" && hasRole("admin")) {
@@ -5039,7 +5080,15 @@
         if (act === "asset") {
           await api("/api/po/" + id + "/asset-card", {
             method: "POST",
-            body: JSON.stringify({ location: fieldValue("location", id), custodianId: fieldValue("custodian", id), name: "固定资产" }),
+            body: JSON.stringify({
+              assetNo: fieldValue("asset-no", id).trim(),
+              name: fieldValue("asset-name", id).trim(),
+              spec: fieldValue("asset-spec", id).trim(),
+              deptId: fieldValue("asset-dept", id).trim(),
+              custodianId: fieldValue("custodian", id),
+              purchaseDate: fieldValue("asset-purchase-date", id),
+              location: fieldValue("location", id).trim(),
+            }),
           });
         }
         if (act === "invoice") {
