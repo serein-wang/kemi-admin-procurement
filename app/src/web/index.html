@@ -171,6 +171,10 @@
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
     .row input, .row select { width: auto; min-width: 128px; max-width: 240px; flex: 1 1 140px; }
+    .row.with-labels { align-items: flex-end; }
+    .labeled { display: flex; flex-direction: column; gap: 4px; flex: 1 1 140px; min-width: 128px; max-width: 240px; }
+    .labeled > span { font-size: 12px; line-height: 1; color: var(--muted); }
+    .labeled input, .labeled select { width: 100%; min-width: 0; max-width: none; flex: none; }
     .hint { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
     .role-tabs {
       display: flex;
@@ -1070,6 +1074,15 @@
       if (className) el.className = className;
       if (entity) el.dataset.entity = entity;
       return el;
+    }
+
+    function labeled(caption, el) {
+      const box = document.createElement("label");
+      box.className = "labeled";
+      const title = document.createElement("span");
+      title.textContent = caption;
+      box.append(title, el);
+      return box;
     }
 
     function statusLabel(code) {
@@ -1996,7 +2009,7 @@
         }
         if (po.status === "fully_received" && !po.dispositionDone && po.disposition === "asset" && hasRole("admin")) {
           const location = document.createElement("input");
-          location.placeholder = "存放位置";
+          location.placeholder = "如 前台 / 三楼机房";
           location.value = "前台";
           location.dataset.field = "location";
           location.dataset.id = po.id;
@@ -2011,7 +2024,12 @@
             custodian.append(option);
           }
           if (po.applicantId) custodian.value = po.applicantId;
-          actions.append(location, custodian, button("固定资产建卡", "asset", po.id));
+          actions.classList.add("with-labels");
+          actions.append(
+            labeled("存放位置", location),
+            labeled("保管人（使用人）", custodian),
+            button("固定资产建卡", "asset", po.id),
+          );
         }
         const formalInvoice = liveFormalInvoice(po.id);
         const livePrepay = (workspace.prepays || []).find((row) => row.poId === po.id && row.status !== "rejected" && row.status !== "cancelled");
@@ -2071,7 +2089,7 @@
         actions.className = "row";
         if (card.status !== "retired" && hasRole("admin")) {
           const location = document.createElement("input");
-          location.placeholder = "新存放位置";
+          location.placeholder = "如 前台 / 三楼机房";
           location.value = card.location;
           location.dataset.field = "asset-location";
           location.dataset.id = card.id;
@@ -2085,7 +2103,13 @@
             option.textContent = user.displayName;
             custodian.append(option);
           }
-          actions.append(location, custodian, button("调拨", "asset-transfer", card.id), button("停用", "asset-retire", card.id, "danger"));
+          actions.classList.add("with-labels");
+          actions.append(
+            labeled("新存放位置", location),
+            labeled("新保管人", custodian),
+            button("调拨", "asset-transfer", card.id),
+            button("停用", "asset-retire", card.id, "danger"),
+          );
         }
         block.append(title, meta, actions);
         appendDetail(block, ["建卡 " + userName(card.creatorId), card.companyCode]);

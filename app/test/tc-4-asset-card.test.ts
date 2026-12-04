@@ -102,3 +102,19 @@ test("TC-①-8a 资产卡全字段，S4 拒绝建卡人兼任保管人，调拨�
     await app.close();
   }
 });
+
+test("TC-①-8a 建卡与调拨的存放位置、保管人输入框都带标题", async () => {
+  const { app } = await boot();
+  try {
+    const page = await app.inject({ method: "GET", url: "/" });
+    const html = String(page.body);
+    assert.match(html, /labeled\("存放位置", location\)/);
+    assert.match(html, /labeled\("保管人（使用人）", custodian\)/);
+    assert.match(html, /labeled\("新存放位置", location\)/);
+    assert.match(html, /labeled\("新保管人", custodian\)/);
+    assert.match(html, /\.labeled > span \{ font-size: 12px; line-height: 1; color: var\(--muted\); \}/);
+    assert.equal(html.includes('location.placeholder = "存放位置"'), false);
+  } finally {
+    await app.close();
+  }
+});
