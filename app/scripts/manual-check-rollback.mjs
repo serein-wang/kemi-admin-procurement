@@ -172,6 +172,54 @@ check(
   rfqPo.body,
 );
 
+console.log("①-5 供应商家数（少于 3 家需写原因）");
+async function sourcingPr(purpose) {
+  const pr = await api(people.applicant, "POST", "/api/pr", {
+    companyCode: "SZ",
+    currency: "CNY",
+    deptId: "D-ADMIN",
+    purpose,
+    budgetId: null,
+    lines: [{ itemName: "打印机", qty: 1, estUnitPrice: "5000.00", category: "consumable" }],
+  });
+  await api(people.applicant, "POST", `/api/pr/${pr.body.id}/submit`);
+  let doc = (await api(people.dept, "POST", `/api/pr/${pr.body.id}/dept-approve`)).body;
+  if (doc.status === "dept_approved") doc = (await api(people.finance, "POST", `/api/pr/${pr.body.id}/finance-approve`)).body;
+  if (doc.status === "finance_approved") doc = (await api(people.ceo, "POST", `/api/pr/${pr.body.id}/ceo-approve`)).body;
+  return doc;
+}
+const twoPr = await sourcingPr("两家比价走查");
+const twoNoReason = await api(people.admin, "POST", `/api/pr/${twoPr.id}/rfq`, {
+  quotes: [
+    { vendorName: "两家甲", leadTimeDays: 3, selected: true, lines: [{ qty: 1, unitPrice: "4800.00" }] },
+    { vendorName: "两家乙", leadTimeDays: 5, selected: false, lines: [{ qty: 1, unitPrice: "4900.00" }] },
+  ],
+});
+check(
+  "两家比价不写原因被拒",
+  twoNoReason.status === 422 && twoNoReason.body.error === "RFQ_SHORT_REASON_REQUIRED",
+  twoNoReason.body,
+);
+const twoOk = await api(people.admin, "POST", `/api/pr/${twoPr.id}/rfq`, {
+  quotes: [
+    { vendorName: "两家甲", leadTimeDays: 3, selected: true, lines: [{ qty: 1, unitPrice: "4800.00" }] },
+    { vendorName: "两家乙", leadTimeDays: 5, selected: false, lines: [{ qty: 1, unitPrice: "4900.00" }] },
+  ],
+  shortQuoteReason: "该型号只有这两家授权代理",
+});
+check("两家比价写明原因后进入下单", twoOk.status === 200 && twoOk.body.status === "ready_for_po", twoOk.body);
+
+const manyPr = await sourcingPr("多家比价走查");
+const fourOk = await api(people.admin, "POST", `/api/pr/${manyPr.id}/rfq`, {
+  quotes: [
+    { vendorName: "四家甲", leadTimeDays: 3, selected: false, lines: [{ qty: 1, unitPrice: "4800.00" }] },
+    { vendorName: "四家乙", leadTimeDays: 5, selected: true, lines: [{ qty: 1, unitPrice: "4900.00" }] },
+    { vendorName: "四家丙", leadTimeDays: 7, selected: false, lines: [{ qty: 1, unitPrice: "4950.00" }] },
+    { vendorName: "四家丁", leadTimeDays: 9, selected: false, lines: [{ qty: 1, unitPrice: "4990.00" }] },
+  ],
+});
+check("可自行加到 4 家比价", fourOk.status === 200 && fourOk.body.status === "ready_for_po", fourOk.body);
+
 console.log("①-8b 处理选项（费用化 / 低值入库）");
 await api(people.settings, "PUT", "/api/settings/thresholds", { values: { THR_CNY_CAPEX: "8000.00" } });
 async function lowValuePo(qty, itemName) {

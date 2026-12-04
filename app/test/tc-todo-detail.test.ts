@@ -306,7 +306,7 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
         { text: "供应商乙 · 3000.00 CNY · 交期 5 天", picked: true },
       ],
     );
-    assert.match(html, /①-5 比价结果 · 选定/);
+    assert.match(html, /①-5 比价结果 · " \+ quote.quotes.length \+ " 家 · 选定/);
     assert.match(html, /供应商 " \+ \(quotedVendor \|\| "—"\) \+ "（取自比价选定）/);
 
     // ②-7：财务队列里已审票的报销必须走加签，而不是再点审票

@@ -207,6 +207,8 @@ export interface QuoteCompare {
   selectedVendorId: string;
   comparerId: string;
   createdAt: string;
+  /** 少于 3 家比价时必填的原因；满 3 家为 null。 */
+  shortQuoteReason: string | null;
 }
 
 export interface PurchaseOrder {

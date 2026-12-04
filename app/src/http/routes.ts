@@ -367,7 +367,12 @@ export async function registerRoutes(
     const session = requireSession(request);
     const quotes = body(request).quotes;
     if (!Array.isArray(quotes)) throw new DomainError("RFQ_QUOTES", "quotes 必须是数组", 422);
-    return handle.service.recordRfq(session.userId, (request.params as { id: string }).id, quotes as never);
+    return handle.service.recordRfq(
+      session.userId,
+      (request.params as { id: string }).id,
+      quotes as never,
+      text(body(request).shortQuoteReason),
+    );
   });
 
   app.post("/api/pr/:id/rfq-waive", async (request) => {

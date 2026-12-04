@@ -841,15 +841,37 @@ export class ProcurementService {
     return clone(pr);
   }
 
-  recordRfq(actorId: string, prId: string, quotes: QuoteInput[]): PurchaseRequisition {
+  recordRfq(
+    actorId: string,
+    prId: string,
+    quotes: QuoteInput[],
+    shortQuoteReason?: string,
+  ): PurchaseRequisition {
     const actor = this.requireUser(actorId);
     const pr = this.pr(prId);
     this.requireRole(actor, "admin");
     this.assertStatus(pr.status, "sourcing", "请购");
     if (pr.rfqRequired !== true) this.fail("INVALID_STATE", "未达比价门槛，请填写免比价原因码", 409);
     if (this.store.quoteByPr(pr.id)) this.fail("INVALID_STATE", "比价已登记", 409);
-    if (!Array.isArray(quotes) || quotes.length < 3) {
-      this.fail("RFQ_QUOTES", "达门槛时至少登记 3 家报价", 422);
+    if (!Array.isArray(quotes) || quotes.length < 1) {
+      this.fail("RFQ_QUOTES", "至少要登记 1 家报价", 422);
+    }
+    if (quotes.length > 10) {
+      this.fail("RFQ_QUOTES", "最多登记 10 家报价", 422);
+    }
+    // 少于 3 家也能采购，但必须写清为什么（唯一供应商 / 指定品牌 / 市场只此一家…）。
+    const shortReason = typeof shortQuoteReason === "string" ? shortQuoteReason.trim() : "";
+    if (quotes.length < 3) {
+      if (!shortReason) {
+        this.fail(
+          "RFQ_SHORT_REASON_REQUIRED",
+          `只登记 ${quotes.length} 家报价时，必须说明为什么不足 3 家（如唯一供应商、指定品牌、市场只有这几家）`,
+          422,
+        );
+      }
+      if (shortReason.length > 200) {
+        this.fail("RFQ_SHORT_REASON_REQUIRED", "不足 3 家的原因不要超过 200 字", 422);
+      }
     }
     const names = new Set<string>();
     let selected = 0;
@@ -935,6 +957,7 @@ export class ProcurementService {
       selectedVendorId: vendor.id,
       comparerId: actor.id,
       createdAt: this.now(),
+      shortQuoteReason: quotes.length < 3 ? shortReason : null,
     });
     const from = pr.status;
     pr.status = "ready_for_po";
@@ -945,7 +968,9 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "ready_for_po",
       actorId: actor.id,
-      comment: `①-5 三家比价，选定 ${selectedName}`,
+      comment: quotes.length < 3
+        ? `①-5 ${quotes.length} 家比价（不足 3 家：${shortReason}），选定 ${selectedName}`
+        : `①-5 ${quotes.length} 家比价，选定 ${selectedName}`,
       skipped: false,
     });
     return clone(pr);
