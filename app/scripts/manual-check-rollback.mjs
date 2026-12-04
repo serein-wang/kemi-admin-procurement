@@ -344,5 +344,59 @@ const reset = await api(people.settings, "PUT", "/api/settings/thresholds", { po
 check("恢复按金额判断", reset.status === 200 && reset.body.policies.GATE_PR_FINANCE === "auto", reset.body);
 check("非法开关被拒", (await api(people.settings, "PUT", "/api/settings/thresholds", { policies: { GATE_PR_FINANCE: "sometimes" } })).status === 400);
 
+console.log("①-P1 提预付表单");
+const prepayPr = await api(people.applicant, "POST", "/api/pr", {
+  companyCode: "SZ",
+  currency: "CNY",
+  deptId: "D-ADMIN",
+  purpose: "提预付走查",
+  budgetId: null,
+  lines: [{ itemName: "服务器", qty: 1, estUnitPrice: "900.00", category: "consumable" }],
+});
+await api(people.applicant, "POST", `/api/pr/${prepayPr.body.id}/submit`);
+let prepayDoc = (await api(people.dept, "POST", `/api/pr/${prepayPr.body.id}/dept-approve`)).body;
+while (prepayDoc.status === "dept_approved" || prepayDoc.status === "finance_approved") {
+  prepayDoc = (
+    await api(people.admin, "POST", `/api/pr/${prepayPr.body.id}/${prepayDoc.status === "dept_approved" ? "finance-approve" : "ceo-approve"}`)
+  ).body;
+}
+if (prepayDoc.status === "sourcing" && prepayDoc.rfqRequired === false) {
+  prepayDoc = (await api(people.admin, "POST", `/api/pr/${prepayPr.body.id}/rfq-waive`, { reasonCode: "LOW_AMOUNT" })).body;
+}
+const prepayPo = await api(people.admin, "POST", `/api/pr/${prepayPr.body.id}/issue-po`, {
+  paymentTerms: "prepay",
+  vendorName: "服务器商",
+});
+check("先款后货进待预付", prepayPo.status === 200 && prepayPo.body.status === "awaiting_prepay", prepayPo.body);
+const onlyAmount = await api(people.admin, "POST", "/api/prepay", { poId: prepayPo.body.id, amount: "400.00" });
+check(
+  "只填金额提预付被拒",
+  onlyAmount.status === 422 && onlyAmount.body.error === "ATTACHMENT_REQUIRED",
+  onlyAmount.body,
+);
+const fullDraft = await api(people.admin, "POST", "/api/prepay", {
+  poId: prepayPo.body.id,
+  amount: "900.00",
+  contractNo: "HT-2026-0011",
+});
+const fullSubmit = await api(people.admin, "POST", `/api/prepay/${fullDraft.body.id}/submit`);
+check(
+  "预付金额等于采购单金额提交被拒",
+  fullSubmit.status === 422 && fullSubmit.body.error === "FULL_PREPAY_NOT_ALLOWED",
+  fullSubmit.body,
+);
+check("作废这张全款预付", (await api(people.admin, "POST", `/api/prepay/${fullDraft.body.id}/cancel`)).status === 200);
+const withContract = await api(people.admin, "POST", "/api/prepay", {
+  poId: prepayPo.body.id,
+  amount: "400.00",
+  contractNo: "HT-2026-0011",
+});
+const submittedPrepay = await api(people.admin, "POST", `/api/prepay/${withContract.body.id}/submit`);
+check(
+  "填合同号后提预付并提交成功",
+  withContract.status === 200 && submittedPrepay.status === 200 && submittedPrepay.body.status === "submitted",
+  submittedPrepay.body,
+);
+
 console.log(failed === 0 ? "\n全部通过" : `\n${failed} 项未通过`);
 process.exit(failed === 0 ? 0 : 1);

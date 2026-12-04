@@ -211,8 +211,19 @@
     }
     .banner.error { background: #fef0f0; color: var(--danger); border-color: #fde2e2; }
     .banner.ok { background: #f0f9eb; color: var(--success); border-color: #e1f3d8; }
+    #notice {
+      position: fixed;
+      top: 64px;
+      right: 16px;
+      z-index: 60;
+      width: min(380px, calc(100vw - 32px));
+    }
     #notice:empty { display: none; }
-    #notice .banner { margin-bottom: 12px; }
+    #notice .banner {
+      margin-bottom: 0;
+      box-shadow: 0 8px 22px rgba(27, 64, 98, 0.14);
+      line-height: 1.5;
+    }
     .doc {
       border: 1px solid var(--line);
       border-radius: 12px;
@@ -519,7 +530,8 @@
     .rfq-view.picked { font-weight: 600; }
     .disposition-choice { display: grid; gap: 10px; margin: 8px 0 2px; flex: 1 1 100%; width: 100%; }
     .disposition-choice .choice-title { font-size: 13px; font-weight: 650; color: var(--ink); }
-    .asset-form {
+    .asset-form,
+    .prepay-form {
       flex: 1 1 100%;
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -531,8 +543,10 @@
       background: #fbfcfe;
     }
     .asset-form-title { grid-column: 1 / -1; font-size: 13px; font-weight: 650; color: var(--ink); }
-    .asset-form .labeled { max-width: none; }
-    .asset-form button { justify-self: start; }
+    .asset-form .labeled,
+    .prepay-form .labeled { max-width: none; }
+    .asset-form button,
+    .prepay-form button { justify-self: start; }
     .three-way {
       flex: 1 1 100%;
       padding: 10px 14px 12px;
@@ -2096,18 +2110,31 @@
         const livePrepay = (workspace.prepays || []).find((row) => row.poId === po.id && row.status !== "rejected" && row.status !== "cancelled");
         if (po.status === "awaiting_prepay" && hasRole("admin") && !livePrepay) {
           const amount = document.createElement("input");
-          amount.placeholder = "预付金额";
+          amount.placeholder = "要小于 " + po.amount;
           amount.dataset.field = "prepay-amount";
           amount.dataset.id = po.id;
           const contract = document.createElement("input");
-          contract.placeholder = "合同号，可空";
+          contract.placeholder = "如 HT-2026-001";
           contract.dataset.field = "prepay-contract";
           contract.dataset.id = po.id;
           const proforma = document.createElement("input");
-          proforma.placeholder = "形式发票号，可空";
+          proforma.placeholder = "如 PF-2026-001";
           proforma.dataset.field = "prepay-proforma";
           proforma.dataset.id = po.id;
-          actions.append(amount, contract, proforma, button("提预付", "prepay-create", po.id));
+          const form = document.createElement("div");
+          form.className = "prepay-form";
+          const title = document.createElement("div");
+          title.className = "asset-form-title";
+          title.textContent = "①-P1 提预付：合同号与形式发票号至少填一个，预付金额要小于采购单金额 "
+            + po.amount + " " + po.currency;
+          form.append(
+            title,
+            labeled("预付金额", amount),
+            labeled("合同号（与形式发票二选一）", contract),
+            labeled("形式发票号（与合同二选一）", proforma),
+            button("提预付", "prepay-create", po.id),
+          );
+          actions.append(form);
         }
         if (po.status === "fully_received" && po.dispositionDone && hasRole("finance") && !formalInvoice) {
           if (po.paymentTerms === "prepay") {
@@ -5100,9 +5127,26 @@
           });
         }
         if (act === "prepay-create") {
-          const contractNo = fieldValue("prepay-contract", id);
-          const proformaNo = fieldValue("prepay-proforma", id);
-          const amount = fieldValue("prepay-amount", id);
+          const contractNo = fieldValue("prepay-contract", id).trim();
+          const proformaNo = fieldValue("prepay-proforma", id).trim();
+          const amount = fieldValue("prepay-amount", id).trim();
+          const sourcePo = (workspace.pos || []).find((row) => row.id === id);
+          if (!amount) {
+            notice("error", "先填预付金额");
+            return;
+          }
+          if (!(Number(amount) > 0)) {
+            notice("error", "预付金额要大于 0");
+            return;
+          }
+          if (sourcePo && Number(amount) >= Number(sourcePo.amount)) {
+            notice("error", "预付金额要小于采购单金额 " + sourcePo.amount + "，等额就不是预付了");
+            return;
+          }
+          if (!contractNo && !proformaNo) {
+            notice("error", "预付要填合同号或形式发票号，至少一个");
+            return;
+          }
           const created = await api("/api/prepay", {
             method: "POST",
             body: JSON.stringify({
