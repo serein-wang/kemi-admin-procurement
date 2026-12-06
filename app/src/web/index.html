@@ -1199,6 +1199,28 @@
       return Object.prototype.hasOwnProperty.call(labels, code) ? labels[code] : code;
     }
 
+    function payStageText(pay) {
+      if (!pay) return "—";
+      if (pay.status === "submitted") return "待财务批准";
+      if (pay.status === "finance_approved") return pay.ceoGate === "required" ? "待总经理批准" : "待出纳付款";
+      if (pay.status === "ceo_approved") return "待出纳付款";
+      if (pay.status === "paid") return "已付款";
+      if (pay.status === "rejected") return "已驳回";
+      return statusLabel(pay.status);
+    }
+
+    /** 尾款算式：正式发票金额 − 已预付金额 = 应付尾款。 */
+    function tailCalcText(pay) {
+      if (!pay || pay.sourceType !== "prepay_tail") return "";
+      const invoice = liveFormalInvoice(pay.poId);
+      const prepay = (workspace.prepays || []).find(
+        (row) => row.poId === pay.poId && row.status !== "rejected" && row.status !== "cancelled",
+      );
+      if (!invoice || !prepay) return "";
+      return "尾款 = 正式发票 " + invoice.amount + " − 已预付 " + prepay.amount
+        + " = 应付 " + pay.amount + " " + pay.currency + "（预付单 " + prepay.docNo + "）";
+    }
+
     function inventoryStatusLabel(status) {
       const labels = {
         in_stock: "在库",
@@ -1935,7 +1957,12 @@
         title.textContent = po.docNo + " · " + statusLabel(po.paymentTerms) + " · " + po.amount + " " + po.currency;
         const meta = document.createElement("div");
         meta.className = "meta";
-        meta.textContent = ["采购单", statusLabel(po.status), po.companyCode + "/" + po.currency].join(" · ");
+        const livePay = (workspace.payments || []).find(
+          (row) => row.poId === po.id && row.status !== "rejected" && row.status !== "paid",
+        );
+        const tailPay = livePay && livePay.sourceType === "prepay_tail" ? livePay : null;
+        const poStage = po.status === "payment_pending" && tailPay ? "待付尾款" : statusLabel(po.status);
+        meta.textContent = ["采购单", poStage, po.companyCode + "/" + po.currency].join(" · ");
         block.append(title, meta);
         const poDetail = approvalDetail(po);
         if (po.status !== "cancelled" && po.status !== "closed") {
@@ -1949,6 +1976,13 @@
           if (po.erpInboundRefs.length) poDetail.push("入库 " + po.erpInboundRefs.join(","));
         }
         for (const note of invoiceNotes(po.id)) poDetail.push(note);
+        if (tailPay) {
+          poDetail.push("①-P9 尾款 " + tailPay.docNo + " · 应付 " + tailPay.amount + " " + po.currency + " · " + payStageText(tailPay));
+          const tailCalc = tailCalcText(tailPay);
+          if (tailCalc) poDetail.push(tailCalc);
+        } else if (livePay) {
+          poDetail.push("①-11 付款 " + livePay.docNo + " · " + livePay.amount + " " + po.currency + " · " + payStageText(livePay));
+        }
         appendPurchaseDetail(block, po, poDetail);
         const actions = document.createElement("div");
         actions.className = "row";
@@ -2438,22 +2472,24 @@
       for (const pay of selectedPath === "company" ? workspace.payments : []) {
         const block = document.createElement("div");
         block.className = "doc";
+        const isTail = pay.sourceType === "prepay_tail";
+        const kindWord = isTail ? "尾款" : "付款";
         const title = document.createElement("strong");
-        title.textContent = pay.docNo + " · 付款 " + pay.amount;
+        title.textContent = pay.docNo + " · " + kindWord + " " + pay.amount + " " + pay.currency;
         const meta = document.createElement("div");
         meta.className = "meta";
-        meta.textContent = "付款 · " + statusLabel(pay.status);
+        meta.textContent = (isTail ? "尾款（预付核销后的应付余额）" : "付款") + " · " + payStageText(pay);
         const actions = document.createElement("div");
         actions.className = "row";
         if (pay.status === "submitted" && me && me.id === pay.requestedBy) {
           actions.append(button("撤回申请", "pay-withdraw", pay.id, "ghost"));
         }
         if (pay.status === "submitted" && hasRole("finance")) {
-          actions.append(button("批准付款", "pay-approve", pay.id));
+          actions.append(button(isTail ? "批准尾款" : "批准付款", "pay-approve", pay.id));
           actions.append(button("驳回", "pay-finance-reject", pay.id, "danger"));
         }
         if (pay.status === "finance_approved" && pay.ceoGate === "required" && hasRole("ceo")) {
-          actions.append(button("总经理批准付款", "pay-ceo", pay.id));
+          actions.append(button(isTail ? "总经理批准尾款" : "总经理批准付款", "pay-ceo", pay.id));
           actions.append(button("驳回", "pay-ceo-reject", pay.id, "danger"));
         }
         if ((pay.status === "ceo_approved" || (pay.status === "finance_approved" && pay.ceoGate === "skipped")) && hasRole("cashier")) {
@@ -2462,16 +2498,17 @@
           bank.value = "BANK-001";
           bank.dataset.field = "bank";
           bank.dataset.id = pay.id;
-          actions.append(bank, button("出纳付款", "pay", pay.id));
+          actions.append(bank, button(isTail ? "出纳付尾款" : "出纳付款", "pay", pay.id));
           actions.append(button("出纳退回", "pay-cashier-reject", pay.id, "danger"));
         }
         block.append(title, meta);
         appendRejectReason(block, pay);
         appendPayDetail(block, pay, workspaceDoc("PO", pay.poId), [
+          isTail ? "①-P9 尾款（预付核销后余额，复用①-11 流程）" : "①-11 付款",
           "记账人 " + userName(pay.voucherCreatorId),
-          pay.financeApproverId ? "财务批准 " + userName(pay.financeApproverId) : "",
-          pay.ceoApproverId ? "总经理批准 " + userName(pay.ceoApproverId) : "",
-          pay.payerId ? "付款人 " + userName(pay.payerId) : "",
+          pay.financeApproverId ? (isTail ? "财务批准尾款 " : "财务批准 ") + userName(pay.financeApproverId) : "",
+          pay.ceoApproverId ? (isTail ? "总经理批准尾款 " : "总经理批准 ") + userName(pay.ceoApproverId) : "",
+          pay.payerId ? (isTail ? "付尾款人 " : "付款人 ") + userName(pay.payerId) : "",
         ]);
         block.append(actions);
         mountDoc("PAY", pay.status, block);
@@ -3363,9 +3400,11 @@
       if (kind === "PREPAY") return appendPrepayFacts(parent, doc, linked);
       if (kind === "PAY") {
         const bits = [];
-        if (doc.amount) bits.push("金额 " + doc.amount + (doc.currency ? " " + doc.currency : ""));
+        if (doc.amount) bits.push((doc.sourceType === "prepay_tail" ? "尾款金额 " : "金额 ") + doc.amount + (doc.currency ? " " + doc.currency : ""));
         if (linked && linked.docNo) bits.push("采购单 " + linked.docNo);
         if (bits.length) appendMetaLine(parent, bits.join(" · "), "pay");
+        const calc = tailCalcText(doc);
+        if (calc) appendMetaLine(parent, calc, "tail-calc");
         const lines = linked && Array.isArray(linked.lines) ? linked.lines : [];
         if (lines.length) {
           appendMetaLine(parent, "采购单项次", "po-lines");

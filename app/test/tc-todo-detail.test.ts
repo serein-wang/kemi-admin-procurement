@@ -94,6 +94,8 @@ function loadView(html: string): View {
     "appendExpenseLine",
     "expenseDetailLines",
     "appendPrepayFacts",
+    "liveFormalInvoice",
+    "tailCalcText",
     "fillDocLines",
     "appendRichDetail",
     "appendPurchaseDetail",
@@ -229,11 +231,11 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(html, /appendExpenseDetail\(block, expense, expenseDetail\)/);
     assert.match(html, /button\("审票", "exp-ticket", expense\.id\)/);
     assert.match(html, /button\("审票退回", "exp-ticket-reject", expense\.id, "danger"\)/);
-    assert.match(html, /button\("出纳付款", "pay", pay\.id\)/);
+    assert.match(html, /button\(isTail \? "出纳付尾款" : "出纳付款", "pay", pay\.id\)/);
     assert.match(html, /button\("三单匹配", "match", po\.id\)/);
     assert.match(html, /button\("提交验收", "receive", po\.id\)/);
     assert.match(html, /<option value='rejected'>验收不合格<\/option>/);
-    assert.match(html, /button\("批准付款", "pay-approve", pay\.id\)/);
+    assert.match(html, /button\(isTail \? "批准尾款" : "批准付款", "pay-approve", pay\.id\)/);
     assert.match(html, /button\("退回采购单", "po-return", po\.id, "danger"\)/);
     assert.match(html, /button\("退回比价", "pr-return-sourcing", pr\.id, "ghost"\)/);
     assert.match(html, /button\("退回申请人", "pr-return-applicant", pr\.id, "danger"\)/);
