@@ -530,6 +530,28 @@
     .rfq-view.picked { font-weight: 600; }
     .disposition-choice { display: grid; gap: 10px; margin: 8px 0 2px; flex: 1 1 100%; width: 100%; }
     .disposition-choice .choice-title { font-size: 13px; font-weight: 650; color: var(--ink); }
+    .overdue-list {
+      display: grid;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .overdue-row {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 8px 10px;
+      background: #fdfaf6;
+    }
+    .overdue-head {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .overdue-row .meta { margin-top: 2px; }
+    .hint {
+      color: var(--muted);
+      font-size: 12px;
+      align-self: center;
+    }
     .asset-form,
     .prepay-form {
       flex: 1 1 100%;
@@ -855,6 +877,8 @@
     let todos = [];
     let selectedPath = null;
     let showEnded = false;
+    /** ①-E1 超期清单最近一次扫描结果，刷新后仍留在页面顶部。 */
+    let overdueReport = null;
     let currentView = "work";
     let warehouseTab = "stock";
     const warehouseFilter = { warehouseId: "", status: "", recipientId: "", keyword: "" };
@@ -1221,6 +1245,62 @@
         + " = 应付 " + pay.amount + " " + pay.currency + "（预付单 " + prepay.docNo + "）";
     }
 
+    function shortMoment(value) {
+      if (!value) return "—";
+      return String(value).replace("T", " ").slice(0, 16);
+    }
+
+    /** ①-E1 超期清单：把扫描结果摊开，写清阈值、每张单已付多少天、是否本次标记。 */
+    function renderOverduePanel(report) {
+      const items = Array.isArray(report.items) ? report.items : [];
+      const flagged = items.filter((row) => row.flagged).length;
+      const block = document.createElement("div");
+      block.className = "doc";
+      block.dataset.panel = "overdue";
+      const title = document.createElement("strong");
+      title.textContent = "①-E1 超期清单 · 阈值 " + report.overdueDays + " 天 · 超期 " + items.length + " 张";
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = [
+        "扫描时间 " + shortMoment(report.asOf),
+        "口径：已付款超过 " + report.overdueDays + " 天仍未验收",
+        "本次新标记 " + flagged + " 张",
+      ].join(" · ");
+      block.append(title, meta);
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "meta";
+        empty.dataset.role = "overdue-empty";
+        empty.textContent = "没有超期预付。已付款且超过 " + report.overdueDays + " 天未验收的预付单会列在这里。";
+        block.append(empty);
+        return block;
+      }
+      const list = document.createElement("div");
+      list.className = "overdue-list";
+      for (const item of items) {
+        const row = document.createElement("div");
+        row.className = "overdue-row";
+        row.dataset.prepay = item.prepayId;
+        const head = document.createElement("div");
+        head.className = "overdue-head";
+        head.textContent = item.docNo + " · " + item.amount + " " + item.currency
+          + " · 已付 " + item.ageDays + " 天（阈值 " + item.overdueDays + " 天）";
+        const sub = document.createElement("div");
+        sub.className = "meta";
+        const bits = [
+          "采购单 " + item.poId,
+          "付款日 " + shortMoment(item.paidAt).slice(0, 10),
+          "状态 " + statusLabel(item.status),
+        ];
+        if (item.flagged) bits.push("本次已标记超期");
+        sub.textContent = bits.join(" · ");
+        row.append(head, sub);
+        list.append(row);
+      }
+      block.append(list);
+      return block;
+    }
+
     function inventoryStatusLabel(status) {
       const labels = {
         in_stock: "在库",
@@ -1568,7 +1648,12 @@
         const tools = document.createElement("div");
         tools.className = "row";
         tools.append(button("运行①-E1超期清单", "overdue-scan", "all"));
+        const hint = document.createElement("span");
+        hint.className = "hint";
+        hint.textContent = "扫描已付款超过约定天数仍未验收的预付单，命中即标记「已超期」并可跟催";
+        tools.append(hint);
         wrap.append(tools);
+        if (overdueReport) wrap.append(renderOverduePanel(overdueReport));
       }
       for (const pr of selectedPath === "company" ? workspace.prs : []) {
         if (docListedInTodos(todos, pr.id)) {
@@ -5234,7 +5319,31 @@
             body: JSON.stringify({ bankRef: fieldValue("bank", id) }),
           });
         }
-        if (act === "overdue-scan") await api("/api/prepay-overdue/scan", { method: "POST", body: "{}" });
+        if (act === "overdue-scan") {
+          let report;
+          try {
+            report = await api("/api/prepay-overdue/scan", { method: "POST", body: "{}" });
+          } catch (error) {
+            const text = String(error.message || "");
+            if (text.includes("PREPAY_OVERDUE_DAYS")) {
+              notice(
+                "error",
+                "①-E1 超期清单没跑成：超期天数阈值 PREPAY_OVERDUE_DAYS 还是占位符。"
+                  + "请系统管理员在规则里填入天数（例如 30），再运行本清单。",
+              );
+              return;
+            }
+            throw error;
+          }
+          overdueReport = report;
+          notice(
+            "ok",
+            "①-E1 超期清单：阈值 " + report.overdueDays + " 天，超期 " + report.items.length
+              + " 张，本次新标记 " + report.flagged.length + " 张",
+          );
+          await refresh();
+          return;
+        }
         if (act === "prepay-chase") {
           await api("/api/prepay/" + id + "/chase", {
             method: "POST",
