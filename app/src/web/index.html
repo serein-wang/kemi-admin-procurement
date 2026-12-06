@@ -694,6 +694,7 @@
     <nav id="view-tabs" class="view-tabs" hidden aria-label="模块切换">
       <button type="button" data-view="work" class="selected">采购办理</button>
       <button type="button" data-view="warehouse">仓库查询<span id="view-wh-count" class="tab-badge" hidden></span></button>
+      <button type="button" data-view="audit" hidden>审计</button>
     </nav>
     <div id="view-work">
     <p class="lede">登录后第一步选择办理路径。公司采购走请购与采购（货到付款 / 月结 / 预付 / 超期例外）。员工垫付报销走强制事前申请后再报销。身份走 KEMI OIDC。角色、SoD 与阈值都在本模块。不做金蝶回写。</p>
@@ -811,18 +812,20 @@
         </div>
         <div id="docs" class="meta">选择路径后显示该路径的单据。</div>
       </div>
+    </section>
+    </div>
+    </div>
+    </div>
+    <div id="view-audit" hidden>
       <div class="card">
-        <h2>审计</h2>
+        <h2>审计查询 <span class="meta">审计角色 / 管理员</span></h2>
+        <p class="hint">审计是独立角色（audit），管理员（admin / settings）也可以查。这里只按单号取一张单据的完整流转，办理页面上不铺审计。</p>
         <form id="audit-query" class="row">
           <input name="docNo" placeholder="单号，如 PR-0034" aria-label="按单号查询" autocomplete="off" />
           <button type="submit" class="ghost">按单号查询</button>
         </form>
-        <p class="hint">流转记录按单号向后台查询，不在单据卡片上展开。</p>
         <div id="audits" class="meta">输入单号后查询。</div>
       </div>
-    </section>
-    </div>
-    </div>
     </div>
     <div id="view-warehouse" hidden>
       <div class="card">
@@ -981,15 +984,25 @@
       return hasRole("admin") || hasRole("settings");
     }
 
+    /** 审计是独立角色；管理员（行政专员 / 系统管理员）也可查。其余角色看不到审计页。 */
+    function canViewAudit() {
+      return hasRole("audit") || hasRole("admin") || hasRole("settings");
+    }
+
     function applyView() {
       const tabs = document.querySelector("#view-tabs");
       if (!me) currentView = "work";
       tabs.hidden = !me;
+      const auditTab = tabs.querySelector("button[data-view='audit']");
+      const auditOk = Boolean(me) && canViewAudit();
+      if (auditTab) auditTab.hidden = !auditOk;
+      if (currentView === "audit" && !auditOk) currentView = "work";
       for (const btn of tabs.querySelectorAll("button[data-view]")) {
         btn.classList.toggle("selected", btn.dataset.view === currentView);
       }
       document.querySelector("#view-work").hidden = currentView !== "work";
       document.querySelector("#view-warehouse").hidden = currentView !== "warehouse";
+      document.querySelector("#view-audit").hidden = currentView !== "audit";
       if (currentView === "warehouse" && me) renderWarehouse();
     }
 

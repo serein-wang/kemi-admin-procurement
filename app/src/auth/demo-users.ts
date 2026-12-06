@@ -9,4 +9,5 @@ export const DEMO_USERS: Array<{ ucUserId: string; displayName: string; roles: R
   { ucUserId: "uc-ceo", displayName: "总经理戊", roles: ["ceo"] },
   { ucUserId: "uc-cashier", displayName: "出纳己", roles: ["cashier"] },
   { ucUserId: "uc-settings", displayName: "系统管理员庚", roles: ["settings"] },
+  { ucUserId: "uc-audit", displayName: "审计辛", roles: ["audit"] },
 ];
