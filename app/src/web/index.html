@@ -385,6 +385,7 @@
     }
     .path-switch button + button { border-left: 1px solid var(--line); }
     .path-switch button.selected { background: var(--blue-soft); color: var(--blue); }
+    .create-modal { width: min(520px, 100%); }
     .create-choices { display: grid; gap: 10px; margin-top: 8px; }
     .path-choice.compact {
       min-height: 0;
@@ -752,23 +753,6 @@
     </div>
     <div class="grid" id="work-grid">
     <section id="create-col" hidden>
-      <div class="card" id="create-choose-card" hidden>
-        <h2>发起请购 · 下一步</h2>
-        <p class="hint">选一种，再填对应表单。选完可以在路径开关里切换查看，不会丢草稿。</p>
-        <div class="create-choices" role="group" aria-label="请购类型">
-          <button type="button" class="path-choice compact" data-create="company">
-            <span class="path-kicker">1</span>
-            <span class="path-title">公司采购</span>
-            <span class="path-desc">请购 → 部门 / 财务 / 总经理审批 → 比价 → 采购单 → 验收 → 三单匹配 → 付款</span>
-          </button>
-          <button type="button" class="path-choice compact" data-create="reimburse">
-            <span class="path-kicker">2</span>
-            <span class="path-title">员工垫付</span>
-            <span class="path-desc">事前申请 → 垫付 → 报销（附发票）→ 部门 / 财务 / 总经理审批 → 出纳打款</span>
-          </button>
-        </div>
-        <div class="row"><button type="button" id="create-cancel" class="ghost">取消</button></div>
-      </div>
       <div class="card" id="pr-card" hidden>
         <h2>①-1 新建请购</h2>
         <form id="pr-form">
@@ -885,6 +869,25 @@
       </div>
     </div>
   </main>
+  <div id="create-modal" class="modal-backdrop" hidden>
+    <div class="modal create-modal" role="dialog" aria-modal="true" aria-labelledby="create-title">
+      <h3 id="create-title">发起请购 · 下一步</h3>
+      <p class="hint">选一种，再填对应表单。选完可以在路径开关里切换查看，不会丢草稿。</p>
+      <div class="create-choices" role="group" aria-label="请购类型">
+        <button type="button" class="path-choice compact" data-create="company">
+          <span class="path-kicker">1</span>
+          <span class="path-title">公司采购</span>
+          <span class="path-desc">请购 → 部门 / 财务 / 总经理审批 → 比价 → 采购单 → 验收 → 三单匹配 → 付款</span>
+        </button>
+        <button type="button" class="path-choice compact" data-create="reimburse">
+          <span class="path-kicker">2</span>
+          <span class="path-title">员工垫付</span>
+          <span class="path-desc">事前申请 → 垫付 → 报销（附发票）→ 部门 / 财务 / 总经理审批 → 出纳打款</span>
+        </button>
+      </div>
+      <div class="row"><button type="button" id="create-cancel" class="ghost">取消</button></div>
+    </div>
+  </div>
   <div id="reject-modal" class="modal-backdrop" hidden>
     <form id="reject-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="reject-title">
       <h3 id="reject-title">驳回理由</h3>
@@ -911,8 +914,8 @@
     let selectedPath = null;
     let showEnded = false;
     /**
-     * 新建入口是三段：收起 → 下一步选 1 公司采购 / 2 员工垫付 → 填表单。
-     * null 表示收起，"choose" 是选类型，"form" 是填表单。
+     * 新建入口：点「＋ 发起请购」弹窗选 1 公司采购 / 2 员工垫付，
+     * 选完才在左列出表单。createStep 只管表单（null 收起 / "form" 展开）。
      */
     let createStep = null;
     /** ①-E1 超期清单最近一次扫描结果，刷新后仍留在页面顶部。 */
@@ -976,17 +979,15 @@
     function applyCreateState() {
       const col = document.querySelector("#create-col");
       const grid = document.querySelector("#work-grid");
-      const chooseCard = document.querySelector("#create-choose-card");
       const prCard = document.querySelector("#pr-card");
       const preCard = document.querySelector("#pre-card");
       const openBtn = document.querySelector("#open-create");
       const open = createStep !== null;
       col.hidden = !open;
       grid.classList.toggle("single", !open);
-      chooseCard.hidden = createStep !== "choose";
       prCard.hidden = createStep !== "form" || selectedPath !== "company";
       preCard.hidden = createStep !== "form" || selectedPath !== "reimburse";
-      // 面板已经展开时就不再重复显示入口
+      // 表单已经展开时就不再重复显示入口
       openBtn.hidden = open;
     }
 
@@ -3739,16 +3740,29 @@
       });
     }
 
-    document.querySelector("#open-create").addEventListener("click", () => {
-      createStep = "choose";
-      applyCreateState();
-      document.querySelector("#create-choose-card").scrollIntoView({ behavior: "smooth", block: "start" });
-    });
+    const createModal = document.querySelector("#create-modal");
+
+    function openCreateModal() {
+      if (!createModal) return;
+      createModal.hidden = false;
+      createModal.style.display = "grid";
+      const first = createModal.querySelector("[data-create]");
+      if (first) first.focus();
+    }
+
+    function closeCreateModal() {
+      if (!createModal) return;
+      createModal.hidden = true;
+      createModal.style.display = "";
+    }
+
+    document.querySelector("#open-create").addEventListener("click", openCreateModal);
 
     for (const choice of document.querySelectorAll("[data-create]")) {
       choice.addEventListener("click", () => {
         const path = choice.dataset.create;
         if (path !== "company" && path !== "reimburse") return;
+        closeCreateModal();
         selectedPath = path;
         rememberPath(path);
         createStep = "form";
@@ -3761,10 +3775,14 @@
       });
     }
 
-    document.querySelector("#create-cancel").addEventListener("click", () => {
-      createStep = null;
-      applyCreateState();
-      notice("", "");
+    document.querySelector("#create-cancel").addEventListener("click", closeCreateModal);
+    if (createModal) {
+      createModal.addEventListener("click", (event) => {
+        if (event.target === createModal) closeCreateModal();
+      });
+    }
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && createModal && !createModal.hidden) closeCreateModal();
     });
 
     for (const closeId of ["#close-pr-create", "#close-pre-create"]) {
