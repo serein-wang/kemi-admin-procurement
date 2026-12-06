@@ -101,6 +101,7 @@
       font-size: 13px;
     }
     .grid { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; padding: 14px 0 40px; }
+    .grid.single { grid-template-columns: minmax(0, 1fr); }
     .card {
       background: var(--card);
       border: 1px solid var(--line);
@@ -742,8 +743,8 @@
       <button type="button" id="change-path" class="ghost">返回重选路径</button>
       <span id="path-label" class="meta"></span>
     </div>
-    <div class="grid">
-    <section>
+    <div class="grid" id="work-grid">
+    <section id="create-col" hidden>
       <div class="card" id="pr-card" hidden>
         <h2>①-1 新建请购</h2>
         <form id="pr-form">
@@ -773,7 +774,10 @@
           <input name="qty" type="number" min="1" step="1" value="2" required />
           <label>预估单价</label>
           <input name="estUnitPrice" value="1500.00" required />
-          <div class="row"><button type="submit">创建草稿</button></div>
+          <div class="row">
+            <button type="submit">创建草稿</button>
+            <button type="button" id="close-pr-create" class="ghost">收起</button>
+          </div>
         </form>
       </div>
       <div class="card" id="pre-card" hidden>
@@ -789,6 +793,7 @@
           <div class="row">
             <button type="button" id="pre-add">加一栏</button>
             <button type="submit">创建事前草稿</button>
+            <button type="button" id="close-pre-create" class="ghost">收起</button>
           </div>
         </form>
       </div>
@@ -808,6 +813,8 @@
       <div class="card">
         <h2>单据</h2>
         <div class="row" style="margin-bottom:10px">
+          <button type="button" id="open-pr-create" hidden>＋ 发起请购</button>
+          <button type="button" id="open-pre-create" hidden>＋ 发起事前申请</button>
           <button type="button" id="open-warehouse" class="ghost">打开仓库查询（公共）</button>
         </div>
         <div id="docs" class="meta">选择路径后显示该路径的单据。</div>
@@ -880,6 +887,8 @@
     let todos = [];
     let selectedPath = null;
     let showEnded = false;
+    /** ①-1 新建请购 / ②-1 事前申请默认收起，点「发起」才展开。 */
+    let createOpen = false;
     /** ①-E1 超期清单最近一次扫描结果，刷新后仍留在页面顶部。 */
     let overdueReport = null;
     let currentView = "work";
@@ -934,19 +943,39 @@
       }
     }
 
+    /**
+     * 新建单据表单默认不占版面：左列整列收起、单据区单列铺满，
+     * 点「＋ 发起请购 / 发起事前申请」才展开对应表单。
+     */
+    function applyCreateState() {
+      const col = document.querySelector("#create-col");
+      const grid = document.querySelector("#work-grid");
+      const prCard = document.querySelector("#pr-card");
+      const preCard = document.querySelector("#pre-card");
+      const openPr = document.querySelector("#open-pr-create");
+      const openPre = document.querySelector("#open-pre-create");
+      const onCompany = selectedPath === "company";
+      const onReimburse = selectedPath === "reimburse";
+      const open = createOpen && (onCompany || onReimburse);
+      col.hidden = !open;
+      grid.classList.toggle("single", !open);
+      prCard.hidden = !open || !onCompany;
+      preCard.hidden = !open || !onReimburse;
+      // 表单已经展开时就不再重复显示入口
+      openPr.hidden = !onCompany || open;
+      openPre.hidden = !onReimburse || open;
+    }
+
     function applyPathView() {
       const loggedIn = Boolean(me);
       const chooser = document.querySelector("#path-chooser");
       const gate = document.querySelector("#login-gate");
       const workspaceEl = document.querySelector("#path-workspace");
-      const prCard = document.querySelector("#pr-card");
-      const preCard = document.querySelector("#pre-card");
       const label = document.querySelector("#path-label");
       gate.hidden = loggedIn;
       chooser.hidden = !loggedIn || Boolean(selectedPath);
       workspaceEl.hidden = !loggedIn || !selectedPath;
-      prCard.hidden = selectedPath !== "company";
-      preCard.hidden = selectedPath !== "reimburse";
+      applyCreateState();
       if (selectedPath === "company") label.textContent = "当前路径：公司采购 · 请购 / 采购";
       else if (selectedPath === "reimburse") label.textContent = "当前路径：员工垫付报销 · 事前申请 / 报销";
       else label.textContent = "";
@@ -3652,6 +3681,7 @@
     document.querySelector("#choose-company").addEventListener("click", () => {
       if (!me) return;
       closeEdit();
+      createOpen = false;
       rememberPath("company");
       notice("", "");
       applyPathView();
@@ -3661,6 +3691,7 @@
     document.querySelector("#choose-reimburse").addEventListener("click", () => {
       if (!me) return;
       closeEdit();
+      createOpen = false;
       rememberPath("reimburse");
       notice("", "");
       applyPathView();
@@ -3671,6 +3702,28 @@
       tab.addEventListener("click", () => {
         currentView = tab.dataset.view;
         applyView();
+      });
+    }
+
+    for (const [openId, cardId] of [
+      ["#open-pr-create", "#pr-card"],
+      ["#open-pre-create", "#pre-card"],
+    ]) {
+      document.querySelector(openId).addEventListener("click", () => {
+        createOpen = true;
+        applyCreateState();
+        const card = document.querySelector(cardId);
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
+        const first = card.querySelector("input, select, textarea");
+        if (first) first.focus({ preventScroll: true });
+      });
+    }
+
+    for (const closeId of ["#close-pr-create", "#close-pre-create"]) {
+      document.querySelector(closeId).addEventListener("click", () => {
+        createOpen = false;
+        applyCreateState();
+        notice("", "");
       });
     }
 
@@ -3710,6 +3763,7 @@
 
     document.querySelector("#change-path").addEventListener("click", () => {
       closeEdit();
+      createOpen = false;
       rememberPath(null);
       notice("", "");
       applyPathView();
@@ -3865,7 +3919,9 @@
           }),
         });
         clearPrImages();
-        notice("ok", "已创建 " + created.docNo);
+        createOpen = false;
+        applyCreateState();
+        notice("ok", "已创建 " + created.docNo + "，表单已收起，可在下方单据里继续提交");
         await refresh();
       } catch (error) {
         notice("error", error.message);
@@ -5472,7 +5528,9 @@
           }),
         });
         resetPreLines();
-        notice("ok", "已创建 " + created.docNo);
+        createOpen = false;
+        applyCreateState();
+        notice("ok", "已创建 " + created.docNo + "，表单已收起，可在下方单据里继续提交");
         await refresh();
       } catch (error) {
         notice("error", error.message);

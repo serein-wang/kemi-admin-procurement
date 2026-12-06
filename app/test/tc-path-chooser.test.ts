@@ -20,8 +20,12 @@ test("走查第一步先选路径，公司采购只出请购表单，员工垫�
     assert.match(html, /id="pr-card"[^>]*hidden/);
     assert.match(html, /id="pre-card"[^>]*hidden/);
     assert.match(html, /chooser\.hidden = !loggedIn \|\| Boolean\(selectedPath\)/);
-    assert.match(html, /prCard\.hidden = selectedPath !== "company"/);
-    assert.match(html, /preCard\.hidden = selectedPath !== "reimburse"/);
+    // 表单默认收起：点「发起」才展开，收起时左列整列不占版面
+    assert.match(html, /prCard\.hidden = !open \|\| !onCompany;/);
+    assert.match(html, /preCard\.hidden = !open \|\| !onReimburse;/);
+    assert.match(html, /col\.hidden = !open;/);
+    assert.match(html, /grid\.classList\.toggle\("single", !open\);/);
+    assert.match(html, /let createOpen = false;/);
     assert.match(html, /selectedPath === "company" \? workspace\.prs : \[\]/);
     assert.match(html, /selectedPath === "reimburse" \? \(workspace\.pres \|\| \[\]\) : \[\]/);
     assert.match(html, /selectedPath === "reimburse" \? \(workspace\.expenses \|\| \[\]\) : \[\]/);
