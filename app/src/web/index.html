@@ -365,26 +365,6 @@
       line-height: 1.45;
       color: var(--muted);
     }
-    .path-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 12px;
-      margin-top: 14px;
-    }
-    .path-bar .meta { margin: 0; }
-    .path-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-    .path-switch button {
-      height: 34px;
-      padding: 0 14px;
-      border: 0;
-      border-radius: 0;
-      background: #fff;
-      color: var(--muted);
-      font-weight: 600;
-    }
-    .path-switch button + button { border-left: 1px solid var(--line); }
-    .path-switch button.selected { background: var(--blue-soft); color: var(--blue); }
     .create-modal { width: min(520px, 100%); }
     .create-choices { display: grid; gap: 10px; margin-top: 8px; }
     .path-choice.compact {
@@ -719,7 +699,7 @@
       <button type="button" data-view="audit" hidden>审计</button>
     </nav>
     <div id="view-work">
-    <p class="lede">登录后直接看待办与单据；要新建就点「＋ 发起请购」，下一步选 1 公司采购 / 2 员工垫付。公司采购走请购与采购（货到付款 / 月结 / 预付 / 超期例外），员工垫付走强制事前申请后再报销。身份走 KEMI OIDC。角色、SoD 与阈值都在本模块。不做金蝶回写。</p>
+    <p class="lede">登录后直接看待办与单据；要新建就点「＋ 发起申请」，在弹出的下一步里选 1 公司采购 或 2 员工垫付。公司采购走请购与采购（货到付款 / 月结 / 预付 / 超期例外），员工垫付走强制事前申请后再报销。身份走 KEMI OIDC。角色、SoD 与阈值都在本模块。不做金蝶回写。</p>
     <div class="card">
       <h2>登录</h2>
       <div class="row">
@@ -742,15 +722,8 @@
       </div>
       <p id="settings-status" class="meta"></p>
     </section>
-    <p id="login-gate" class="lede">登录后，待办和单据直接显示。要新建就点「＋ 发起请购」，下一步选公司采购或员工垫付。</p>
+    <p id="login-gate" class="lede">登录后，待办和单据直接显示。要新建就点「＋ 发起申请」，在弹出的下一步里选公司采购或员工垫付。</p>
     <div id="path-workspace" hidden>
-    <div class="path-bar">
-      <div class="path-switch" role="group" aria-label="查看哪条路径的单据">
-        <button type="button" id="choose-company" aria-pressed="false">① 公司采购</button>
-        <button type="button" id="choose-reimburse" aria-pressed="false">② 员工垫付</button>
-      </div>
-      <span id="path-label" class="meta"></span>
-    </div>
     <div class="grid" id="work-grid">
     <section id="create-col" hidden>
       <div class="card" id="pr-card" hidden>
@@ -816,15 +789,15 @@
       </div>
       <div class="card">
         <h2>待办事项</h2>
-        <div id="todos" class="meta">登录并选择路径后显示你的待办。</div>
+        <div id="todos" class="meta">登录后显示你的待办。</div>
       </div>
       <div class="card">
         <h2>单据</h2>
         <div class="row" style="margin-bottom:10px">
-          <button type="button" id="open-create">＋ 发起请购</button>
+          <button type="button" id="open-create">＋ 发起申请</button>
           <button type="button" id="open-warehouse" class="ghost">打开仓库查询（公共）</button>
         </div>
-        <div id="docs" class="meta">选择路径后显示该路径的单据。</div>
+        <div id="docs" class="meta">登录后显示你的单据。</div>
       </div>
     </section>
     </div>
@@ -871,8 +844,8 @@
   </main>
   <div id="create-modal" class="modal-backdrop" hidden>
     <div class="modal create-modal" role="dialog" aria-modal="true" aria-labelledby="create-title">
-      <h3 id="create-title">发起请购 · 下一步</h3>
-      <p class="hint">选一种，再填对应表单。选完可以在路径开关里切换查看，不会丢草稿。</p>
+      <h3 id="create-title">发起申请 · 下一步</h3>
+      <p class="hint">选一种，只出这一种的表单。</p>
       <div class="create-choices" role="group" aria-label="请购类型">
         <button type="button" class="path-choice compact" data-create="company">
           <span class="path-kicker">1</span>
@@ -955,21 +928,8 @@
       "exp-cosign-reject": (id) => "/api/exp/" + id + "/cosign-reject",
       "exp-pay-reject": (id) => "/api/exp/" + id + "/pay-reject",
     };
-    try {
-      const storedPath = sessionStorage.getItem("ap-path");
-      if (storedPath === "company" || storedPath === "reimburse") selectedPath = storedPath;
-    } catch (error) {
-      selectedPath = null;
-    }
-
     function rememberPath(path) {
       selectedPath = path;
-      try {
-        if (path) sessionStorage.setItem("ap-path", path);
-        else sessionStorage.removeItem("ap-path");
-      } catch (error) {
-        /* 走查不依赖本地存储 */
-      }
     }
 
     /**
@@ -995,24 +955,9 @@
       const loggedIn = Boolean(me);
       const gate = document.querySelector("#login-gate");
       const workspaceEl = document.querySelector("#path-workspace");
-      const label = document.querySelector("#path-label");
       gate.hidden = loggedIn;
-      // 不再拦在登录口选路径：默认先看公司采购，要换用上面的路径开关
-      if (loggedIn && !selectedPath) selectedPath = "company";
-      workspaceEl.hidden = !loggedIn || !selectedPath;
-      for (const [path, id] of [
-        ["company", "#choose-company"],
-        ["reimburse", "#choose-reimburse"],
-      ]) {
-        const btn = document.querySelector(id);
-        if (!btn) continue;
-        const on = selectedPath === path;
-        btn.classList.toggle("selected", on);
-        btn.setAttribute("aria-pressed", String(on));
-      }
-      if (selectedPath === "company") label.textContent = "当前路径：公司采购 · 请购 / 采购";
-      else if (selectedPath === "reimburse") label.textContent = "当前路径：员工垫付 · 事前申请 / 报销";
-      else label.textContent = "";
+      // 不再有路径概念：待办和单据一起显示，路径只在「发起申请」弹窗里选
+      workspaceEl.hidden = !loggedIn;
       applyCreateState();
     }
 
@@ -1520,37 +1465,9 @@
       return table[row.entity + ":" + row.queue] || null;
     }
 
-    /**
-     * 路径只收本路径的审批队列。申请人自己的草稿和已驳回单即使落在另一路径也单独列出，
-     * 避免待办被滤成「没有待办」。
-     */
-    function splitTodos(rows, selectedPath) {
-      const allowed = selectedPath === "company" ? ["PR", "PREPAY"] : ["PRE", "EXP"];
-      const onPath = [];
-      const heldOffPath = [];
-      for (const row of rows || []) {
-        if (!row) continue;
-        const held = row.queue === "applicant" && (row.status === "draft" || row.status === "rejected");
-        if (allowed.includes(row.entity)) onPath.push(row);
-        else if (held) heldOffPath.push(row);
-      }
-      return { onPath: onPath, heldOffPath: heldOffPath };
-    }
-
-    function otherPathName(selectedPath) {
-      return selectedPath === "company" ? "员工垫付报销" : "公司采购";
-    }
-
-    function otherPathId(selectedPath) {
-      return selectedPath === "company" ? "reimburse" : "company";
-    }
-
-    /** 当前路径被滤空时的文案。刚驳回且自己没有待办时，说明单据回到了申请人。 */
-    function todoEmptyLines(split, showReturnedHint) {
-      if (split.onPath.length) return [];
-      if (split.heldOffPath.length) {
-        return ["当前路径没有待办；你还有 " + split.heldOffPath.length + " 条驳回/草稿在另一路径（点返回重选路径）。"];
-      }
+    /** 待办不分路径：请购、预付、事前、报销都在一张列表里，卡片上标明类型。 */
+    function todoEmptyLines(rows, showReturnedHint) {
+      if ((rows || []).length) return [];
       const lines = ["没有待办。"];
       if (showReturnedHint) lines.push("驳回后单据回到申请人待办。");
       return lines;
@@ -1607,30 +1524,20 @@
       todosEl.innerHTML = "";
       const returnedHint = showReturnedHint;
       showReturnedHint = false;
-      if (!me || !selectedPath) {
-        todosEl.textContent = "登录并选择路径后显示你的待办。";
+      if (!me) {
+        todosEl.textContent = "登录后显示你的待办。";
         return;
       }
-      const split = splitTodos(todos, selectedPath);
+      const rows = (todos || []).filter(Boolean);
       const wrap = document.createElement("div");
-      for (const line of todoEmptyLines(split, returnedHint)) {
+      for (const line of todoEmptyLines(rows, returnedHint)) {
         const note = document.createElement("p");
         note.className = line === "没有待办。" ? "meta" : "banner";
-        note.dataset.todoNote = line === "驳回后单据回到申请人待办。" ? "returned" : (split.heldOffPath.length ? "cross-path" : "empty");
+        note.dataset.todoNote = line === "驳回后单据回到申请人待办。" ? "returned" : "empty";
         note.textContent = line;
         wrap.append(note);
       }
-      for (const row of split.onPath) wrap.append(renderTodoCard(row));
-      if (split.heldOffPath.length) {
-        const bar = document.createElement("div");
-        bar.className = "row";
-        const label = document.createElement("span");
-        label.className = "meta";
-        label.textContent = "另一路径 · " + otherPathName(selectedPath);
-        bar.append(label, button("切到" + otherPathName(selectedPath), "switch-path", otherPathId(selectedPath), "ghost"));
-        wrap.append(bar);
-        for (const row of split.heldOffPath) wrap.append(renderTodoCard(row));
-      }
+      for (const row of rows) wrap.append(renderTodoCard(row));
       todosEl.append(wrap);
     }
 
@@ -1721,7 +1628,7 @@
           wrap.append(block);
         }
       }
-      if (selectedPath === "company" && hasRole("finance")) {
+      if (hasRole("finance")) {
         const tools = document.createElement("div");
         tools.className = "row";
         tools.append(button("运行①-E1超期清单", "overdue-scan", "all"));
@@ -1732,7 +1639,7 @@
         wrap.append(tools);
         if (overdueReport) wrap.append(renderOverduePanel(overdueReport));
       }
-      for (const pr of selectedPath === "company" ? workspace.prs : []) {
+      for (const pr of workspace.prs || []) {
         if (docListedInTodos(todos, pr.id)) {
           const compact = renderCompactDoc("PR", pr);
           appendPurchaseDetail(compact, pr);
@@ -2112,7 +2019,7 @@
         block.append(actions);
         mountDoc("PR", pr.status, block);
       }
-      for (const po of selectedPath === "company" ? workspace.pos : []) {
+      for (const po of workspace.pos || []) {
         const block = document.createElement("div");
         block.className = "doc";
         const title = document.createElement("strong");
@@ -2360,7 +2267,7 @@
         block.append(actions);
         mountDoc("PO", po.status, block);
       }
-      for (const card of selectedPath === "company" ? (workspace.assets || []) : []) {
+      for (const card of workspace.assets || []) {
         const block = document.createElement("div");
         block.className = "doc";
         const title = document.createElement("strong");
@@ -2404,7 +2311,7 @@
         appendDetail(block, ["建卡 " + userName(card.creatorId), card.companyCode]);
         mountDoc("ASSET", card.status, block);
       }
-      const inventoryRows = selectedPath === "company" ? (workspace.inventory || []) : [];
+      const inventoryRows = workspace.inventory || [];
       for (const item of inventoryRows) {
         const block = document.createElement("div");
         block.className = "doc";
@@ -2475,7 +2382,7 @@
         if (actions.childElementCount > 0) block.append(actions);
         mountDoc("INVT", item.status, block);
       }
-      for (const prepay of selectedPath === "company" ? (workspace.prepays || []) : []) {
+      for (const prepay of workspace.prepays || []) {
         if (docListedInTodos(todos, prepay.id)) {
           const compact = renderCompactDoc("PREPAY", prepay);
           appendPrepayDetail(compact, prepay, workspaceDoc("PO", prepay.poId));
@@ -2631,7 +2538,7 @@
         block.append(actions);
         mountDoc("PREPAY", prepay.status, block);
       }
-      for (const pay of selectedPath === "company" ? workspace.payments : []) {
+      for (const pay of workspace.payments || []) {
         const block = document.createElement("div");
         block.className = "doc";
         const isTail = pay.sourceType === "prepay_tail";
@@ -2675,7 +2582,7 @@
         block.append(actions);
         mountDoc("PAY", pay.status, block);
       }
-      for (const pre of selectedPath === "reimburse" ? (workspace.pres || []) : []) {
+      for (const pre of workspace.pres || []) {
         if (docListedInTodos(todos, pre.id)) {
           const compact = renderCompactDoc("PRE", pre);
           appendPurchaseDetail(compact, pre);
@@ -2717,7 +2624,7 @@
         block.append(actions);
         mountDoc("PRE", pre.status, block);
       }
-      for (const expense of selectedPath === "reimburse" ? (workspace.expenses || []) : []) {
+      for (const expense of workspace.expenses || []) {
         if (docListedInTodos(todos, expense.id)) {
           const compact = renderCompactDoc("EXP", expense);
           appendExpenseDetail(compact, expense);
@@ -2781,9 +2688,7 @@
       }
       const endedCount = endedWrap.childElementCount;
       if (!liveCount && !endedCount && !wrap.childElementCount) {
-        wrap.textContent = selectedPath === "company"
-          ? "这条路径还没有请购或采购单。"
-          : "这条路径还没有事前申请或报销。";
+        wrap.textContent = "还没有单据。";
       } else if (!liveCount && endedCount) {
         const note = document.createElement("p");
         note.className = "meta";
@@ -3713,26 +3618,6 @@
       syncEditOwner();
     }
 
-    document.querySelector("#choose-company").addEventListener("click", () => {
-      if (!me) return;
-      closeEdit();
-      createStep = null;
-      rememberPath("company");
-      notice("", "");
-      applyPathView();
-      renderDocs();
-    });
-
-    document.querySelector("#choose-reimburse").addEventListener("click", () => {
-      if (!me) return;
-      closeEdit();
-      createStep = null;
-      rememberPath("reimburse");
-      notice("", "");
-      applyPathView();
-      renderDocs();
-    });
-
     for (const tab of document.querySelectorAll("#view-tabs button[data-view]")) {
       tab.addEventListener("click", () => {
         currentView = tab.dataset.view;
@@ -3763,7 +3648,7 @@
         const path = choice.dataset.create;
         if (path !== "company" && path !== "reimburse") return;
         closeCreateModal();
-        selectedPath = path;
+        // 路径只决定展开哪张表单，页面上不再有路径切换
         rememberPath(path);
         createStep = "form";
         applyPathView();
@@ -3832,6 +3717,7 @@
       clearAllExpCreate();
       await api("/auth/logout", { method: "POST", body: "{}" });
       rememberPath(null);
+      createStep = null;
       notice("", "");
       await refresh();
     });
@@ -5194,15 +5080,6 @@
       }
       if (act === "edit") {
         openEdit(target.dataset.entity, id);
-        return;
-      }
-      if (act === "switch-path") {
-        if (id !== "company" && id !== "reimburse") return;
-        closeEdit();
-        rememberPath(id);
-        notice("", "");
-        applyPathView();
-        renderDocs();
         return;
       }
       if (act === "toggle-ended") {

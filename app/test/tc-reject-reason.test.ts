@@ -74,8 +74,7 @@ test("走查页不缓存；待办按 queue 给出通过和驳回，驳回先打�
     assert.equal(body.includes("ceoGate"), false);
     const todos = html.match(/function renderTodos\(\) \{[\s\S]*?\n    \}/);
     assert.ok(todos, "renderTodos missing");
-    assert.match(todos[0], /splitTodos\(todos, selectedPath\)/);
-    assert.match(todos[0], /todoEmptyLines\(split, returnedHint\)/);
+    assert.match(todos[0], /todoEmptyLines\(rows, returnedHint\)/);
     assert.equal(todos[0].includes("financeGate"), false);
     assert.equal(todos[0].includes("ceoGate"), false);
     const card = html.match(/function renderTodoCard\(row\) \{[\s\S]*?\n    \}/);
@@ -92,50 +91,36 @@ test("走查页不缓存；待办按 queue 给出通过和驳回，驳回先打�
   }
 });
 
-test("另一路径的驳回和草稿仍出现在待办，驳回人看到单据回到申请人", async () => {
+test("待办不分路径：请购、预付、事前、报销一起列出，驳回后回到申请人", async () => {
   const { app } = await boot();
   try {
     const page = await app.inject({ method: "GET", url: "/" });
     assert.equal(page.statusCode, 200);
     const html = page.body;
-    const splitTodos = loadPageFn(html, "splitTodos") as (
-      rows: Array<{ entity: string; id: string; queue: string; status: string }>,
-      selectedPath: string,
-    ) => { onPath: Array<{ id: string }>; heldOffPath: Array<{ id: string }> };
     const todoEmptyLines = loadPageFn(html, "todoEmptyLines") as (
-      split: { onPath: unknown[]; heldOffPath: unknown[] },
+      rows: Array<{ id: string }>,
       showReturnedHint: boolean,
     ) => string[];
 
     const rejectedPre = { entity: "PRE", id: "PRE-1", queue: "applicant", status: "rejected" };
     const draftPr = { entity: "PR", id: "PR-1", queue: "applicant", status: "draft" };
     const submittedPr = { entity: "PR", id: "PR-2", queue: "dept", status: "submitted" };
-    const onCompany = splitTodos([rejectedPre, draftPr, submittedPr], "company");
-    assert.deepEqual(onCompany.onPath.map((row) => row.id), ["PR-1", "PR-2"]);
-    assert.deepEqual(onCompany.heldOffPath.map((row) => row.id), ["PRE-1"]);
-    assert.deepEqual(todoEmptyLines(onCompany, false), []);
 
-    const onlyOther = splitTodos([rejectedPre], "company");
-    assert.deepEqual(onlyOther.onPath, []);
-    assert.equal(onlyOther.heldOffPath.length, 1);
-    assert.deepEqual(todoEmptyLines(onlyOther, false), [
-      "当前路径没有待办；你还有 1 条驳回/草稿在另一路径（点返回重选路径）。",
-    ]);
+    // 四个实体都在同一张待办里，不再按路径拆开
+    assert.deepEqual(todoEmptyLines([rejectedPre, draftPr, submittedPr], false), []);
+    assert.deepEqual(todoEmptyLines([], true), ["没有待办。", "驳回后单据回到申请人待办。"]);
+    assert.deepEqual(todoEmptyLines([], false), ["没有待办。"]);
 
-    const approver = splitTodos([], "company");
-    assert.deepEqual(todoEmptyLines(approver, true), ["没有待办。", "驳回后单据回到申请人待办。"]);
-    assert.deepEqual(todoEmptyLines(approver, false), ["没有待办。"]);
-
-    const onReimburse = splitTodos([draftPr, rejectedPre], "reimburse");
-    assert.deepEqual(onReimburse.onPath.map((row) => row.id), ["PRE-1"]);
-    assert.deepEqual(onReimburse.heldOffPath.map((row) => row.id), ["PR-1"]);
-    const hiddenQueue = splitTodos([submittedPr], "reimburse");
-    assert.deepEqual(hiddenQueue.onPath, []);
-    assert.deepEqual(hiddenQueue.heldOffPath, []);
-    assert.deepEqual(todoEmptyLines(hiddenQueue, false), ["没有待办。"]);
-
-    assert.match(html, /act === "switch-path"/);
-    assert.match(html, /切到" \+ otherPathName\(selectedPath\)/);
+    // 页面不再有路径概念
+    assert.equal(html.includes('id="path-switch"'), false);
+    assert.equal(html.includes('id="choose-company"'), false);
+    assert.equal(html.includes('id="choose-reimburse"'), false);
+    assert.equal(html.includes('id="path-label"'), false);
+    assert.equal(html.includes("switch-path"), false);
+    assert.equal(html.includes("splitTodos"), false);
+    assert.equal(html.includes("otherPathName"), false);
+    assert.match(html, /const rows = \(todos \|\| \[\]\)\.filter\(Boolean\);/);
+    assert.match(html, /for \(const row of rows\) wrap\.append\(renderTodoCard\(row\)\);/);
     assert.match(html, /showReturnedHint = true/);
     assert.match(html, /appendRejectReason\(block, row\)/);
   } finally {
