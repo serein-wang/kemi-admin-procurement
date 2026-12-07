@@ -4325,7 +4325,8 @@ export class ProcurementService {
 
     for (const po of this.store.pos.values()) {
       const poTitle = this.store.prs.get(po.prId)?.purpose || "采购单";
-      if (po.status === "awaiting_prepay" && roles.has("admin")) {
+      const livePrepay = this.livePrepay(po.id);
+      if (po.status === "awaiting_prepay" && roles.has("admin") && !livePrepay) {
         items.push(this.todoItem("PO", po, poTitle, "admin", "①-P1 提预付（采购单待预付）"));
       } else if (po.status === "awaiting_receipt" && isApplicant(po)) {
         items.push(this.todoItem("PO", po, poTitle, "applicant", "①-7 收货验收"));
@@ -4338,7 +4339,6 @@ export class ProcurementService {
       } else if (po.status === "fully_received" && roles.has("finance") && this.hasFormalInvoice(po.id) && !this.hasMatch(po.id)) {
         items.push(this.todoItem("PO", po, poTitle, "finance", "①-10 三单匹配"));
       } else if (po.status === "matched" && roles.has("admin")) {
-        const livePrepay = this.livePrepay(po.id);
         if (livePrepay && livePrepay.status === "settled_with_balance") {
           items.push(this.todoItem("PO", po, poTitle, "admin", "①-P9 发起尾款（预付核销后余额）"));
         } else if (!livePrepay) {
