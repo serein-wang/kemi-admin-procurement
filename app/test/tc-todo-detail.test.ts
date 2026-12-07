@@ -27,6 +27,10 @@ interface TodoRow {
   applicantId: string;
   rejectReason: string | null;
   queue: string;
+  step?: string;
+  action?: string;
+  actionLabel?: string;
+  rejectAction?: string;
 }
 
 interface View {
@@ -36,7 +40,7 @@ interface View {
   appendExpenseDetail: (parent: El, doc: Record<string, unknown>, notes?: string[]) => void;
   appendPrepayDetail: (parent: El, doc: Record<string, unknown>, po: Record<string, unknown> | null, notes?: string[]) => void;
   appendPayDetail: (parent: El, doc: Record<string, unknown>, po: Record<string, unknown> | null, notes?: string[]) => void;
-  todoDecision: (row: { entity: string; queue: string; status: string }) => string[] | null;
+  todoNeedsDoc: (rows: Array<{ id: string; action?: string; queue: string; status: string }> | null, id: string) => boolean;
   quoteDetailLines: (
     quote: { quotes: Array<{ vendorName: string; amount: string; leadTimeDays: number; selected: boolean }> } | null,
     currency: string,
@@ -73,7 +77,7 @@ function loadView(html: string): View {
     "rejectReasonVisible",
     "appendRejectReason",
     "button",
-    "todoDecision",
+    "todoNeedsDoc",
     "quoteDetailLines",
     "prLineDetail",
     "compactDocLine",
@@ -113,7 +117,7 @@ function loadView(html: string): View {
     ${source}
     return {
       renderTodoCard,
-      todoDecision,
+      todoNeedsDoc,
       quoteDetailLines,
       renderCompactDoc,
       appendPurchaseDetail,
@@ -217,8 +221,8 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.equal(page.statusCode, 200);
     const html = page.body;
     assert.match(html, /appendTodoDetail\(block, row\)/);
-    assert.match(html, /button\("通过", decision\[0\], row\.id\)/);
-    assert.match(html, /button\("驳回", decision\[1\], row\.id, "danger"\)/);
+    assert.match(html, /button\(row\.actionLabel \|\| "通过", row\.action, row\.id\)/);
+    assert.match(html, /button\("驳回", row\.rejectAction, row\.id, "danger"\)/);
     assert.match(html, /summary\.textContent = "详情"/);
     assert.match(html, /appendPurchaseDetail\(compact, pr\)/);
     assert.match(html, /appendPurchaseDetail\(compact, pre\)/);
@@ -272,10 +276,10 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     view.setWorkspace({
       pres: [{ id: "PRE-1", currency: "CNY", lines: [purchaseLine()] }],
     });
-    const pre = view.renderTodoCard(todoRow({}));
+    const pre = view.renderTodoCard(todoRow({ step: "②-2 部门审批", action: "pre-dept", rejectAction: "pre-dept-reject" }));
     const preText = texts(pre);
     assert.match(preText, /PRE-0013 · 垫付办公耗材 · 31\.00 CNY/);
-    assert.match(preText, /事前 · 待审批 · 待你审批/);
+    assert.match(preText, /事前 · 待审批 · ②-2 部门审批/);
     assert.match(preText, /详情/);
     assert.match(preText, /项次 1/);
     assert.match(preText, /品名 打印纸/);
@@ -311,15 +315,15 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(html, /①-5 比价结果 · " \+ quote.quotes.length \+ " 家 · 选定/);
     assert.match(html, /供应商 " \+ \(quotedVendor \|\| "—"\) \+ "（取自比价选定）/);
 
-    // ②-7：财务队列里已审票的报销必须走加签，而不是再点审票
-    assert.deepEqual(
-      view.todoDecision({ entity: "EXP", queue: "finance", status: "ticket_checked" }),
-      ["exp-cosign", "exp-cosign-reject"],
-    );
-    assert.deepEqual(
-      view.todoDecision({ entity: "EXP", queue: "finance", status: "dept_approved" }),
-      ["exp-ticket", "exp-ticket-reject"],
-    );
+    // 办理类待办（没有一键动作）要回单据卡片，摘要不够用
+    assert.equal(view.todoNeedsDoc([{ id: "PP-1", queue: "cashier", status: "finance_payment_approved" }], "PP-1"), true);
+    assert.equal(view.todoNeedsDoc([{ id: "PP-1", queue: "finance", status: "paid" }], "PP-1"), true);
+    assert.equal(view.todoNeedsDoc([{ id: "PP-1", queue: "finance", status: "dept_approved", action: "prepay-fin" }], "PP-1"), false);
+    assert.equal(view.todoNeedsDoc([{ id: "PR-1", queue: "applicant", status: "draft" }], "PR-1"), false);
+    assert.equal(view.todoNeedsDoc([{ id: "PR-1", queue: "applicant", status: "rejected" }], "PR-1"), false);
+    assert.equal(view.todoNeedsDoc([{ id: "PRE-1", queue: "applicant", status: "approved" }], "PRE-1"), true);
+    assert.equal(view.todoNeedsDoc([{ id: "OTHER", queue: "cashier", status: "paid" }], "PR-1"), false);
+    assert.equal(view.todoNeedsDoc(null, "PR-1"), false);
     assert.equal(tagged(pre, "button").find((el) => el.dataset.act === "pre-dept-reject")?.className, "danger");
 
     view.setWorkspace({
@@ -346,6 +350,8 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
       title: "夜间出租",
       amount: "90.00",
       currency: "HKD",
+      action: "exp-dept",
+      rejectAction: "exp-dept-reject",
     }));
     const expenseText = texts(expense);
     assert.match(expenseText, /报销 · 待审批 · 待你审批/);
@@ -375,6 +381,8 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
       title: "会议室显示器",
       amount: "1500.00",
       queue: "finance",
+      action: "finance-approve",
+      rejectAction: "finance-reject",
     }));
     assert.match(texts(pr), /品名 显示器/);
     assert.match(texts(pr), /品类 固资/);
@@ -410,6 +418,8 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
       docNo: "PP-0002",
       title: "预付申请",
       amount: "40.00",
+      action: "prepay-dept",
+      rejectAction: "prepay-dept-reject",
     }));
     const prepayText = texts(prepay);
     assert.match(prepayText, /预付 · 待审批 · 待你审批/);
@@ -440,7 +450,7 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.deepEqual(acts(held), ["edit", "pre-submit", "pre-cancel"]);
 
     view.setWorkspace(null);
-    const missing = view.renderTodoCard(todoRow({}));
+    const missing = view.renderTodoCard(todoRow({ action: "pre-dept", rejectAction: "pre-dept-reject" }));
     assert.equal(tagged(missing, "details").length, 0);
     assert.deepEqual(acts(missing), ["pre-dept", "pre-dept-reject"]);
 

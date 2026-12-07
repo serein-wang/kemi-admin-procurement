@@ -645,9 +645,12 @@ export interface AuditLog {
   sodViolationCode?: "S1" | "S2" | "S3" | "S4" | "S5";
 }
 
-/** 当前用户的待办。驳回后单据进入申请人队列，不再留在驳回人的审批队列。 */
+/**
+ * 当前用户的待办。驳回后单据进入申请人队列，不再留在驳回人的审批队列。
+ * 每一步都要能落到某个角色的待办里，否则单据会卡在没人看见的状态。
+ */
 export interface TodoItem {
-  entity: "PR" | "PREPAY" | "PRE" | "EXP";
+  entity: "PR" | "PREPAY" | "PRE" | "EXP" | "PO" | "PAY";
   id: string;
   docNo: string;
   status: string;
@@ -656,8 +659,15 @@ export interface TodoItem {
   amount: string;
   currency: CurrencyCode;
   rejectReason: string | null;
-  /** applicant：申请人处理；dept / finance / ceo：待该角色审批。 */
-  queue: "applicant" | "dept" | "finance" | "ceo";
+  /** applicant：申请人处理；dept / finance / ceo：待该角色审批；admin / cashier：待办理。 */
+  queue: "applicant" | "dept" | "finance" | "ceo" | "admin" | "cashier";
+  /** 这一步在流程里的名字，如「①-P5 批准预付」。 */
+  step: string;
+  /** 能一键办完的动作键；没有就由页面跳到单据卡片里填表。 */
+  action?: string;
+  actionLabel?: string;
+  /** 退回/驳回动作键，需要填理由。 */
+  rejectAction?: string;
 }
 
 export interface CreatePrInput {

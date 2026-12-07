@@ -232,6 +232,11 @@
       margin-top: 10px;
       background: #fff;
     }
+    .doc.flash {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 3px var(--blue-soft);
+      transition: box-shadow 0.2s ease;
+    }
     .doc strong { display: block; color: var(--ink); font-size: 14px; font-weight: 600; }
     .meta { color: var(--muted); font-size: 13px; margin-top: 4px; overflow-wrap: anywhere; }
     .reject-reason {
@@ -1443,28 +1448,6 @@
       return lines;
     }
 
-    /** 待办只带 queue，不带财务/总经理关卡。通过与驳回按队列映射到既有动作。 */
-    function todoDecision(row) {
-      const table = {
-        "PR:dept": ["dept-approve", "dept-reject"],
-        "PR:finance": ["finance-approve", "finance-reject"],
-        "PR:ceo": ["ceo-approve", "ceo-reject"],
-        "PREPAY:dept": ["prepay-dept", "prepay-dept-reject"],
-        "PREPAY:finance": ["prepay-fin", "prepay-finance-reject"],
-        "PREPAY:ceo": ["prepay-ceo", "prepay-ceo-reject"],
-        "PRE:dept": ["pre-dept", "pre-dept-reject"],
-        "EXP:dept": ["exp-dept", "exp-dept-reject"],
-        "EXP:finance": ["exp-ticket", "exp-ticket-reject"],
-        "EXP:ceo": ["exp-ceo", "exp-ceo-reject"],
-      };
-      if (!row || (row.queue !== "dept" && row.queue !== "finance" && row.queue !== "ceo")) return null;
-      // ②-7：财务队列里「已审票待加签」的单子走加签，不能再点审票
-      if (row.entity === "EXP" && row.queue === "finance" && row.status === "ticket_checked") {
-        return ["exp-cosign", "exp-cosign-reject"];
-      }
-      return table[row.entity + ":" + row.queue] || null;
-    }
-
     /** 待办不分路径：请购、预付、事前、报销都在一张列表里，卡片上标明类型。 */
     function todoEmptyLines(rows, showReturnedHint) {
       if ((rows || []).length) return [];
@@ -1474,16 +1457,19 @@
     }
 
     function renderTodoCard(row) {
-      const kindName = { PR: "请购", PREPAY: "预付", PRE: "事前", EXP: "报销" };
+      const kindName = { PR: "请购", PREPAY: "预付", PRE: "事前", EXP: "报销", PO: "采购单", PAY: "付款" };
       const block = document.createElement("div");
       block.className = "doc";
       block.dataset.todo = row.id;
       const title = document.createElement("strong");
-      title.textContent = row.docNo + " · " + row.title + " · " + row.amount + " " + row.currency;
+      title.textContent = (row.title && row.title !== row.docNo ? row.docNo + " · " + row.title : row.docNo)
+        + " · " + row.amount + " " + row.currency;
       const meta = document.createElement("div");
       meta.className = "meta";
+      const queueText = { applicant: "待你处理", dept: "待你审批", finance: "待你审批", ceo: "待你审批", admin: "待你办理", cashier: "待你办理" };
       meta.textContent = (kindName[row.entity] || row.entity) + " · " + statusLabel(row.status)
-        + (row.queue === "applicant" ? " · 待你处理" : " · 待你审批");
+        + " · " + (row.step || queueText[row.queue] || "待处理")
+        + (row.queue === "applicant" ? " · 待你处理" : "");
       block.append(title, meta);
       appendRejectReason(block, row);
       appendTodoDetail(block, row);
@@ -1509,10 +1495,12 @@
             actions.append(button("取消报销", "exp-cancel", row.id, "ghost"));
           }
         }
-      const decision = todoDecision(row);
-      if (decision) {
-        actions.append(button("通过", decision[0], row.id));
-        actions.append(button("驳回", decision[1], row.id, "danger"));
+      // 审批类：服务端给 action / rejectAction，一步点完；办理类没有 action，回单据卡片填表。
+      if (row.action) {
+        actions.append(button(row.actionLabel || "通过", row.action, row.id));
+        if (row.rejectAction) actions.append(button("驳回", row.rejectAction, row.id, "danger"));
+      } else if (actions.childElementCount === 0) {
+        actions.append(button("去单据里处理", "goto-doc", row.id, "ghost"));
       }
       if (actions.childElementCount) block.append(actions);
       return block;
@@ -1546,6 +1534,22 @@
       if (!id) return false;
       for (const row of rows || []) {
         if (row && row.id === id) return true;
+      }
+      return false;
+    }
+
+    /**
+     * 待办里这一步能不能一键办完。审批类有 action（通过/驳回），摘要够用；
+     * 草稿/被驳回在待办卡片上就能编辑、重新提交，摘要也够用。
+     * 其余办理步骤（比价、下单、收货、出纳付款、记账、打款、提报销）必须回单据卡片填表，
+     * 这时单据区不能再只留摘要，否则点进去是一张没有按钮的卡片。
+     */
+    function todoNeedsDoc(rows, id) {
+      for (const row of rows || []) {
+        if (!row || row.id !== id) continue;
+        if (row.action) return false;
+        if (row.status === "draft" || row.status === "rejected") return false;
+        return true;
       }
       return false;
     }
@@ -1621,7 +1625,8 @@
       endedWrap.id = "ended-docs";
       if (!showEnded) endedWrap.hidden = true;
       let liveCount = 0;
-      function mountDoc(kind, status, block) {
+      function mountDoc(kind, status, block, id) {
+        if (id) block.dataset.docId = id;
         if (isEndedDoc(kind, status)) endedWrap.append(block);
         else {
           liveCount += 1;
@@ -1640,10 +1645,10 @@
         if (overdueReport) wrap.append(renderOverduePanel(overdueReport));
       }
       for (const pr of workspace.prs || []) {
-        if (docListedInTodos(todos, pr.id)) {
+        if (docListedInTodos(todos, pr.id) && !todoNeedsDoc(todos, pr.id)) {
           const compact = renderCompactDoc("PR", pr);
           appendPurchaseDetail(compact, pr);
-          mountDoc("PR", pr.status, compact);
+          mountDoc("PR", pr.status, compact, pr.id);
           continue;
         }
         const block = document.createElement("div");
@@ -2017,7 +2022,7 @@
           block.append(box);
         }
         block.append(actions);
-        mountDoc("PR", pr.status, block);
+        mountDoc("PR", pr.status, block, pr.id);
       }
       for (const po of workspace.pos || []) {
         const block = document.createElement("div");
@@ -2265,7 +2270,7 @@
         }
         if (po.status === "fully_received" || po.status === "matched") actions.prepend(threeWayPanel(po));
         block.append(actions);
-        mountDoc("PO", po.status, block);
+        mountDoc("PO", po.status, block, po.id);
       }
       for (const card of workspace.assets || []) {
         const block = document.createElement("div");
@@ -2309,7 +2314,7 @@
         }
         block.append(title, meta, actions);
         appendDetail(block, ["建卡 " + userName(card.creatorId), card.companyCode]);
-        mountDoc("ASSET", card.status, block);
+        mountDoc("ASSET", card.status, block, card.id);
       }
       const inventoryRows = workspace.inventory || [];
       for (const item of inventoryRows) {
@@ -2380,13 +2385,13 @@
           actions.append(reason, button("全部归还", "inventory-return", item.id, "ghost"));
         }
         if (actions.childElementCount > 0) block.append(actions);
-        mountDoc("INVT", item.status, block);
+        mountDoc("INVT", item.status, block, item.id);
       }
       for (const prepay of workspace.prepays || []) {
-        if (docListedInTodos(todos, prepay.id)) {
+        if (docListedInTodos(todos, prepay.id) && !todoNeedsDoc(todos, prepay.id)) {
           const compact = renderCompactDoc("PREPAY", prepay);
           appendPrepayDetail(compact, prepay, workspaceDoc("PO", prepay.poId));
-          mountDoc("PREPAY", prepay.status, compact);
+          mountDoc("PREPAY", prepay.status, compact, prepay.id);
           continue;
         }
         const block = document.createElement("div");
@@ -2536,7 +2541,7 @@
         }
         appendPrepayDetail(block, prepay, workspaceDoc("PO", prepay.poId), prepayDetail);
         block.append(actions);
-        mountDoc("PREPAY", prepay.status, block);
+        mountDoc("PREPAY", prepay.status, block, prepay.id);
       }
       for (const pay of workspace.payments || []) {
         const block = document.createElement("div");
@@ -2580,13 +2585,13 @@
           pay.payerId ? (isTail ? "付尾款人 " : "付款人 ") + userName(pay.payerId) : "",
         ]);
         block.append(actions);
-        mountDoc("PAY", pay.status, block);
+        mountDoc("PAY", pay.status, block, pay.id);
       }
       for (const pre of workspace.pres || []) {
-        if (docListedInTodos(todos, pre.id)) {
+        if (docListedInTodos(todos, pre.id) && !todoNeedsDoc(todos, pre.id)) {
           const compact = renderCompactDoc("PRE", pre);
           appendPurchaseDetail(compact, pre);
-          mountDoc("PRE", pre.status, compact);
+          mountDoc("PRE", pre.status, compact, pre.id);
           continue;
         }
         const block = document.createElement("div");
@@ -2622,13 +2627,13 @@
         appendPurchaseDetail(block, pre, pre.consumedByExpenseId && pre.status !== "cancelled" ? ["关联报销 " + pre.consumedByExpenseId] : []);
         if (pre.status === "approved" && me && me.id === pre.applicantId) mountExpCreate(block, pre);
         block.append(actions);
-        mountDoc("PRE", pre.status, block);
+        mountDoc("PRE", pre.status, block, pre.id);
       }
       for (const expense of workspace.expenses || []) {
-        if (docListedInTodos(todos, expense.id)) {
+        if (docListedInTodos(todos, expense.id) && !todoNeedsDoc(todos, expense.id)) {
           const compact = renderCompactDoc("EXP", expense);
           appendExpenseDetail(compact, expense);
-          mountDoc("EXP", expense.status, compact);
+          mountDoc("EXP", expense.status, compact, expense.id);
           continue;
         }
         const block = document.createElement("div");
@@ -2684,7 +2689,7 @@
         }
         appendExpenseDetail(block, expense, expenseDetail);
         block.append(actions);
-        mountDoc("EXP", expense.status, block);
+        mountDoc("EXP", expense.status, block, expense.id);
       }
       const endedCount = endedWrap.childElementCount;
       if (!liveCount && !endedCount && !wrap.childElementCount) {
@@ -3189,6 +3194,7 @@
         PREPAY: "prepays",
         PRE: "pres",
         EXP: "expenses",
+        PAY: "payments",
       }[entity];
       const rows = key ? workspace[key] : null;
       if (!Array.isArray(rows)) return null;
@@ -3539,6 +3545,15 @@
       if (row.entity === "EXP") appendExpenseDetail(parent, doc);
       else if (row.entity === "PREPAY") appendPrepayDetail(parent, doc, workspaceDoc("PO", doc.poId));
       else if (row.entity === "PR" || row.entity === "PRE") appendPurchaseDetail(parent, doc);
+      else if (row.entity === "PO") appendPurchaseDetail(parent, doc);
+      else if (row.entity === "PAY") {
+        const po = workspaceDoc("PO", doc.poId);
+        appendDetail(parent, [
+          doc.sourceType === "prepay_tail" ? "尾款（预付核销后的应付余额）" : "①-11 付款",
+          po ? "采购单 " + po.docNo : "",
+          payStageText(doc),
+        ]);
+      }
     }
 
     function fieldValue(field, id) {
@@ -5080,6 +5095,23 @@
       }
       if (act === "edit") {
         openEdit(target.dataset.entity, id);
+        return;
+      }
+      if (act === "goto-doc") {
+        // 待办里点「去单据里处理」：滚到单据卡片并高亮；已归档的先展开
+        const jump = () => {
+          const el = document.querySelector('[data-doc-id="' + id + '"]');
+          if (!el) return false;
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          el.classList.add("flash");
+          setTimeout(() => el.classList.remove("flash"), 1800);
+          return true;
+        };
+        if (!jump()) {
+          showEnded = true;
+          renderDocs();
+          if (!jump()) notice("error", "单据没有出现在下方列表里，刷新后再试");
+        }
         return;
       }
       if (act === "toggle-ended") {

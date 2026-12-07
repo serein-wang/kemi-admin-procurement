@@ -479,8 +479,8 @@ test("走查页保留不缓存，并为取消、预付驳回和审票退回提�
     assert.match(html, /"prepay-finance-reject": \(id\) => "\/api\/prepay\/" \+ id \+ "\/finance-reject"/);
     assert.match(html, /"prepay-ceo-reject": \(id\) => "\/api\/prepay\/" \+ id \+ "\/ceo-reject"/);
     assert.match(html, /"exp-ticket-reject": \(id\) => "\/api\/exp\/" \+ id \+ "\/ticket-reject"/);
-    assert.match(html, /"PREPAY:finance": \["prepay-fin", "prepay-finance-reject"\]/);
-    assert.match(html, /"PREPAY:ceo": \["prepay-ceo", "prepay-ceo-reject"\]/);
+    assert.match(html, /button\("财务加签", "prepay-fin"/);
+    assert.match(html, /button\("总经理批准", "prepay-ceo"/);
     assert.match(html, /act === "prepay-cancel"/);
     assert.match(html, /act === "exp-cancel"/);
   } finally {

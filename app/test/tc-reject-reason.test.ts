@@ -60,18 +60,8 @@ test("走查页不缓存；待办按 queue 给出通过和驳回，驳回先打�
     assert.match(html, /if \(REJECT_URL\[act\]\) \{\s*openReject\(REJECT_URL\[act\]\(id\)\);\s*return;\s*\}/);
     assert.equal(html.includes("row.financeGate"), false);
     assert.equal(html.includes("row.ceoGate"), false);
-    const decision = html.match(/function todoDecision\(row\) \{[\s\S]*?\n    \}/);
-    assert.ok(decision, "todoDecision missing");
-    const body = decision[0];
-    assert.match(body, /row\.queue !== "dept" && row\.queue !== "finance" && row\.queue !== "ceo"/);
-    assert.match(body, /"PR:dept": \["dept-approve", "dept-reject"\]/);
-    assert.match(body, /"PR:finance": \["finance-approve", "finance-reject"\]/);
-    assert.match(body, /"PR:ceo": \["ceo-approve", "ceo-reject"\]/);
-    assert.match(body, /"PREPAY:dept": \["prepay-dept", "prepay-dept-reject"\]/);
-    assert.match(body, /"PRE:dept": \["pre-dept", "pre-dept-reject"\]/);
-    assert.match(body, /"EXP:dept": \["exp-dept", "exp-dept-reject"\]/);
-    assert.equal(body.includes("financeGate"), false);
-    assert.equal(body.includes("ceoGate"), false);
+    // 动作由服务端 /api/todos 给（action / rejectAction），页面不再按队列猜
+    assert.equal(html.includes("todoDecision"), false);
     const todos = html.match(/function renderTodos\(\) \{[\s\S]*?\n    \}/);
     assert.ok(todos, "renderTodos missing");
     assert.match(todos[0], /todoEmptyLines\(rows, returnedHint\)/);
@@ -79,8 +69,9 @@ test("走查页不缓存；待办按 queue 给出通过和驳回，驳回先打�
     assert.equal(todos[0].includes("ceoGate"), false);
     const card = html.match(/function renderTodoCard\(row\) \{[\s\S]*?\n    \}/);
     assert.ok(card, "renderTodoCard missing");
-    assert.match(card[0], /button\("通过", decision\[0\], row\.id\)/);
-    assert.match(card[0], /button\("驳回", decision\[1\], row\.id, "danger"\)/);
+    assert.match(card[0], /button\(row\.actionLabel \|\| "通过", row\.action, row\.id\)/);
+    assert.match(card[0], /button\("驳回", row\.rejectAction, row\.id, "danger"\)/);
+    assert.match(card[0], /button\("去单据里处理", "goto-doc", row\.id, "ghost"\)/);
     assert.match(card[0], /button\("编辑", "edit", row\.id, "ghost", row\.entity\)/);
     assert.match(card[0], /重新提交/);
     assert.match(card[0], /appendRejectReason\(block, row\)/);

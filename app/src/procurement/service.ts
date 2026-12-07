@@ -4275,62 +4275,134 @@ export class ProcurementService {
     return hits[0] ?? null;
   }
 
+  /**
+   * 待办覆盖每一步：审批（dept/finance/ceo）和办理（admin/cashier/申请人下一步）。
+   * 缺一步就意味着单据卡在没人看得见的状态，所以这里按状态机逐条列，不按路径过滤。
+   */
   listTodos(userId: string): TodoItem[] {
     const actor = this.requireUser(userId);
     const roles = new Set(this.store.rolesOf(actor.id));
     const items: TodoItem[] = [];
+    const isApplicant = (row: { applicantId: string }) => row.applicantId === actor.id;
+    const gatesDone = (gates: string[]) => gates.every((gate) => gate === "skipped" || gate === "approved");
+
     for (const pr of this.store.prs.values()) {
-      if (pr.applicantId === actor.id && (pr.status === "draft" || pr.status === "rejected")) {
-        items.push(this.todoItem("PR", pr, pr.purpose, "applicant"));
-      } else if (roles.has("dept") && pr.status === "submitted" && pr.applicantId !== actor.id) {
-        items.push(this.todoItem("PR", pr, pr.purpose, "dept"));
+      if (isApplicant(pr) && (pr.status === "draft" || pr.status === "rejected")) {
+        items.push(this.todoItem("PR", pr, pr.purpose, "applicant", pr.status === "rejected" ? "①-1 被驳回，改完重新提交" : "①-1 请购草稿待提交"));
+      } else if (roles.has("dept") && pr.status === "submitted" && !isApplicant(pr)) {
+        items.push(this.todoItem("PR", pr, pr.purpose, "dept", "①-2 部门审批", { action: "dept-approve", actionLabel: "通过", rejectAction: "dept-reject" }));
       } else if (roles.has("finance") && pr.status === "dept_approved" && pr.financeGate === "required") {
-        items.push(this.todoItem("PR", pr, pr.purpose, "finance"));
+        items.push(this.todoItem("PR", pr, pr.purpose, "finance", "①-3 财务加签", { action: "finance-approve", actionLabel: "通过", rejectAction: "finance-reject" }));
       } else if (roles.has("ceo") && pr.status === "finance_approved" && pr.ceoGate === "required") {
-        items.push(this.todoItem("PR", pr, pr.purpose, "ceo"));
+        items.push(this.todoItem("PR", pr, pr.purpose, "ceo", "①-4 总经理审批", { action: "ceo-approve", actionLabel: "通过", rejectAction: "ceo-reject" }));
+      } else if (roles.has("admin") && pr.status === "sourcing") {
+        items.push(this.todoItem("PR", pr, pr.purpose, "admin", "①-5 询价比价 / 免比价"));
+      } else if (roles.has("admin") && pr.status === "ready_for_po") {
+        items.push(this.todoItem("PR", pr, pr.purpose, "admin", "①-6 下采购单 PO"));
       }
     }
+
     for (const prepay of this.store.prepays.values()) {
-      if (prepay.applicantId === actor.id && (prepay.status === "draft" || prepay.status === "rejected")) {
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "applicant"));
-      } else if (roles.has("dept") && prepay.status === "submitted" && prepay.applicantId !== actor.id) {
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "dept"));
+      const readyToPay = gatesDone([prepay.financeGate, prepay.ceoGate])
+        && ["dept_approved", "finance_cosigned", "ceo_approved"].indexOf(prepay.status) >= 0;
+      if (isApplicant(prepay) && (prepay.status === "draft" || prepay.status === "rejected")) {
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "applicant", prepay.status === "rejected" ? "①-P1 被驳回，改完重新提交" : "①-P1 预付草稿待提交"));
+      } else if (roles.has("dept") && prepay.status === "submitted" && !isApplicant(prepay)) {
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "dept", "①-P2 部门审批", { action: "prepay-dept", actionLabel: "通过", rejectAction: "prepay-dept-reject" }));
       } else if (roles.has("finance") && prepay.status === "dept_approved" && prepay.financeGate === "required") {
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance"));
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "①-P3 财务加签", { action: "prepay-fin", actionLabel: "财务加签", rejectAction: "prepay-finance-reject" }));
       } else if (roles.has("ceo") && prepay.status === "finance_cosigned" && prepay.ceoGate === "required") {
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "ceo"));
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "ceo", "①-P4 总经理批准", { action: "prepay-ceo", actionLabel: "总经理批准", rejectAction: "prepay-ceo-reject" }));
+      } else if (roles.has("finance") && readyToPay) {
+        // ①-P5：财务加签/总经理档都过了（或按矩阵跳过），等财务批准付款
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "①-P5 批准预付待付", { action: "prepay-pay-approve", actionLabel: "批准预付", rejectAction: "prepay-payment-reject" }));
+      } else if (roles.has("cashier") && prepay.status === "finance_payment_approved") {
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "cashier", "①-P6 出纳付预付款"));
+      } else if (roles.has("finance") && prepay.status === "paid") {
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "①-P7 记预付账款"));
       }
     }
+
+    for (const po of this.store.pos.values()) {
+      const poTitle = this.store.prs.get(po.prId)?.purpose || "采购单";
+      if (po.status === "awaiting_prepay" && roles.has("admin")) {
+        items.push(this.todoItem("PO", po, poTitle, "admin", "①-P1 提预付（采购单待预付）"));
+      } else if (po.status === "awaiting_receipt" && isApplicant(po)) {
+        items.push(this.todoItem("PO", po, poTitle, "applicant", "①-7 收货验收"));
+      } else if (po.status === "partially_received" && isApplicant(po)) {
+        items.push(this.todoItem("PO", po, poTitle, "applicant", "①-7 继续收货验收"));
+      } else if (po.status === "fully_received" && !po.dispositionDone && roles.has("admin")) {
+        items.push(this.todoItem("PO", po, poTitle, "admin", "①-8 建卡 / 费用化 / 低值入库"));
+      } else if (po.status === "fully_received" && po.dispositionDone && roles.has("finance") && !this.hasFormalInvoice(po.id)) {
+        items.push(this.todoItem("PO", po, poTitle, "finance", "①-9 登记进项发票"));
+      } else if (po.status === "fully_received" && roles.has("finance") && this.hasFormalInvoice(po.id) && !this.hasMatch(po.id)) {
+        items.push(this.todoItem("PO", po, poTitle, "finance", "①-10 三单匹配"));
+      } else if (po.status === "matched" && roles.has("admin")) {
+        const livePrepay = this.livePrepay(po.id);
+        if (livePrepay && livePrepay.status === "settled_with_balance") {
+          items.push(this.todoItem("PO", po, poTitle, "admin", "①-P9 发起尾款（预付核销后余额）"));
+        } else if (!livePrepay) {
+          items.push(this.todoItem("PO", po, poTitle, "admin", "①-11 发起付款"));
+        }
+      }
+    }
+
+    for (const payment of this.store.payments.values()) {
+      const tail = payment.sourceType === "prepay_tail";
+      const label = tail ? "尾款" : "付款";
+      // 付款单没有 applicantId：发起人就是 requestedBy。
+      const payRow = { ...payment, applicantId: payment.requestedBy };
+      if (roles.has("finance") && payment.status === "submitted") {
+        items.push(this.todoItem("PAY", payRow, label, "finance", (tail ? "①-P9 财务批准尾款" : "①-12 财务批准付款"), { action: "pay-approve", actionLabel: tail ? "批准尾款" : "批准付款", rejectAction: "pay-finance-reject" }));
+      } else if (roles.has("ceo") && payment.status === "finance_approved" && payment.ceoGate === "required") {
+        items.push(this.todoItem("PAY", payRow, label, "ceo", tail ? "①-P9 总经理批准尾款" : "①-12 总经理批准付款", { action: "pay-ceo", actionLabel: "总经理批准", rejectAction: "pay-ceo-reject" }));
+      } else if (roles.has("cashier") && (payment.status === "ceo_approved" || (payment.status === "finance_approved" && payment.ceoGate !== "required"))) {
+        items.push(this.todoItem("PAY", payRow, label, "cashier", tail ? "①-P9 出纳付尾款" : "①-13 出纳付款"));
+      }
+    }
+
     for (const pre of this.store.pres.values()) {
-      if (pre.applicantId === actor.id && (pre.status === "draft" || pre.status === "rejected")) {
-        items.push(this.todoItem("PRE", pre, pre.purpose, "applicant"));
-      } else if (roles.has("dept") && pre.status === "submitted" && pre.applicantId !== actor.id) {
-        items.push(this.todoItem("PRE", pre, pre.purpose, "dept"));
+      if (isApplicant(pre) && (pre.status === "draft" || pre.status === "rejected")) {
+        items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", pre.status === "rejected" ? "②-1 被驳回，改完重新提交" : "②-1 事前申请草稿待提交"));
+      } else if (roles.has("dept") && pre.status === "submitted" && !isApplicant(pre)) {
+        items.push(this.todoItem("PRE", pre, pre.purpose, "dept", "②-2 部门审批", { action: "pre-dept", actionLabel: "通过", rejectAction: "pre-dept-reject" }));
+      } else if (isApplicant(pre) && pre.status === "approved" && !pre.consumedByExpenseId) {
+        items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", "②-4 提报销（事前已批准）"));
       }
     }
+
     for (const expense of this.store.expenses.values()) {
-      if (expense.applicantId === actor.id && (expense.status === "draft" || expense.status === "rejected")) {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "applicant"));
-      } else if (roles.has("dept") && expense.status === "submitted" && expense.applicantId !== actor.id) {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "dept"));
+      if (isApplicant(expense) && (expense.status === "draft" || expense.status === "rejected")) {
+        items.push(this.todoItem("EXP", expense, expense.purpose, "applicant", expense.status === "rejected" ? "②-4 被驳回，改完重新提交" : "②-4 报销草稿待提交"));
+      } else if (roles.has("dept") && expense.status === "submitted" && !isApplicant(expense)) {
+        items.push(this.todoItem("EXP", expense, expense.purpose, "dept", "②-5 部门审批", { action: "exp-dept", actionLabel: "通过", rejectAction: "exp-dept-reject" }));
       } else if (roles.has("finance") && expense.status === "dept_approved") {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "finance"));
-      } else if (
-        roles.has("finance") &&
-        expense.status === "ticket_checked" &&
-        expense.financeGate === "required"
-      ) {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "finance"));
-      } else if (
-        roles.has("ceo") &&
-        expense.status === "finance_cosigned" &&
-        expense.ceoGate === "required"
-      ) {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "ceo"));
+        items.push(this.todoItem("EXP", expense, expense.purpose, "finance", "②-6 财务审票", { action: "exp-ticket", actionLabel: "审票", rejectAction: "exp-ticket-reject" }));
+      } else if (roles.has("finance") && expense.status === "ticket_checked" && expense.financeGate === "required") {
+        items.push(this.todoItem("EXP", expense, expense.purpose, "finance", "②-7 超额加签", { action: "exp-cosign", actionLabel: "加签", rejectAction: "exp-cosign-reject" }));
+      } else if (roles.has("ceo") && expense.status === "finance_cosigned" && expense.ceoGate === "required") {
+        items.push(this.todoItem("EXP", expense, expense.purpose, "ceo", "②-7 总经理加签", { action: "exp-ceo", actionLabel: "加签", rejectAction: "exp-ceo-reject" }));
+      } else if (roles.has("cashier") && expense.status === "payment_approved") {
+        items.push(this.todoItem("EXP", expense, expense.purpose, "cashier", "②-8 打款给员工"));
       }
     }
+
     items.sort((left, right) => left.docNo.localeCompare(right.docNo) || left.entity.localeCompare(right.entity));
     return items;
+  }
+
+  private hasFormalInvoice(poId: string): boolean {
+    for (const invoice of this.store.invoices.values()) {
+      if (invoice.poId === poId && invoice.kind === "formal" && invoice.status === "registered") return true;
+    }
+    return false;
+  }
+
+  private hasMatch(poId: string): boolean {
+    for (const match of this.store.matches.values()) {
+      if (match.poId === poId && match.status === "matched") return true;
+    }
+    return false;
   }
 
   listAudit(filter: { entity?: string; entityId?: string }): AuditLog[] {
@@ -5413,8 +5485,10 @@ export class ProcurementService {
     },
     title: string,
     queue: TodoItem["queue"],
+    step: string,
+    extra: { action?: string; actionLabel?: string; rejectAction?: string } = {},
   ): TodoItem {
-    return {
+    const item: TodoItem = {
       entity,
       id: row.id,
       docNo: row.docNo,
@@ -5425,7 +5499,12 @@ export class ProcurementService {
       currency: row.currency,
       rejectReason: row.rejectReason,
       queue,
+      step,
     };
+    if (extra.action) item.action = extra.action;
+    if (extra.actionLabel) item.actionLabel = extra.actionLabel;
+    if (extra.rejectAction) item.rejectAction = extra.rejectAction;
+    return item;
   }
 
   private requireRole(user: User, role: Role): void {
