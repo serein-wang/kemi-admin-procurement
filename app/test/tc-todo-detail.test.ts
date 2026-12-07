@@ -40,7 +40,6 @@ interface View {
   appendExpenseDetail: (parent: El, doc: Record<string, unknown>, notes?: string[]) => void;
   appendPrepayDetail: (parent: El, doc: Record<string, unknown>, po: Record<string, unknown> | null, notes?: string[]) => void;
   appendPayDetail: (parent: El, doc: Record<string, unknown>, po: Record<string, unknown> | null, notes?: string[]) => void;
-  todoNeedsDoc: (rows: Array<{ id: string; action?: string; queue: string; status: string }> | null, id: string) => boolean;
   quoteDetailLines: (
     quote: { quotes: Array<{ vendorName: string; amount: string; leadTimeDays: number; selected: boolean }> } | null,
     currency: string,
@@ -77,7 +76,6 @@ function loadView(html: string): View {
     "rejectReasonVisible",
     "appendRejectReason",
     "button",
-    "todoNeedsDoc",
     "quoteDetailLines",
     "prLineDetail",
     "compactDocLine",
@@ -114,10 +112,10 @@ function loadView(html: string): View {
     const PREFIX = "/p";
     let me = { id: "dept-user" };
     let workspace = null;
+    const DOC_RENDERERS = { PR: () => null, PO: () => null, PREPAY: () => null, PAY: () => null, PRE: () => null, EXP: () => null };
     ${source}
     return {
       renderTodoCard,
-      todoNeedsDoc,
       quoteDetailLines,
       renderCompactDoc,
       appendPurchaseDetail,
@@ -315,15 +313,11 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(html, /①-5 比价结果 · " \+ quote.quotes.length \+ " 家 · 选定/);
     assert.match(html, /供应商 " \+ \(quotedVendor \|\| "—"\) \+ "（取自比价选定）/);
 
-    // 办理类待办（没有一键动作）要回单据卡片，摘要不够用
-    assert.equal(view.todoNeedsDoc([{ id: "PP-1", queue: "cashier", status: "finance_payment_approved" }], "PP-1"), true);
-    assert.equal(view.todoNeedsDoc([{ id: "PP-1", queue: "finance", status: "paid" }], "PP-1"), true);
-    assert.equal(view.todoNeedsDoc([{ id: "PP-1", queue: "finance", status: "dept_approved", action: "prepay-fin" }], "PP-1"), false);
-    assert.equal(view.todoNeedsDoc([{ id: "PR-1", queue: "applicant", status: "draft" }], "PR-1"), false);
-    assert.equal(view.todoNeedsDoc([{ id: "PR-1", queue: "applicant", status: "rejected" }], "PR-1"), false);
-    assert.equal(view.todoNeedsDoc([{ id: "PRE-1", queue: "applicant", status: "approved" }], "PRE-1"), true);
-    assert.equal(view.todoNeedsDoc([{ id: "OTHER", queue: "cashier", status: "paid" }], "PR-1"), false);
-    assert.equal(view.todoNeedsDoc(null, "PR-1"), false);
+    // 办理类待办（没有一键动作）直接把单据卡片搬进待办，办完和单据一起刷新
+    assert.match(html, /const DOC_RENDERERS = \{/);
+    assert.match(html, /if \(!row\.action && doc && renderer\) \{/);
+    assert.match(html, /inline\.dataset\.inline = "todo"/);
+    assert.match(html, /inline\.insertBefore\(stepLine, inline\.firstChild\)/);
     assert.equal(tagged(pre, "button").find((el) => el.dataset.act === "pre-dept-reject")?.className, "danger");
 
     view.setWorkspace({

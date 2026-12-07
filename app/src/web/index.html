@@ -1456,8 +1456,35 @@
       return lines;
     }
 
+    /** 单据实体 → 卡片渲染函数。待办里办理类直接用它，和单据区是同一份代码。 */
+    const DOC_RENDERERS = {
+      PR: renderPrDoc,
+      PO: renderPoDoc,
+      PREPAY: renderPrepayDoc,
+      PAY: renderPayDoc,
+      PRE: renderPreDoc,
+      EXP: renderExpenseDoc,
+    };
+
     function renderTodoCard(row) {
       const kindName = { PR: "请购", PREPAY: "预付", PRE: "事前", EXP: "报销", PO: "采购单", PAY: "付款" };
+      const doc = workspaceDoc(row.entity, row.id);
+      const renderer = DOC_RENDERERS[row.entity];
+      // 办理类（比价、下单、收货、出纳付款、记账、打款、提报销）：把单据卡片直接放进待办，
+      // 表单和按钮就在待办里，办完 refresh() 后待办与单据一起更新，不需要来回跳。
+      if (!row.action && doc && renderer) {
+        const inline = renderer(doc);
+        if (inline) {
+          inline.dataset.todo = row.id;
+          inline.dataset.inline = "todo";
+          const stepLine = document.createElement("div");
+          stepLine.className = "meta";
+          stepLine.dataset.step = "label";
+          stepLine.textContent = "待办 · " + (row.step || (row.queue === "applicant" ? "待你处理" : "待处理"));
+          inline.insertBefore(stepLine, inline.firstChild);
+          return inline;
+        }
+      }
       const block = document.createElement("div");
       block.className = "doc";
       block.dataset.todo = row.id;
@@ -1479,23 +1506,22 @@
         const again = row.status === "rejected";
         actions.append(button("编辑", "edit", row.id, "ghost", row.entity));
         if (row.entity === "PR") {
-            actions.append(button(again ? "重新提交" : "提交", "submit", row.id));
-            actions.append(button("取消请购", "pr-cancel", row.id, "danger"));
-          }
-          if (row.entity === "PREPAY") {
-            actions.append(button(again ? "重新提交" : "提交预付", "prepay-submit", row.id));
-            actions.append(button("取消预付", "prepay-cancel", row.id, "ghost"));
-          }
-          if (row.entity === "PRE") {
-            actions.append(button(again ? "重新提交" : "提交事前", "pre-submit", row.id));
-            actions.append(button("取消事前", "pre-cancel", row.id, "ghost"));
-          }
-          if (row.entity === "EXP") {
-            actions.append(button(again ? "重新提交" : "提交报销", "exp-submit", row.id));
-            actions.append(button("取消报销", "exp-cancel", row.id, "ghost"));
-          }
+          actions.append(button(again ? "重新提交" : "提交", "submit", row.id));
+          actions.append(button("取消请购", "pr-cancel", row.id, "danger"));
         }
-      // 审批类：服务端给 action / rejectAction，一步点完；办理类没有 action，回单据卡片填表。
+        if (row.entity === "PREPAY") {
+          actions.append(button(again ? "重新提交" : "提交预付", "prepay-submit", row.id));
+          actions.append(button("取消预付", "prepay-cancel", row.id, "ghost"));
+        }
+        if (row.entity === "PRE") {
+          actions.append(button(again ? "重新提交" : "提交事前", "pre-submit", row.id));
+          actions.append(button("取消事前", "pre-cancel", row.id, "ghost"));
+        }
+        if (row.entity === "EXP") {
+          actions.append(button(again ? "重新提交" : "提交报销", "exp-submit", row.id));
+          actions.append(button("取消报销", "exp-cancel", row.id, "ghost"));
+        }
+      }
       if (row.action) {
         actions.append(button(row.actionLabel || "通过", row.action, row.id));
         if (row.rejectAction) actions.append(button("驳回", row.rejectAction, row.id, "danger"));
@@ -1534,22 +1560,6 @@
       if (!id) return false;
       for (const row of rows || []) {
         if (row && row.id === id) return true;
-      }
-      return false;
-    }
-
-    /**
-     * 待办里这一步能不能一键办完。审批类有 action（通过/驳回），摘要够用；
-     * 草稿/被驳回在待办卡片上就能编辑、重新提交，摘要也够用。
-     * 其余办理步骤（比价、下单、收货、出纳付款、记账、打款、提报销）必须回单据卡片填表，
-     * 这时单据区不能再只留摘要，否则点进去是一张没有按钮的卡片。
-     */
-    function todoNeedsDoc(rows, id) {
-      for (const row of rows || []) {
-        if (!row || row.id !== id) continue;
-        if (row.action) return false;
-        if (row.status === "draft" || row.status === "rejected") return false;
-        return true;
       }
       return false;
     }
@@ -1613,6 +1623,1052 @@
       return block;
     }
 
+    /** PR 单据卡片：待办和单据区共用这一份，办完一起刷新。 */
+    function renderPrDoc(pr) {
+      const block = document.createElement("div");
+      block.className = "doc";
+      const title = document.createElement("strong");
+      title.textContent = pr.docNo + " · " + pr.purpose + " · " + pr.amount + " " + pr.currency;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = [
+        "请购",
+        statusLabel(pr.status),
+        pr.companyCode + "/" + pr.currency,
+        pr.docType === "low_value" ? "低值易耗" : "标准",
+      ].join(" · ");
+      const actions = document.createElement("div");
+      actions.className = "row";
+      const quote = quoteOf(pr.id);
+      const quotedVendor = quote
+        ? ((quote.quotes || []).find((item) => item.selected) || {}).vendorName || ""
+        : "";
+      if ((pr.status === "draft" || pr.status === "rejected") && me && me.id === pr.applicantId) {
+        actions.append(button("编辑", "edit", pr.id, "ghost", "PR"));
+        actions.append(button(pr.status === "rejected" ? "重新提交" : "提交", "submit", pr.id));
+      }
+      if (["draft", "submitted", "dept_approved", "finance_approved", "ceo_approved", "sourcing", "ready_for_po", "rejected"].includes(pr.status) && me && me.id === pr.applicantId) {
+        actions.append(button("取消请购", "pr-cancel", pr.id, "danger"));
+      }
+      if (pr.status === "submitted" && hasRole("dept")) {
+        actions.append(button("部门通过", "dept-approve", pr.id));
+        actions.append(button("驳回", "dept-reject", pr.id, "danger"));
+      }
+      if (pr.status === "dept_approved" && pr.financeGate === "required" && hasRole("finance")) {
+        actions.append(button("财务加签", "finance-approve", pr.id));
+        actions.append(button("财务驳回", "finance-reject", pr.id, "danger"));
+      }
+      if (pr.status === "finance_approved" && pr.ceoGate === "required" && hasRole("ceo")) {
+        actions.append(button("总经理批准", "ceo-approve", pr.id));
+        actions.append(button("总经理驳回", "ceo-reject", pr.id, "danger"));
+      }
+      if (pr.status === "sourcing" && hasRole("admin") && pr.rfqRequired) {
+        const priced = (price, factor) => {
+          const value = Number(price);
+          if (!Number.isFinite(value) || value <= 0) return "";
+          return (value * factor).toFixed(2);
+        };
+        const totalQty = pr.lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
+        const seedNames = ["供应商甲", "供应商乙", "供应商丙", "供应商丁", "供应商戊", "供应商己", "供应商庚", "供应商辛", "供应商壬", "供应商癸"];
+        const seedFactors = [1.03, 1, 1.06, 1.02, 1.08, 1.05, 1.04, 1.07, 1.01, 1.09];
+        const seedDays = ["7", "5", "9", "6", "8", "10", "4", "11", "6", "12"];
+        const makeVendor = (index) => {
+          const factor = seedFactors[index] || 1;
+          return {
+            name: seedNames[index] || "供应商" + (index + 1),
+            days: seedDays[index] || "7",
+            qty: pr.lines.map((line) => String(line.qty)),
+            price: pr.lines.map((line) => priced(line.estUnitPrice, factor)),
+          };
+        };
+        const draft = { vendors: [0, 1, 2].map((index) => makeVendor(index)), picked: 1, reason: "" };
+
+        const zone = document.createElement("div");
+        zone.className = "rfq-zone";
+
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "ghost rfq-add";
+        addBtn.textContent = "＋ 添加供应商";
+        addBtn.addEventListener("click", () => {
+          if (draft.vendors.length >= 10) {
+            notice("error", "最多登记 10 家报价");
+            return;
+          }
+          draft.vendors.push(makeVendor(draft.vendors.length));
+          draw();
+        });
+
+        actions.append(zone, addBtn, button("登记比价", "rfq", pr.id));
+
+        function draw() {
+          zone.innerHTML = "";
+          const vendors = draft.vendors;
+          const count = vendors.length;
+          if (!(draft.picked >= 0 && draft.picked < count)) draft.picked = 0;
+
+          const panel = document.createElement("div");
+          panel.className = "rfq-matrix";
+          panel.style.setProperty("--rfq-n", String(count));
+
+          const head = document.createElement("div");
+          head.className = "rfq-matrix-head";
+          head.textContent = "①-5 登记供应商报价 · 数量按申请数量（合计 " + totalQty
+            + " 件），单价自填，小计自动算；不足 3 家要写明原因，在下方选定 1 家后下采购单。";
+          panel.append(head);
+
+          const corner = document.createElement("div");
+          corner.className = "rfq-colhead rfq-corner";
+          panel.append(corner);
+
+          const colHeads = vendors.map((vendor, index) => {
+            const cell = document.createElement("div");
+            cell.className = "rfq-colhead";
+            const label = document.createElement("span");
+            label.textContent = "第 " + (index + 1) + " 家";
+            cell.append(label);
+            if (count > 1) {
+              const del = document.createElement("button");
+              del.type = "button";
+              del.className = "rfq-del";
+              del.textContent = "移除";
+              del.title = "移除这一家报价";
+              del.addEventListener("click", () => {
+                vendors.splice(index, 1);
+                if (draft.picked >= vendors.length) draft.picked = 0;
+                draw();
+              });
+              cell.append(del);
+            }
+            panel.append(cell);
+            return cell;
+          });
+
+          const nameLabel = document.createElement("div");
+          nameLabel.className = "rfq-rowlabel";
+          nameLabel.textContent = "供应商名称";
+          panel.append(nameLabel);
+          vendors.forEach((vendor, index) => {
+            const el = fieldInput("rfq-name-" + index, pr.id, "如 供应商甲", vendor.name);
+            el.addEventListener("input", () => { vendor.name = el.value; });
+            panel.append(el);
+          });
+
+          const daysLabel = document.createElement("div");
+          daysLabel.className = "rfq-rowlabel";
+          daysLabel.textContent = "交期（天）";
+          panel.append(daysLabel);
+          vendors.forEach((vendor, index) => {
+            const el = fieldInput("rfq-days-" + index, pr.id, "如 7", vendor.days);
+            el.className = "rfq-days";
+            el.addEventListener("input", () => { vendor.days = el.value; });
+            panel.append(el);
+          });
+
+          const divider = document.createElement("div");
+          divider.className = "rfq-divider";
+          panel.append(divider);
+
+          const section = document.createElement("div");
+          section.className = "rfq-section";
+          section.textContent = "报价明细 · 品名 / 报价数量 / 单价 / 小计（金额自动算）";
+          panel.append(section);
+
+          const cells = vendors.map(() => []);
+          pr.lines.forEach((prLine, lineIndex) => {
+            const label = document.createElement("div");
+            label.className = "rfq-itemlabel";
+            const itemName = document.createElement("span");
+            itemName.textContent = prLine.itemName;
+            const requested = document.createElement("small");
+            requested.textContent = "申请 " + prLine.qty + " 件";
+            label.append(itemName, requested);
+            panel.append(label);
+            vendors.forEach((vendor, index) => {
+              const cell = document.createElement("div");
+              cell.className = "rfq-cell";
+              const qty = fieldInput("rfq-qty-" + index + "-" + lineIndex, pr.id, "数量", vendor.qty[lineIndex]);
+              qty.className = "rfq-qty";
+              qty.addEventListener("input", () => {
+                vendor.qty[lineIndex] = qty.value;
+                syncVendor(index);
+              });
+              const op = document.createElement("span");
+              op.className = "rfq-op";
+              op.textContent = "×";
+              const price = fieldInput("rfq-price-" + index + "-" + lineIndex, pr.id, "单价", vendor.price[lineIndex]);
+              price.className = "rfq-price";
+              price.addEventListener("input", () => {
+                vendor.price[lineIndex] = price.value;
+                syncVendor(index);
+              });
+              const sub = document.createElement("span");
+              sub.className = "rfq-sub empty";
+              sub.textContent = "小计 —";
+              cell.append(qty, op, price, sub);
+              panel.append(cell);
+              cells[index].push({ qty, price, sub });
+            });
+          });
+
+          const totalCells = vendors.map(() => null);
+          if (pr.lines.length > 1) {
+            const divider2 = document.createElement("div");
+            divider2.className = "rfq-divider";
+            panel.append(divider2);
+            const totalLabel = document.createElement("div");
+            totalLabel.className = "rfq-rowlabel";
+            totalLabel.textContent = "合计";
+            panel.append(totalLabel);
+            vendors.forEach((vendor, index) => {
+              const cell = document.createElement("div");
+              cell.className = "rfq-total empty";
+              cell.textContent = "—";
+              panel.append(cell);
+              totalCells[index] = cell;
+            });
+          }
+          zone.append(panel);
+          if (panel.scrollWidth > panel.clientWidth + 2) {
+            const hint = document.createElement("div");
+            hint.className = "rfq-scroll-hint";
+            hint.textContent = "已登记 " + count + " 家，表格可左右滑动查看全部";
+            panel.after(hint);
+          }
+
+          if (count < 3) {
+            const reasonBox = document.createElement("div");
+            reasonBox.className = "rfq-reason";
+            const reasonLabel = document.createElement("label");
+            reasonLabel.textContent = "只有 " + count + " 家可采购的原因（少于 3 家必填，会写进比价结果）";
+            const reason = document.createElement("input");
+            reason.placeholder = "如：唯一供应商 / 客户指定品牌 / 市场上只有这两家";
+            reason.value = draft.reason;
+            reason.maxLength = 200;
+            reason.dataset.field = "rfq-short-reason";
+            reason.dataset.id = pr.id;
+            reason.addEventListener("input", () => { draft.reason = reason.value; });
+            reasonBox.append(reasonLabel, reason);
+            zone.append(reasonBox);
+          }
+
+          const pickBar = document.createElement("div");
+          pickBar.className = "rfq-pickbar";
+          const pickHead = document.createElement("div");
+          pickHead.className = "rfq-pickbar-head";
+          const pickTitle = document.createElement("strong");
+          pickTitle.textContent = "选定供应商（只能选 1 家）";
+          const pickHint = document.createElement("span");
+          pickHint.className = "meta";
+          pickHint.textContent = "采购单按选定这家的金额与单价生成";
+          pickHead.append(pickTitle, pickHint);
+          const picks = document.createElement("div");
+          picks.className = "rfq-picks";
+          const store = document.createElement("div");
+          store.hidden = true;
+          const pickRows = vendors.map((vendor, index) => {
+            const sel = document.createElement("select");
+            sel.dataset.field = "rfq-selected-" + index;
+            sel.dataset.id = pr.id;
+            sel.innerHTML = "<option value='0'>不选</option><option value='1'>选定这家</option>";
+            sel.value = index === draft.picked ? "1" : "0";
+            store.append(sel);
+
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "rfq-pick" + (index === draft.picked ? " picked" : "");
+            btn.setAttribute("aria-pressed", index === draft.picked ? "true" : "false");
+            const name = document.createElement("span");
+            name.className = "rfq-pick-name";
+            name.textContent = vendor.name || "第 " + (index + 1) + " 家";
+            const amount = document.createElement("span");
+            amount.className = "rfq-pick-amount";
+            amount.textContent = "待填";
+            const state = document.createElement("span");
+            state.className = "rfq-pick-state";
+            state.textContent = index === draft.picked ? "✓ 已选定" : "点击选定这家";
+            btn.append(name, amount, state);
+            btn.addEventListener("click", () => {
+              draft.picked = index;
+              draw();
+            });
+            picks.append(btn);
+            return { btn, name, amount, state, sel };
+          });
+          pickBar.append(pickHead, picks, store);
+          zone.append(pickBar);
+
+          colHeads.forEach((cell, index) => {
+            cell.classList.toggle("picked", index === draft.picked);
+          });
+
+          function syncVendor(index) {
+            let sum = 0;
+            let hasValue = false;
+            for (const row of cells[index]) {
+              const q = Number(row.qty.value);
+              const price = Number(row.price.value);
+              if (Number.isFinite(q) && q > 0 && Number.isFinite(price) && price > 0) {
+                const amount = q * price;
+                sum += amount;
+                hasValue = true;
+                row.sub.textContent = "小计 " + amount.toFixed(2);
+                row.sub.classList.remove("empty");
+              } else {
+                row.sub.textContent = "小计 —";
+                row.sub.classList.add("empty");
+              }
+            }
+            if (totalCells[index]) {
+              totalCells[index].textContent = hasValue ? sum.toFixed(2) + " " + pr.currency : "—";
+              totalCells[index].classList.toggle("empty", !hasValue);
+            }
+            pickRows[index].amount.textContent = hasValue ? sum.toFixed(2) + " " + pr.currency : "待填";
+          }
+
+          vendors.forEach((vendor, index) => {
+            syncVendor(index);
+            const nameEl = zone.querySelector("[data-field='rfq-name-" + index + "'][data-id='" + pr.id + "']");
+            if (nameEl) {
+              nameEl.addEventListener("input", () => {
+                pickRows[index].name.textContent = nameEl.value.trim() || "第 " + (index + 1) + " 家";
+              });
+            }
+          });
+        }
+
+        draw();
+      }
+      if (pr.status === "sourcing" && hasRole("admin") && pr.rfqRequired === false) {
+        const reason = document.createElement("input");
+        reason.placeholder = "免比价原因码";
+        reason.value = "BELOW_THRESHOLD";
+        reason.dataset.field = "reason";
+        reason.dataset.id = pr.id;
+        actions.append(reason, button("免比价", "waive", pr.id));
+      }
+      if ((pr.status === "sourcing" || pr.status === "ready_for_po") && hasRole("admin")) {
+        if (pr.status === "ready_for_po") actions.append(button("退回比价", "pr-return-sourcing", pr.id, "ghost"));
+        actions.append(button("退回申请人", "pr-return-applicant", pr.id, "danger"));
+      }
+      if (pr.status === "ready_for_po" && hasRole("admin")) {
+        const terms = document.createElement("select");
+        terms.dataset.field = "terms";
+        terms.dataset.id = pr.id;
+        terms.innerHTML = "<option value='after_delivery'>货到付款</option><option value='monthly'>月结</option><option value='prepay'>先款后货</option>";
+        if (quote) {
+          const picked = document.createElement("span");
+          picked.className = "meta";
+          picked.textContent = "供应商 " + (quotedVendor || "—") + "（取自比价选定）";
+          actions.append(terms, picked, button("下采购单", "issue", pr.id));
+        } else {
+          const vendor = document.createElement("input");
+          vendor.placeholder = "免比价时的供应商";
+          vendor.value = "行政供应商";
+          vendor.dataset.field = "vendor";
+          vendor.dataset.id = pr.id;
+          actions.append(terms, vendor, button("下采购单", "issue", pr.id));
+        }
+      }
+      block.append(title, meta);
+      appendRejectReason(block, pr);
+      appendPurchaseDetail(block, pr, approvalDetail(pr));
+      if (quote) {
+        const box = document.createElement("div");
+        box.className = "rfq-result";
+        const head = document.createElement("div");
+        head.className = "meta";
+        head.textContent = "①-5 比价结果 · " + quote.quotes.length + " 家 · 选定"
+          + (quotedVendor || "—") + " · 比价人 " + userName(quote.comparerId);
+        box.append(head);
+        if (quote.shortQuoteReason) {
+          const short = document.createElement("div");
+          short.className = "meta";
+          short.textContent = "不足 3 家原因：" + quote.shortQuoteReason;
+          box.append(short);
+        }
+        for (const item of quoteDetailLines(quote, pr.currency, pr)) {
+          const row = document.createElement("div");
+          row.className = item.picked ? "rfq-view picked" : "rfq-view";
+          row.textContent = (item.picked ? "✔ " : "") + item.text + (item.picked ? " · 选定" : "");
+          box.append(row);
+        }
+        block.append(box);
+      }
+      block.append(actions);
+    
+      return block;
+    }
+
+    /** PO 单据卡片：待办和单据区共用这一份，办完一起刷新。 */
+    function renderPoDoc(po) {
+      const block = document.createElement("div");
+      block.className = "doc";
+      const title = document.createElement("strong");
+      title.textContent = po.docNo + " · " + statusLabel(po.paymentTerms) + " · " + po.amount + " " + po.currency;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const livePay = (workspace.payments || []).find(
+        (row) => row.poId === po.id && row.status !== "rejected" && row.status !== "paid",
+      );
+      const tailPay = livePay && livePay.sourceType === "prepay_tail" ? livePay : null;
+      const poStage = po.status === "payment_pending" && tailPay ? "待付尾款" : statusLabel(po.status);
+      meta.textContent = ["采购单", poStage, po.companyCode + "/" + po.currency].join(" · ");
+      block.append(title, meta);
+      const poDetail = approvalDetail(po);
+      if (po.status !== "cancelled" && po.status !== "closed") {
+        poDetail.push("下单 " + userName(po.issuerId));
+        poDetail.push("供应商 " + vendorName(po.vendorId));
+        poDetail.push("验收人 " + userName(po.applicantId));
+        poDetail.push("D4 " + (po.disposition === "asset" ? "固定资产" : po.disposition === "expense" ? "费用/低值" : "未定"));
+        if (po.dispositionMode === "asset") poDetail.push("①-8a 已建资产卡");
+        if (po.dispositionMode === "expense") poDetail.push("①-8b 已费用化（不入库存）");
+        if (po.dispositionMode === "inventory") poDetail.push("①-8b 已低值入库（见台账）");
+        if (po.erpInboundRefs.length) poDetail.push("入库 " + po.erpInboundRefs.join(","));
+      }
+      for (const note of invoiceNotes(po.id)) poDetail.push(note);
+      if (tailPay) {
+        poDetail.push("①-P9 尾款 " + tailPay.docNo + " · 应付 " + tailPay.amount + " " + po.currency + " · " + payStageText(tailPay));
+        const tailCalc = tailCalcText(tailPay);
+        if (tailCalc) poDetail.push(tailCalc);
+      } else if (livePay) {
+        poDetail.push("①-11 付款 " + livePay.docNo + " · " + livePay.amount + " " + po.currency + " · " + payStageText(livePay));
+      }
+      appendPurchaseDetail(block, po, poDetail);
+      const actions = document.createElement("div");
+      actions.className = "row";
+      if ((po.status === "awaiting_receipt" || po.status === "partially_received") && me && me.id === po.applicantId) {
+        const result = document.createElement("select");
+        result.dataset.field = "receive-result";
+        result.dataset.id = po.id;
+        result.innerHTML = "<option value='accepted'>验收合格</option><option value='concession'>让步接收</option><option value='rejected'>验收不合格</option>";
+        const note = document.createElement("input");
+        note.placeholder = "验收备注（不合格必填）";
+        note.dataset.field = "receive-note";
+        note.dataset.id = po.id;
+        actions.append(result, note, button("提交验收", "receive", po.id));
+        const source = workspace.prs.find((row) => row.id === po.prId);
+        if (source && source.docType === "low_value") {
+          const batchResult = document.createElement("select");
+          batchResult.dataset.field = "receive-batch-result";
+          batchResult.dataset.id = po.id;
+          batchResult.innerHTML = "<option value='accepted'>批量收货合格</option><option value='concession'>批量让步接收</option><option value='rejected'>批量验收不合格</option>";
+          const batchNote = document.createElement("input");
+          batchNote.placeholder = "批量收货备注（不合格必填）";
+          batchNote.dataset.field = "receive-batch-note";
+          batchNote.dataset.id = po.id;
+          actions.append(batchResult, batchNote, button("低值批量收货", "receive-batch", po.id));
+        }
+      }
+      if ((po.status === "awaiting_receipt" || po.status === "awaiting_prepay") && hasRole("admin")) {
+        actions.append(button("退回采购单", "po-return", po.id, "danger"));
+        actions.append(button("取消采购单", "po-cancel", po.id, "danger"));
+      }
+      if (po.status === "fully_received" && po.dispositionDone && !liveFormalInvoice(po.id) && hasRole("admin")) {
+        actions.append(button("撤销去向", "po-undo-disposition", po.id, "ghost"));
+      }
+      if (po.status === "paid" && hasRole("admin")) {
+        actions.append(button("关闭并释放预算", "po-close", po.id));
+      }
+      if (po.status === "fully_received" && !po.dispositionDone && po.disposition === "expense" && canManageWarehouse()) {
+        const choice = document.createElement("div");
+        choice.className = "disposition-choice";
+        const legend = document.createElement("div");
+        legend.className = "choice-title";
+        legend.textContent = "①-8b 处理选项（二选一）";
+        const options = document.createElement("div");
+        options.className = "disposition-options";
+        const radios = [];
+        for (const option of [
+          { value: "expense", title: "费用化", desc: "直接进当期费用，不入库存、不跟踪实物" },
+          { value: "inventory", title: "低值入库", desc: "进低值易耗品台账，领用时摊销，管实物" },
+        ]) {
+          const label = document.createElement("label");
+          label.className = "disposition-option";
+          const radio = document.createElement("input");
+          radio.type = "radio";
+          radio.name = "disp-" + po.id;
+          radio.value = option.value;
+          radio.checked = option.value === "expense";
+          radio.dataset.field = "disp-" + po.id;
+          radio.dataset.id = po.id;
+          const copy = document.createElement("span");
+          const bold = document.createElement("b");
+          bold.textContent = option.title;
+          const small = document.createElement("small");
+          small.textContent = option.desc;
+          copy.append(bold, small);
+          label.append(radio, copy);
+          options.append(label);
+          radios.push(radio);
+        }
+        const warehouseLabel = document.createElement("label");
+        warehouseLabel.textContent = "入库仓库";
+        const warehouse = document.createElement("select");
+        warehouse.dataset.field = "inventory-warehouse";
+        warehouse.dataset.id = po.id;
+        const warehouses = (workspace.warehouses || [])
+          .slice()
+          .sort((left, right) => Number(right.companyCode === po.companyCode) - Number(left.companyCode === po.companyCode));
+        for (const row of warehouses) {
+          const option = document.createElement("option");
+          option.value = row.id;
+          option.textContent = row.name + " · " + row.location;
+          warehouse.append(option);
+        }
+        if (!warehouses.length) {
+          const option = document.createElement("option");
+          option.value = "";
+          option.textContent = "没有可用仓库";
+          warehouse.append(option);
+        }
+        warehouseLabel.append(warehouse);
+        const shelfLabel = document.createElement("label");
+        shelfLabel.textContent = "货架位（选填）";
+        const shelf = document.createElement("input");
+        shelf.placeholder = "如 A 架 2 层";
+        shelf.dataset.field = "inventory-shelf";
+        shelf.dataset.id = po.id;
+        shelfLabel.append(shelf);
+        const fields = document.createElement("div");
+        fields.className = "disposition-fields";
+        fields.append(warehouseLabel, shelfLabel, button("确认 ①-8b", "disposition", po.id));
+        const syncFields = () => {
+          const picked = radios.find((row) => row.checked);
+          const isInventory = picked && picked.value === "inventory";
+          warehouse.disabled = !isInventory;
+          shelf.disabled = !isInventory;
+        };
+        for (const radio of radios) radio.addEventListener("change", syncFields);
+        syncFields();
+        choice.append(legend, options, fields);
+        actions.append(choice);
+      }
+      if (po.status === "fully_received" && !po.dispositionDone && po.disposition === "asset" && hasRole("admin")) {
+        const sourcePr = (workspace.prs || []).find((row) => row.id === po.prId);
+        const line = po.lines[0] || {};
+        const makeField = (field, placeholder, value) => {
+          const el = document.createElement("input");
+          el.placeholder = placeholder;
+          el.value = value == null ? "" : String(value);
+          el.dataset.field = field;
+          el.dataset.id = po.id;
+          return el;
+        };
+        const assetNo = makeField("asset-no", "留空自动生成", "");
+        const name = makeField("asset-name", "如 笔记本", line.itemName);
+        const spec = makeField("asset-spec", "如 ThinkPad T14 / 14 寸 16G", line.spec);
+        const dept = makeField("asset-dept", "如 D-ADMIN", sourcePr ? sourcePr.deptId : "");
+        const purchaseDate = makeField("asset-purchase-date", "", new Date().toISOString().slice(0, 10));
+        purchaseDate.type = "date";
+        const location = makeField("location", "如 前台 / 三楼机房", "前台");
+        const custodian = document.createElement("select");
+        custodian.dataset.field = "custodian";
+        custodian.dataset.id = po.id;
+        for (const user of workspace.users) {
+          if (me && user.id === me.id) continue;
+          const option = document.createElement("option");
+          option.value = user.id;
+          option.textContent = user.displayName;
+          custodian.append(option);
+        }
+        if (po.applicantId) custodian.value = po.applicantId;
+        const form = document.createElement("div");
+        form.className = "asset-form";
+        const title = document.createElement("div");
+        title.className = "asset-form-title";
+        title.textContent = "①-8a 固定资产建卡：资产编号、资产名称、规格名称、保管部门、保管人、购入日期、存放位置";
+        form.append(
+          title,
+          labeled("资产编号", assetNo),
+          labeled("资产名称", name),
+          labeled("规格名称", spec),
+          labeled("保管部门", dept),
+          labeled("保管人（使用人）", custodian),
+          labeled("购入日期", purchaseDate),
+          labeled("存放位置", location),
+          button("固定资产建卡", "asset", po.id),
+        );
+        actions.append(form);
+      }
+      const formalInvoice = liveFormalInvoice(po.id);
+      const livePrepay = (workspace.prepays || []).find((row) => row.poId === po.id && row.status !== "rejected" && row.status !== "cancelled");
+      if (po.status === "awaiting_prepay" && hasRole("admin") && !livePrepay) {
+        const amount = document.createElement("input");
+        amount.placeholder = "要小于 " + po.amount;
+        amount.dataset.field = "prepay-amount";
+        amount.dataset.id = po.id;
+        const contract = document.createElement("input");
+        contract.placeholder = "如 HT-2026-001";
+        contract.dataset.field = "prepay-contract";
+        contract.dataset.id = po.id;
+        const proforma = document.createElement("input");
+        proforma.placeholder = "如 PF-2026-001";
+        proforma.dataset.field = "prepay-proforma";
+        proforma.dataset.id = po.id;
+        const form = document.createElement("div");
+        form.className = "prepay-form";
+        const title = document.createElement("div");
+        title.className = "asset-form-title";
+        title.textContent = "①-P1 提预付：合同号与形式发票号至少填一个，预付金额要小于采购单金额 "
+          + po.amount + " " + po.currency;
+        form.append(
+          title,
+          labeled("预付金额", amount),
+          labeled("合同号（与形式发票二选一）", contract),
+          labeled("形式发票号（与合同二选一）", proforma),
+          button("提预付", "prepay-create", po.id),
+        );
+        actions.append(form);
+      }
+      if (po.status === "fully_received" && po.dispositionDone && hasRole("finance") && !formalInvoice) {
+        if (po.paymentTerms === "prepay") {
+          const amount = document.createElement("input");
+          amount.placeholder = "正式发票金额";
+          amount.value = po.amount;
+          amount.dataset.field = "invoice-amount";
+          amount.dataset.id = po.id;
+          actions.append(amount);
+        }
+        actions.append(button("登记正式发票", "invoice", po.id));
+      }
+      if (po.status === "fully_received" && formalInvoice && hasRole("finance")) {
+        actions.append(button("三单匹配", "match", po.id));
+        actions.append(button("作废发票", "invoice-cancel", formalInvoice.id, "danger"));
+      }
+      if (po.status === "matched" && hasRole("finance")) {
+        actions.append(button("撤销匹配", "match-reset", po.id, "ghost"));
+      }
+      if (po.status === "matched" && hasRole("admin") && po.paymentTerms !== "prepay" && !livePrepay) {
+        actions.append(button("发起付款", "pay-request", po.id));
+      }
+      if (po.status === "matched" && hasRole("admin") && livePrepay && livePrepay.status === "settled_with_balance") {
+        actions.append(button("发起尾款", "pay-request", po.id));
+      }
+      if (po.status === "fully_received" || po.status === "matched") actions.prepend(threeWayPanel(po));
+      block.append(actions);
+    
+      return block;
+    }
+
+    /** ASSET 单据卡片：待办和单据区共用这一份，办完一起刷新。 */
+    function renderAssetDoc(card) {
+      const block = document.createElement("div");
+      block.className = "doc";
+      const title = document.createElement("strong");
+      title.textContent = card.assetNo + " · " + card.name + " · " + card.capitalizedAmount + " " + card.currency;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const assetBits = ["资产", statusLabel(card.status)];
+      if (card.spec) assetBits.push("规格 " + card.spec);
+      if (card.deptId) assetBits.push("保管部门 " + card.deptId);
+      assetBits.push("保管 " + userName(card.custodianId));
+      assetBits.push("存放 " + card.location);
+      if (card.purchaseDate) assetBits.push("购入 " + card.purchaseDate);
+      meta.textContent = assetBits.join(" · ");
+      const actions = document.createElement("div");
+      actions.className = "row";
+      if (card.status !== "retired" && hasRole("admin")) {
+        const location = document.createElement("input");
+        location.placeholder = "如 前台 / 三楼机房";
+        location.value = card.location;
+        location.dataset.field = "asset-location";
+        location.dataset.id = card.id;
+        const custodian = document.createElement("select");
+        custodian.dataset.field = "asset-custodian";
+        custodian.dataset.id = card.id;
+        for (const user of workspace.users) {
+          if (user.id === card.creatorId) continue;
+          const option = document.createElement("option");
+          option.value = user.id;
+          option.textContent = user.displayName;
+          custodian.append(option);
+        }
+        actions.classList.add("with-labels");
+        actions.append(
+          labeled("新存放位置", location),
+          labeled("新保管人", custodian),
+          button("调拨", "asset-transfer", card.id),
+          button("停用", "asset-retire", card.id, "danger"),
+        );
+      }
+      block.append(title, meta, actions);
+      appendDetail(block, ["建卡 " + userName(card.creatorId), card.companyCode]);
+    
+      return block;
+    }
+
+    /** INVT 单据卡片：待办和单据区共用这一份，办完一起刷新。 */
+    function renderInventoryDoc(item) {
+      const block = document.createElement("div");
+      block.className = "doc";
+      const title = document.createElement("strong");
+      title.textContent = item.docNo + " · " + item.itemName + " × " + item.qty + " · " + inventoryStatusLabel(item.status);
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = [
+        "低值台账",
+        item.spec || "无规格",
+        "单价 " + item.unitPrice + " " + item.currency,
+        "仓库 " + warehouseName(item.warehouseId) + (item.location ? " · 货架 " + item.location : ""),
+        "保管 " + userName(item.keeperId),
+        "已领用 " + item.issuedQty + "/" + item.qty,
+      ].join(" · ");
+      block.append(title, meta);
+      appendRejectReason(block, item);
+      if (item.issues && item.issues.length) {
+        const list = document.createElement("div");
+        list.className = "rfq-result";
+        const head = document.createElement("div");
+        head.className = "meta";
+        head.textContent = "领用记录";
+        list.append(head);
+        for (const issue of item.issues) {
+          const row = document.createElement("div");
+          row.className = "rfq-view";
+          const state = issue.returnedAt ? "已归还" : "领用中";
+          row.textContent = userName(issue.recipientId) + " · " + issue.qty + " 件 · "
+            + (issue.issuedAt || "").slice(0, 10) + " 领用 · " + state
+            + (issue.note ? " · " + issue.note : "");
+          list.append(row);
+        }
+        block.append(list);
+      }
+      const actions = document.createElement("div");
+      actions.className = "row";
+      const remaining = item.qty - item.issuedQty;
+      if (item.status !== "cancelled" && canManageWarehouse() && remaining > 0) {
+        const recipient = document.createElement("select");
+        recipient.dataset.field = "inventory-recipient";
+        recipient.dataset.id = item.id;
+        for (const user of workspace.users) {
+          if (user.status && user.status !== "active") continue;
+          const option = document.createElement("option");
+          option.value = user.id;
+          option.textContent = user.displayName;
+          recipient.append(option);
+        }
+        const qty = document.createElement("input");
+        qty.placeholder = "领用数量";
+        qty.value = "1";
+        qty.dataset.field = "inventory-qty";
+        qty.dataset.id = item.id;
+        const note = document.createElement("input");
+        note.placeholder = "领用备注，可空";
+        note.dataset.field = "inventory-note";
+        note.dataset.id = item.id;
+        actions.append(recipient, qty, note, button("领用", "inventory-issue", item.id));
+      }
+      if (item.status !== "cancelled" && canManageWarehouse() && item.issuedQty > 0) {
+        const reason = document.createElement("input");
+        reason.placeholder = "归还原因，可空";
+        reason.dataset.field = "inventory-return-reason";
+        reason.dataset.id = item.id;
+        actions.append(reason, button("全部归还", "inventory-return", item.id, "ghost"));
+      }
+      if (actions.childElementCount > 0) block.append(actions);
+    
+      return block;
+    }
+
+    /** PREPAY 单据卡片：待办和单据区共用这一份，办完一起刷新。 */
+    function renderPrepayDoc(prepay) {
+      const block = document.createElement("div");
+      block.className = "doc";
+      const title = document.createElement("strong");
+      title.textContent = prepay.docNo + " · 预付 " + prepay.amount + " " + prepay.currency;
+      const settle = (workspace.settles || []).find((row) => row.prepayId === prepay.id && row.status !== "reset");
+      const refund = (workspace.refunds || []).find((row) => row.prepayId === prepay.id && row.status !== "rejected");
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = "预付 · " + statusLabel(prepay.status);
+      const actions = document.createElement("div");
+      actions.className = "row";
+      if ((prepay.status === "draft" || prepay.status === "rejected") && me && me.id === prepay.applicantId) {
+        actions.append(button("编辑", "edit", prepay.id, "ghost", "PREPAY"));
+        actions.append(button(prepay.status === "rejected" ? "重新提交" : "提交预付", "prepay-submit", prepay.id));
+        actions.append(button("取消预付", "prepay-cancel", prepay.id, "ghost"));
+      }
+      if (prepay.status === "submitted" && hasRole("dept")) {
+        actions.append(button("部门通过", "prepay-dept", prepay.id));
+        actions.append(button("驳回", "prepay-dept-reject", prepay.id, "danger"));
+      }
+      if (prepay.status === "dept_approved" && prepay.financeGate === "required" && hasRole("finance")) {
+        actions.append(button("财务加签", "prepay-fin", prepay.id));
+        actions.append(button("财务驳回", "prepay-finance-reject", prepay.id, "danger"));
+      }
+      if (prepay.status === "finance_cosigned" && prepay.ceoGate === "required" && hasRole("ceo")) {
+        actions.append(button("总经理批准", "prepay-ceo", prepay.id));
+        actions.append(button("总经理驳回", "prepay-ceo-reject", prepay.id, "danger"));
+      }
+      const financeDone = prepay.financeGate === "skipped" || prepay.financeGate === "approved";
+      const ceoDone = prepay.ceoGate === "skipped" || prepay.ceoGate === "approved";
+      const readyPay = financeDone && ceoDone && ["dept_approved", "finance_cosigned", "ceo_approved"].indexOf(prepay.status) >= 0;
+      if (readyPay && hasRole("finance")) {
+        actions.append(button("批准预付", "prepay-pay-approve", prepay.id));
+        actions.append(button("退回预付", "prepay-payment-reject", prepay.id, "danger"));
+      }
+      if (prepay.status === "finance_payment_approved" && hasRole("cashier")) {
+        const bank = document.createElement("input");
+        bank.placeholder = "银行回单号";
+        bank.value = "PREPAY-BANK";
+        bank.dataset.field = "prepay-bank";
+        bank.dataset.id = prepay.id;
+        actions.append(bank, button("付预付款", "prepay-pay", prepay.id));
+        actions.append(button("出纳退回", "prepay-pay-reject", prepay.id, "danger"));
+      }
+      if (prepay.status === "paid" && hasRole("finance")) {
+        const voucher = document.createElement("input");
+        voucher.placeholder = "预付凭证号";
+        voucher.value = "PREPAY-VCH";
+        voucher.dataset.field = "prepay-voucher";
+        voucher.dataset.id = prepay.id;
+        actions.append(voucher, button("记预付账款", "prepay-accrue", prepay.id));
+      }
+      if (prepay.status === "awaiting_delivery" && hasRole("finance")) {
+        actions.append(button("撤销记账", "prepay-accrue-undo", prepay.id, "ghost"));
+      }
+      if (prepay.status === "awaiting_delivery" && hasRole("finance")) {
+        const linked = workspace.pos.find((row) => row.id === prepay.poId);
+        if (linked && linked.status === "matched") actions.append(button("核销预付", "prepay-settle", prepay.id));
+      }
+      if (
+        (prepay.status === "settling" || prepay.status === "settled_equal" || prepay.status === "settled_with_balance") &&
+        hasRole("finance")
+      ) {
+        actions.append(button("撤销核销", "prepay-settle-undo", prepay.id, "ghost"));
+      }
+      if (prepay.status === "settling" && settle && settle.dp2Result === "over" && !refund && hasRole("admin")) {
+        actions.append(button("申请退款", "prepay-refund", prepay.id));
+      }
+      if (prepay.status === "settling" && settle && settle.dp2Result === "over" && !refund && hasRole("finance")) {
+        const reason = document.createElement("input");
+        reason.placeholder = "挂账原因码";
+        reason.value = "SUSPENSE";
+        reason.dataset.field = "suspense-reason";
+        reason.dataset.id = prepay.id;
+        actions.append(reason, button("挂账", "prepay-suspense", prepay.id));
+      }
+      if (refund && refund.status === "requested" && hasRole("finance")) {
+        actions.append(button("批准退款", "prepay-refund-approve", prepay.id));
+        actions.append(button("退回退款", "prepay-refund-reject", prepay.id, "danger"));
+      }
+      if (refund && refund.status === "finance_approved" && refund.mode === "refund" && hasRole("cashier")) {
+        const bank = document.createElement("input");
+        bank.placeholder = "退款回单号";
+        bank.value = "REFUND-BANK";
+        bank.dataset.field = "refund-bank";
+        bank.dataset.id = prepay.id;
+        actions.append(bank, button("执行退款", "prepay-refund-exec", prepay.id));
+        actions.append(button("退回退款", "prepay-refund-exec-reject", prepay.id, "danger"));
+      }
+      if (refund && refund.status === "finance_approved" && refund.mode === "suspense" && hasRole("finance")) {
+        actions.append(button("确认挂账", "prepay-refund-exec", prepay.id));
+        actions.append(button("退回挂账", "prepay-refund-exec-reject", prepay.id, "danger"));
+      }
+      if (prepay.status === "awaiting_delivery" && hasRole("finance")) {
+        actions.append(button("运行超期清单", "overdue-scan", prepay.id));
+      }
+      if ((prepay.status === "overdue_flagged" || prepay.status === "chasing") && hasRole("admin")) {
+        const note = document.createElement("input");
+        note.placeholder = "跟催记录";
+        note.value = "供应商未回复";
+        note.dataset.field = "chase-note";
+        note.dataset.id = prepay.id;
+        const outcome = document.createElement("select");
+        outcome.dataset.field = "chase-outcome";
+        outcome.dataset.id = prepay.id;
+        outcome.innerHTML = "<option value='no_result'>无果</option><option value='promised'>承诺交期</option>";
+        const promised = document.createElement("input");
+        promised.placeholder = "承诺交期 YYYY-MM-DD";
+        promised.dataset.field = "chase-date";
+        promised.dataset.id = prepay.id;
+        actions.append(note, outcome, promised, button("跟催", "prepay-chase", prepay.id));
+      }
+      if (prepay.status === "chasing" && hasRole("admin")) {
+        actions.append(button("申请追索", "prepay-reclaim", prepay.id));
+      }
+      const reclaim = (workspace.reclaims || []).find((row) => row.prepayId === prepay.id && row.status !== "rejected");
+      if (reclaim && reclaim.status === "requested" && hasRole("cashier")) {
+        const bank = document.createElement("input");
+        bank.placeholder = "收款回单号";
+        bank.value = "RECLAIM-BANK";
+        bank.dataset.field = "reclaim-bank";
+        bank.dataset.id = prepay.id;
+        const voucher = document.createElement("input");
+        voucher.placeholder = "冲预付凭证号";
+        voucher.value = "RECLAIM-REV";
+        voucher.dataset.field = "reclaim-voucher";
+        voucher.dataset.id = prepay.id;
+        actions.append(bank, voucher, button("追索入账", "prepay-reclaim-exec", prepay.id));
+        const reason = document.createElement("input");
+        reason.placeholder = "纠纷原因码";
+        reason.value = "VENDOR_DENY";
+        reason.dataset.field = "reclaim-reason";
+        reason.dataset.id = prepay.id;
+        actions.append(reason, button("挂纠纷", "prepay-reclaim-dispute", prepay.id));
+        actions.append(button("退回追索", "prepay-reclaim-reject", prepay.id, "danger"));
+      }
+      block.append(title, meta);
+      appendRejectReason(block, prepay);
+      const prepayDetail = approvalDetail(prepay);
+      if (settle && prepay.status !== "cancelled" && prepay.status !== "rejected") {
+        prepayDetail.push("核对 " + statusLabel(settle.dp2Result));
+      }
+      if (refund && prepay.status !== "cancelled" && prepay.status !== "rejected") {
+        prepayDetail.push("溢付 " + (refund.mode === "refund" ? "退款" : "挂账") + " " + statusLabel(refund.status));
+      }
+      appendPrepayDetail(block, prepay, workspaceDoc("PO", prepay.poId), prepayDetail);
+      block.append(actions);
+    
+      return block;
+    }
+
+    /** PAY 单据卡片：待办和单据区共用这一份，办完一起刷新。 */
+    function renderPayDoc(pay) {
+      const block = document.createElement("div");
+      block.className = "doc";
+      const isTail = pay.sourceType === "prepay_tail";
+      const kindWord = isTail ? "尾款" : "付款";
+      const title = document.createElement("strong");
+      title.textContent = pay.docNo + " · " + kindWord + " " + pay.amount + " " + pay.currency;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = (isTail ? "尾款（预付核销后的应付余额）" : "付款") + " · " + payStageText(pay);
+      const actions = document.createElement("div");
+      actions.className = "row";
+      if (pay.status === "submitted" && me && me.id === pay.requestedBy) {
+        actions.append(button("撤回申请", "pay-withdraw", pay.id, "ghost"));
+      }
+      if (pay.status === "submitted" && hasRole("finance")) {
+        actions.append(button(isTail ? "批准尾款" : "批准付款", "pay-approve", pay.id));
+        actions.append(button("驳回", "pay-finance-reject", pay.id, "danger"));
+      }
+      if (pay.status === "finance_approved" && pay.ceoGate === "required" && hasRole("ceo")) {
+        actions.append(button(isTail ? "总经理批准尾款" : "总经理批准付款", "pay-ceo", pay.id));
+        actions.append(button("驳回", "pay-ceo-reject", pay.id, "danger"));
+      }
+      if ((pay.status === "ceo_approved" || (pay.status === "finance_approved" && pay.ceoGate === "skipped")) && hasRole("cashier")) {
+        const bank = document.createElement("input");
+        bank.placeholder = "银行回单号";
+        bank.value = "BANK-001";
+        bank.dataset.field = "bank";
+        bank.dataset.id = pay.id;
+        actions.append(bank, button(isTail ? "出纳付尾款" : "出纳付款", "pay", pay.id));
+        actions.append(button("出纳退回", "pay-cashier-reject", pay.id, "danger"));
+      }
+      block.append(title, meta);
+      appendRejectReason(block, pay);
+      appendPayDetail(block, pay, workspaceDoc("PO", pay.poId), [
+        isTail ? "①-P9 尾款（预付核销后余额，复用①-11 流程）" : "①-11 付款",
+        "记账人 " + userName(pay.voucherCreatorId),
+        pay.financeApproverId ? (isTail ? "财务批准尾款 " : "财务批准 ") + userName(pay.financeApproverId) : "",
+        pay.ceoApproverId ? (isTail ? "总经理批准尾款 " : "总经理批准 ") + userName(pay.ceoApproverId) : "",
+        pay.payerId ? (isTail ? "付尾款人 " : "付款人 ") + userName(pay.payerId) : "",
+      ]);
+      block.append(actions);
+    
+      return block;
+    }
+
+    /** PRE 单据卡片：待办和单据区共用这一份，办完一起刷新。 */
+    function renderPreDoc(pre) {
+      const block = document.createElement("div");
+      block.className = "doc";
+      const title = document.createElement("strong");
+      title.textContent = pre.docNo + " · 事前 " + pre.amount + " " + pre.currency + " · " + pre.purpose;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = "事前 · " + statusLabel(pre.status);
+      const actions = document.createElement("div");
+      actions.className = "row";
+      if ((pre.status === "draft" || pre.status === "rejected") && me && me.id === pre.applicantId) {
+        actions.append(button("编辑", "edit", pre.id, "ghost", "PRE"));
+        actions.append(button(pre.status === "rejected" ? "重新提交" : "提交事前", "pre-submit", pre.id));
+      }
+      if (pre.status === "submitted" && hasRole("dept")) {
+        actions.append(button("事前通过", "pre-dept", pre.id));
+        actions.append(button("驳回", "pre-dept-reject", pre.id, "danger"));
+      }
+      if ((pre.status === "draft" || pre.status === "submitted" || pre.status === "approved" || pre.status === "rejected") && me && me.id === pre.applicantId && !pre.consumedByExpenseId) {
+        actions.append(button("取消事前", "pre-cancel", pre.id, "ghost"));
+      }
+      if (pre.status === "approved" && me && me.id === pre.applicantId) {
+        const account = document.createElement("input");
+        account.placeholder = "员工收款账户";
+        account.value = "62220001";
+        account.dataset.field = "exp-account";
+        account.dataset.id = pre.id;
+        actions.append(account, button("提报销草稿", "exp-create", pre.id));
+      }
+      block.append(title, meta);
+      appendRejectReason(block, pre);
+      appendPurchaseDetail(block, pre, pre.consumedByExpenseId && pre.status !== "cancelled" ? ["关联报销 " + pre.consumedByExpenseId] : []);
+      if (pre.status === "approved" && me && me.id === pre.applicantId) mountExpCreate(block, pre);
+      block.append(actions);
+    
+      return block;
+    }
+
+    /** EXP 单据卡片：待办和单据区共用这一份，办完一起刷新。 */
+    function renderExpenseDoc(expense) {
+      const block = document.createElement("div");
+      block.className = "doc";
+      const title = document.createElement("strong");
+      title.textContent = expense.docNo + " · 报销 " + expense.amount + " " + expense.currency;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const expenseBits = ["报销", statusLabel(expense.status)];
+      if (expense.status !== "cancelled" && expense.status !== "rejected" && (expense.invoiceNos || []).length) {
+        expenseBits.push("发票 " + expense.invoiceNos.join(","));
+      }
+      meta.textContent = expenseBits.join(" · ");
+      const actions = document.createElement("div");
+      actions.className = "row";
+      if ((expense.status === "draft" || expense.status === "rejected") && me && me.id === expense.applicantId) {
+        actions.append(button("编辑", "edit", expense.id, "ghost", "EXP"));
+        actions.append(button(expense.status === "rejected" ? "重新提交" : "提交报销", "exp-submit", expense.id));
+      }
+      if ((expense.status === "draft" || expense.status === "submitted" || expense.status === "rejected") && me && me.id === expense.applicantId) {
+        actions.append(button("取消报销", "exp-cancel", expense.id, "ghost"));
+      }
+      if (expense.status === "submitted" && hasRole("dept")) {
+        actions.append(button("部门通过", "exp-dept", expense.id));
+        actions.append(button("驳回", "exp-dept-reject", expense.id, "danger"));
+      }
+      if (expense.status === "dept_approved" && hasRole("finance")) {
+        actions.append(button("审票", "exp-ticket", expense.id));
+        actions.append(button("审票退回", "exp-ticket-reject", expense.id, "danger"));
+      }
+      if (expense.status === "ticket_checked" && expense.financeGate === "required" && hasRole("finance")) {
+        actions.append(button("超额加签", "exp-cosign", expense.id));
+        actions.append(button("加签退回", "exp-cosign-reject", expense.id, "danger"));
+      }
+      if (expense.status === "finance_cosigned" && expense.ceoGate === "required" && hasRole("ceo")) {
+        actions.append(button("总经理加签", "exp-ceo", expense.id));
+        actions.append(button("驳回", "exp-ceo-reject", expense.id, "danger"));
+      }
+      if (expense.status === "payment_approved" && hasRole("cashier")) {
+        const bank = document.createElement("input");
+        bank.placeholder = "银行回单号";
+        bank.value = "EXP-BANK";
+        bank.dataset.field = "exp-bank";
+        bank.dataset.id = expense.id;
+        actions.append(bank, button("打款给员工", "exp-pay", expense.id));
+        actions.append(button("出纳退回", "exp-pay-reject", expense.id, "danger"));
+      }
+      block.append(title, meta);
+      appendRejectReason(block, expense);
+      const expenseDetail = approvalDetail(expense);
+      if (expense.status !== "cancelled" && expense.status !== "rejected") {
+        expenseDetail.unshift("事前 " + expense.preApprovalId);
+      }
+      appendExpenseDetail(block, expense, expenseDetail);
+      block.append(actions);
+    
+      return block;
+    }
+
     function renderDocs() {
       renderTodos();
       docsEl.innerHTML = "";
@@ -1645,1051 +2701,57 @@
         if (overdueReport) wrap.append(renderOverduePanel(overdueReport));
       }
       for (const pr of workspace.prs || []) {
-        if (docListedInTodos(todos, pr.id) && !todoNeedsDoc(todos, pr.id)) {
+        if (docListedInTodos(todos, pr.id)) {
           const compact = renderCompactDoc("PR", pr);
           appendPurchaseDetail(compact, pr);
           mountDoc("PR", pr.status, compact, pr.id);
           continue;
         }
-        const block = document.createElement("div");
-        block.className = "doc";
-        const title = document.createElement("strong");
-        title.textContent = pr.docNo + " · " + pr.purpose + " · " + pr.amount + " " + pr.currency;
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        meta.textContent = [
-          "请购",
-          statusLabel(pr.status),
-          pr.companyCode + "/" + pr.currency,
-          pr.docType === "low_value" ? "低值易耗" : "标准",
-        ].join(" · ");
-        const actions = document.createElement("div");
-        actions.className = "row";
-        const quote = quoteOf(pr.id);
-        const quotedVendor = quote
-          ? ((quote.quotes || []).find((item) => item.selected) || {}).vendorName || ""
-          : "";
-        if ((pr.status === "draft" || pr.status === "rejected") && me && me.id === pr.applicantId) {
-          actions.append(button("编辑", "edit", pr.id, "ghost", "PR"));
-          actions.append(button(pr.status === "rejected" ? "重新提交" : "提交", "submit", pr.id));
-        }
-        if (["draft", "submitted", "dept_approved", "finance_approved", "ceo_approved", "sourcing", "ready_for_po", "rejected"].includes(pr.status) && me && me.id === pr.applicantId) {
-          actions.append(button("取消请购", "pr-cancel", pr.id, "danger"));
-        }
-        if (pr.status === "submitted" && hasRole("dept")) {
-          actions.append(button("部门通过", "dept-approve", pr.id));
-          actions.append(button("驳回", "dept-reject", pr.id, "danger"));
-        }
-        if (pr.status === "dept_approved" && pr.financeGate === "required" && hasRole("finance")) {
-          actions.append(button("财务加签", "finance-approve", pr.id));
-          actions.append(button("财务驳回", "finance-reject", pr.id, "danger"));
-        }
-        if (pr.status === "finance_approved" && pr.ceoGate === "required" && hasRole("ceo")) {
-          actions.append(button("总经理批准", "ceo-approve", pr.id));
-          actions.append(button("总经理驳回", "ceo-reject", pr.id, "danger"));
-        }
-        if (pr.status === "sourcing" && hasRole("admin") && pr.rfqRequired) {
-          const priced = (price, factor) => {
-            const value = Number(price);
-            if (!Number.isFinite(value) || value <= 0) return "";
-            return (value * factor).toFixed(2);
-          };
-          const totalQty = pr.lines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
-          const seedNames = ["供应商甲", "供应商乙", "供应商丙", "供应商丁", "供应商戊", "供应商己", "供应商庚", "供应商辛", "供应商壬", "供应商癸"];
-          const seedFactors = [1.03, 1, 1.06, 1.02, 1.08, 1.05, 1.04, 1.07, 1.01, 1.09];
-          const seedDays = ["7", "5", "9", "6", "8", "10", "4", "11", "6", "12"];
-          const makeVendor = (index) => {
-            const factor = seedFactors[index] || 1;
-            return {
-              name: seedNames[index] || "供应商" + (index + 1),
-              days: seedDays[index] || "7",
-              qty: pr.lines.map((line) => String(line.qty)),
-              price: pr.lines.map((line) => priced(line.estUnitPrice, factor)),
-            };
-          };
-          const draft = { vendors: [0, 1, 2].map((index) => makeVendor(index)), picked: 1, reason: "" };
-
-          const zone = document.createElement("div");
-          zone.className = "rfq-zone";
-
-          const addBtn = document.createElement("button");
-          addBtn.type = "button";
-          addBtn.className = "ghost rfq-add";
-          addBtn.textContent = "＋ 添加供应商";
-          addBtn.addEventListener("click", () => {
-            if (draft.vendors.length >= 10) {
-              notice("error", "最多登记 10 家报价");
-              return;
-            }
-            draft.vendors.push(makeVendor(draft.vendors.length));
-            draw();
-          });
-
-          actions.append(zone, addBtn, button("登记比价", "rfq", pr.id));
-
-          function draw() {
-            zone.innerHTML = "";
-            const vendors = draft.vendors;
-            const count = vendors.length;
-            if (!(draft.picked >= 0 && draft.picked < count)) draft.picked = 0;
-
-            const panel = document.createElement("div");
-            panel.className = "rfq-matrix";
-            panel.style.setProperty("--rfq-n", String(count));
-
-            const head = document.createElement("div");
-            head.className = "rfq-matrix-head";
-            head.textContent = "①-5 登记供应商报价 · 数量按申请数量（合计 " + totalQty
-              + " 件），单价自填，小计自动算；不足 3 家要写明原因，在下方选定 1 家后下采购单。";
-            panel.append(head);
-
-            const corner = document.createElement("div");
-            corner.className = "rfq-colhead rfq-corner";
-            panel.append(corner);
-
-            const colHeads = vendors.map((vendor, index) => {
-              const cell = document.createElement("div");
-              cell.className = "rfq-colhead";
-              const label = document.createElement("span");
-              label.textContent = "第 " + (index + 1) + " 家";
-              cell.append(label);
-              if (count > 1) {
-                const del = document.createElement("button");
-                del.type = "button";
-                del.className = "rfq-del";
-                del.textContent = "移除";
-                del.title = "移除这一家报价";
-                del.addEventListener("click", () => {
-                  vendors.splice(index, 1);
-                  if (draft.picked >= vendors.length) draft.picked = 0;
-                  draw();
-                });
-                cell.append(del);
-              }
-              panel.append(cell);
-              return cell;
-            });
-
-            const nameLabel = document.createElement("div");
-            nameLabel.className = "rfq-rowlabel";
-            nameLabel.textContent = "供应商名称";
-            panel.append(nameLabel);
-            vendors.forEach((vendor, index) => {
-              const el = fieldInput("rfq-name-" + index, pr.id, "如 供应商甲", vendor.name);
-              el.addEventListener("input", () => { vendor.name = el.value; });
-              panel.append(el);
-            });
-
-            const daysLabel = document.createElement("div");
-            daysLabel.className = "rfq-rowlabel";
-            daysLabel.textContent = "交期（天）";
-            panel.append(daysLabel);
-            vendors.forEach((vendor, index) => {
-              const el = fieldInput("rfq-days-" + index, pr.id, "如 7", vendor.days);
-              el.className = "rfq-days";
-              el.addEventListener("input", () => { vendor.days = el.value; });
-              panel.append(el);
-            });
-
-            const divider = document.createElement("div");
-            divider.className = "rfq-divider";
-            panel.append(divider);
-
-            const section = document.createElement("div");
-            section.className = "rfq-section";
-            section.textContent = "报价明细 · 品名 / 报价数量 / 单价 / 小计（金额自动算）";
-            panel.append(section);
-
-            const cells = vendors.map(() => []);
-            pr.lines.forEach((prLine, lineIndex) => {
-              const label = document.createElement("div");
-              label.className = "rfq-itemlabel";
-              const itemName = document.createElement("span");
-              itemName.textContent = prLine.itemName;
-              const requested = document.createElement("small");
-              requested.textContent = "申请 " + prLine.qty + " 件";
-              label.append(itemName, requested);
-              panel.append(label);
-              vendors.forEach((vendor, index) => {
-                const cell = document.createElement("div");
-                cell.className = "rfq-cell";
-                const qty = fieldInput("rfq-qty-" + index + "-" + lineIndex, pr.id, "数量", vendor.qty[lineIndex]);
-                qty.className = "rfq-qty";
-                qty.addEventListener("input", () => {
-                  vendor.qty[lineIndex] = qty.value;
-                  syncVendor(index);
-                });
-                const op = document.createElement("span");
-                op.className = "rfq-op";
-                op.textContent = "×";
-                const price = fieldInput("rfq-price-" + index + "-" + lineIndex, pr.id, "单价", vendor.price[lineIndex]);
-                price.className = "rfq-price";
-                price.addEventListener("input", () => {
-                  vendor.price[lineIndex] = price.value;
-                  syncVendor(index);
-                });
-                const sub = document.createElement("span");
-                sub.className = "rfq-sub empty";
-                sub.textContent = "小计 —";
-                cell.append(qty, op, price, sub);
-                panel.append(cell);
-                cells[index].push({ qty, price, sub });
-              });
-            });
-
-            const totalCells = vendors.map(() => null);
-            if (pr.lines.length > 1) {
-              const divider2 = document.createElement("div");
-              divider2.className = "rfq-divider";
-              panel.append(divider2);
-              const totalLabel = document.createElement("div");
-              totalLabel.className = "rfq-rowlabel";
-              totalLabel.textContent = "合计";
-              panel.append(totalLabel);
-              vendors.forEach((vendor, index) => {
-                const cell = document.createElement("div");
-                cell.className = "rfq-total empty";
-                cell.textContent = "—";
-                panel.append(cell);
-                totalCells[index] = cell;
-              });
-            }
-            zone.append(panel);
-            if (panel.scrollWidth > panel.clientWidth + 2) {
-              const hint = document.createElement("div");
-              hint.className = "rfq-scroll-hint";
-              hint.textContent = "已登记 " + count + " 家，表格可左右滑动查看全部";
-              panel.after(hint);
-            }
-
-            if (count < 3) {
-              const reasonBox = document.createElement("div");
-              reasonBox.className = "rfq-reason";
-              const reasonLabel = document.createElement("label");
-              reasonLabel.textContent = "只有 " + count + " 家可采购的原因（少于 3 家必填，会写进比价结果）";
-              const reason = document.createElement("input");
-              reason.placeholder = "如：唯一供应商 / 客户指定品牌 / 市场上只有这两家";
-              reason.value = draft.reason;
-              reason.maxLength = 200;
-              reason.dataset.field = "rfq-short-reason";
-              reason.dataset.id = pr.id;
-              reason.addEventListener("input", () => { draft.reason = reason.value; });
-              reasonBox.append(reasonLabel, reason);
-              zone.append(reasonBox);
-            }
-
-            const pickBar = document.createElement("div");
-            pickBar.className = "rfq-pickbar";
-            const pickHead = document.createElement("div");
-            pickHead.className = "rfq-pickbar-head";
-            const pickTitle = document.createElement("strong");
-            pickTitle.textContent = "选定供应商（只能选 1 家）";
-            const pickHint = document.createElement("span");
-            pickHint.className = "meta";
-            pickHint.textContent = "采购单按选定这家的金额与单价生成";
-            pickHead.append(pickTitle, pickHint);
-            const picks = document.createElement("div");
-            picks.className = "rfq-picks";
-            const store = document.createElement("div");
-            store.hidden = true;
-            const pickRows = vendors.map((vendor, index) => {
-              const sel = document.createElement("select");
-              sel.dataset.field = "rfq-selected-" + index;
-              sel.dataset.id = pr.id;
-              sel.innerHTML = "<option value='0'>不选</option><option value='1'>选定这家</option>";
-              sel.value = index === draft.picked ? "1" : "0";
-              store.append(sel);
-
-              const btn = document.createElement("button");
-              btn.type = "button";
-              btn.className = "rfq-pick" + (index === draft.picked ? " picked" : "");
-              btn.setAttribute("aria-pressed", index === draft.picked ? "true" : "false");
-              const name = document.createElement("span");
-              name.className = "rfq-pick-name";
-              name.textContent = vendor.name || "第 " + (index + 1) + " 家";
-              const amount = document.createElement("span");
-              amount.className = "rfq-pick-amount";
-              amount.textContent = "待填";
-              const state = document.createElement("span");
-              state.className = "rfq-pick-state";
-              state.textContent = index === draft.picked ? "✓ 已选定" : "点击选定这家";
-              btn.append(name, amount, state);
-              btn.addEventListener("click", () => {
-                draft.picked = index;
-                draw();
-              });
-              picks.append(btn);
-              return { btn, name, amount, state, sel };
-            });
-            pickBar.append(pickHead, picks, store);
-            zone.append(pickBar);
-
-            colHeads.forEach((cell, index) => {
-              cell.classList.toggle("picked", index === draft.picked);
-            });
-
-            function syncVendor(index) {
-              let sum = 0;
-              let hasValue = false;
-              for (const row of cells[index]) {
-                const q = Number(row.qty.value);
-                const price = Number(row.price.value);
-                if (Number.isFinite(q) && q > 0 && Number.isFinite(price) && price > 0) {
-                  const amount = q * price;
-                  sum += amount;
-                  hasValue = true;
-                  row.sub.textContent = "小计 " + amount.toFixed(2);
-                  row.sub.classList.remove("empty");
-                } else {
-                  row.sub.textContent = "小计 —";
-                  row.sub.classList.add("empty");
-                }
-              }
-              if (totalCells[index]) {
-                totalCells[index].textContent = hasValue ? sum.toFixed(2) + " " + pr.currency : "—";
-                totalCells[index].classList.toggle("empty", !hasValue);
-              }
-              pickRows[index].amount.textContent = hasValue ? sum.toFixed(2) + " " + pr.currency : "待填";
-            }
-
-            vendors.forEach((vendor, index) => {
-              syncVendor(index);
-              const nameEl = zone.querySelector("[data-field='rfq-name-" + index + "'][data-id='" + pr.id + "']");
-              if (nameEl) {
-                nameEl.addEventListener("input", () => {
-                  pickRows[index].name.textContent = nameEl.value.trim() || "第 " + (index + 1) + " 家";
-                });
-              }
-            });
-          }
-
-          draw();
-        }
-        if (pr.status === "sourcing" && hasRole("admin") && pr.rfqRequired === false) {
-          const reason = document.createElement("input");
-          reason.placeholder = "免比价原因码";
-          reason.value = "BELOW_THRESHOLD";
-          reason.dataset.field = "reason";
-          reason.dataset.id = pr.id;
-          actions.append(reason, button("免比价", "waive", pr.id));
-        }
-        if ((pr.status === "sourcing" || pr.status === "ready_for_po") && hasRole("admin")) {
-          if (pr.status === "ready_for_po") actions.append(button("退回比价", "pr-return-sourcing", pr.id, "ghost"));
-          actions.append(button("退回申请人", "pr-return-applicant", pr.id, "danger"));
-        }
-        if (pr.status === "ready_for_po" && hasRole("admin")) {
-          const terms = document.createElement("select");
-          terms.dataset.field = "terms";
-          terms.dataset.id = pr.id;
-          terms.innerHTML = "<option value='after_delivery'>货到付款</option><option value='monthly'>月结</option><option value='prepay'>先款后货</option>";
-          if (quote) {
-            const picked = document.createElement("span");
-            picked.className = "meta";
-            picked.textContent = "供应商 " + (quotedVendor || "—") + "（取自比价选定）";
-            actions.append(terms, picked, button("下采购单", "issue", pr.id));
-          } else {
-            const vendor = document.createElement("input");
-            vendor.placeholder = "免比价时的供应商";
-            vendor.value = "行政供应商";
-            vendor.dataset.field = "vendor";
-            vendor.dataset.id = pr.id;
-            actions.append(terms, vendor, button("下采购单", "issue", pr.id));
-          }
-        }
-        block.append(title, meta);
-        appendRejectReason(block, pr);
-        appendPurchaseDetail(block, pr, approvalDetail(pr));
-        if (quote) {
-          const box = document.createElement("div");
-          box.className = "rfq-result";
-          const head = document.createElement("div");
-          head.className = "meta";
-          head.textContent = "①-5 比价结果 · " + quote.quotes.length + " 家 · 选定"
-            + (quotedVendor || "—") + " · 比价人 " + userName(quote.comparerId);
-          box.append(head);
-          if (quote.shortQuoteReason) {
-            const short = document.createElement("div");
-            short.className = "meta";
-            short.textContent = "不足 3 家原因：" + quote.shortQuoteReason;
-            box.append(short);
-          }
-          for (const item of quoteDetailLines(quote, pr.currency, pr)) {
-            const row = document.createElement("div");
-            row.className = item.picked ? "rfq-view picked" : "rfq-view";
-            row.textContent = (item.picked ? "✔ " : "") + item.text + (item.picked ? " · 选定" : "");
-            box.append(row);
-          }
-          block.append(box);
-        }
-        block.append(actions);
-        mountDoc("PR", pr.status, block, pr.id);
+        mountDoc("PR", pr.status, renderPrDoc(pr), pr.id);
       }
       for (const po of workspace.pos || []) {
-        const block = document.createElement("div");
-        block.className = "doc";
-        const title = document.createElement("strong");
-        title.textContent = po.docNo + " · " + statusLabel(po.paymentTerms) + " · " + po.amount + " " + po.currency;
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        const livePay = (workspace.payments || []).find(
-          (row) => row.poId === po.id && row.status !== "rejected" && row.status !== "paid",
-        );
-        const tailPay = livePay && livePay.sourceType === "prepay_tail" ? livePay : null;
-        const poStage = po.status === "payment_pending" && tailPay ? "待付尾款" : statusLabel(po.status);
-        meta.textContent = ["采购单", poStage, po.companyCode + "/" + po.currency].join(" · ");
-        block.append(title, meta);
-        const poDetail = approvalDetail(po);
-        if (po.status !== "cancelled" && po.status !== "closed") {
-          poDetail.push("下单 " + userName(po.issuerId));
-          poDetail.push("供应商 " + vendorName(po.vendorId));
-          poDetail.push("验收人 " + userName(po.applicantId));
-          poDetail.push("D4 " + (po.disposition === "asset" ? "固定资产" : po.disposition === "expense" ? "费用/低值" : "未定"));
-          if (po.dispositionMode === "asset") poDetail.push("①-8a 已建资产卡");
-          if (po.dispositionMode === "expense") poDetail.push("①-8b 已费用化（不入库存）");
-          if (po.dispositionMode === "inventory") poDetail.push("①-8b 已低值入库（见台账）");
-          if (po.erpInboundRefs.length) poDetail.push("入库 " + po.erpInboundRefs.join(","));
-        }
-        for (const note of invoiceNotes(po.id)) poDetail.push(note);
-        if (tailPay) {
-          poDetail.push("①-P9 尾款 " + tailPay.docNo + " · 应付 " + tailPay.amount + " " + po.currency + " · " + payStageText(tailPay));
-          const tailCalc = tailCalcText(tailPay);
-          if (tailCalc) poDetail.push(tailCalc);
-        } else if (livePay) {
-          poDetail.push("①-11 付款 " + livePay.docNo + " · " + livePay.amount + " " + po.currency + " · " + payStageText(livePay));
-        }
-        appendPurchaseDetail(block, po, poDetail);
-        const actions = document.createElement("div");
-        actions.className = "row";
-        if ((po.status === "awaiting_receipt" || po.status === "partially_received") && me && me.id === po.applicantId) {
-          const result = document.createElement("select");
-          result.dataset.field = "receive-result";
-          result.dataset.id = po.id;
-          result.innerHTML = "<option value='accepted'>验收合格</option><option value='concession'>让步接收</option><option value='rejected'>验收不合格</option>";
-          const note = document.createElement("input");
-          note.placeholder = "验收备注（不合格必填）";
-          note.dataset.field = "receive-note";
-          note.dataset.id = po.id;
-          actions.append(result, note, button("提交验收", "receive", po.id));
-          const source = workspace.prs.find((row) => row.id === po.prId);
-          if (source && source.docType === "low_value") {
-            const batchResult = document.createElement("select");
-            batchResult.dataset.field = "receive-batch-result";
-            batchResult.dataset.id = po.id;
-            batchResult.innerHTML = "<option value='accepted'>批量收货合格</option><option value='concession'>批量让步接收</option><option value='rejected'>批量验收不合格</option>";
-            const batchNote = document.createElement("input");
-            batchNote.placeholder = "批量收货备注（不合格必填）";
-            batchNote.dataset.field = "receive-batch-note";
-            batchNote.dataset.id = po.id;
-            actions.append(batchResult, batchNote, button("低值批量收货", "receive-batch", po.id));
-          }
-        }
-        if ((po.status === "awaiting_receipt" || po.status === "awaiting_prepay") && hasRole("admin")) {
-          actions.append(button("退回采购单", "po-return", po.id, "danger"));
-          actions.append(button("取消采购单", "po-cancel", po.id, "danger"));
-        }
-        if (po.status === "fully_received" && po.dispositionDone && !liveFormalInvoice(po.id) && hasRole("admin")) {
-          actions.append(button("撤销去向", "po-undo-disposition", po.id, "ghost"));
-        }
-        if (po.status === "paid" && hasRole("admin")) {
-          actions.append(button("关闭并释放预算", "po-close", po.id));
-        }
-        if (po.status === "fully_received" && !po.dispositionDone && po.disposition === "expense" && canManageWarehouse()) {
-          const choice = document.createElement("div");
-          choice.className = "disposition-choice";
-          const legend = document.createElement("div");
-          legend.className = "choice-title";
-          legend.textContent = "①-8b 处理选项（二选一）";
-          const options = document.createElement("div");
-          options.className = "disposition-options";
-          const radios = [];
-          for (const option of [
-            { value: "expense", title: "费用化", desc: "直接进当期费用，不入库存、不跟踪实物" },
-            { value: "inventory", title: "低值入库", desc: "进低值易耗品台账，领用时摊销，管实物" },
-          ]) {
-            const label = document.createElement("label");
-            label.className = "disposition-option";
-            const radio = document.createElement("input");
-            radio.type = "radio";
-            radio.name = "disp-" + po.id;
-            radio.value = option.value;
-            radio.checked = option.value === "expense";
-            radio.dataset.field = "disp-" + po.id;
-            radio.dataset.id = po.id;
-            const copy = document.createElement("span");
-            const bold = document.createElement("b");
-            bold.textContent = option.title;
-            const small = document.createElement("small");
-            small.textContent = option.desc;
-            copy.append(bold, small);
-            label.append(radio, copy);
-            options.append(label);
-            radios.push(radio);
-          }
-          const warehouseLabel = document.createElement("label");
-          warehouseLabel.textContent = "入库仓库";
-          const warehouse = document.createElement("select");
-          warehouse.dataset.field = "inventory-warehouse";
-          warehouse.dataset.id = po.id;
-          const warehouses = (workspace.warehouses || [])
-            .slice()
-            .sort((left, right) => Number(right.companyCode === po.companyCode) - Number(left.companyCode === po.companyCode));
-          for (const row of warehouses) {
-            const option = document.createElement("option");
-            option.value = row.id;
-            option.textContent = row.name + " · " + row.location;
-            warehouse.append(option);
-          }
-          if (!warehouses.length) {
-            const option = document.createElement("option");
-            option.value = "";
-            option.textContent = "没有可用仓库";
-            warehouse.append(option);
-          }
-          warehouseLabel.append(warehouse);
-          const shelfLabel = document.createElement("label");
-          shelfLabel.textContent = "货架位（选填）";
-          const shelf = document.createElement("input");
-          shelf.placeholder = "如 A 架 2 层";
-          shelf.dataset.field = "inventory-shelf";
-          shelf.dataset.id = po.id;
-          shelfLabel.append(shelf);
-          const fields = document.createElement("div");
-          fields.className = "disposition-fields";
-          fields.append(warehouseLabel, shelfLabel, button("确认 ①-8b", "disposition", po.id));
-          const syncFields = () => {
-            const picked = radios.find((row) => row.checked);
-            const isInventory = picked && picked.value === "inventory";
-            warehouse.disabled = !isInventory;
-            shelf.disabled = !isInventory;
-          };
-          for (const radio of radios) radio.addEventListener("change", syncFields);
-          syncFields();
-          choice.append(legend, options, fields);
-          actions.append(choice);
-        }
-        if (po.status === "fully_received" && !po.dispositionDone && po.disposition === "asset" && hasRole("admin")) {
-          const sourcePr = (workspace.prs || []).find((row) => row.id === po.prId);
-          const line = po.lines[0] || {};
-          const makeField = (field, placeholder, value) => {
-            const el = document.createElement("input");
-            el.placeholder = placeholder;
-            el.value = value == null ? "" : String(value);
-            el.dataset.field = field;
-            el.dataset.id = po.id;
-            return el;
-          };
-          const assetNo = makeField("asset-no", "留空自动生成", "");
-          const name = makeField("asset-name", "如 笔记本", line.itemName);
-          const spec = makeField("asset-spec", "如 ThinkPad T14 / 14 寸 16G", line.spec);
-          const dept = makeField("asset-dept", "如 D-ADMIN", sourcePr ? sourcePr.deptId : "");
-          const purchaseDate = makeField("asset-purchase-date", "", new Date().toISOString().slice(0, 10));
-          purchaseDate.type = "date";
-          const location = makeField("location", "如 前台 / 三楼机房", "前台");
-          const custodian = document.createElement("select");
-          custodian.dataset.field = "custodian";
-          custodian.dataset.id = po.id;
-          for (const user of workspace.users) {
-            if (me && user.id === me.id) continue;
-            const option = document.createElement("option");
-            option.value = user.id;
-            option.textContent = user.displayName;
-            custodian.append(option);
-          }
-          if (po.applicantId) custodian.value = po.applicantId;
-          const form = document.createElement("div");
-          form.className = "asset-form";
-          const title = document.createElement("div");
-          title.className = "asset-form-title";
-          title.textContent = "①-8a 固定资产建卡：资产编号、资产名称、规格名称、保管部门、保管人、购入日期、存放位置";
-          form.append(
-            title,
-            labeled("资产编号", assetNo),
-            labeled("资产名称", name),
-            labeled("规格名称", spec),
-            labeled("保管部门", dept),
-            labeled("保管人（使用人）", custodian),
-            labeled("购入日期", purchaseDate),
-            labeled("存放位置", location),
-            button("固定资产建卡", "asset", po.id),
-          );
-          actions.append(form);
-        }
-        const formalInvoice = liveFormalInvoice(po.id);
-        const livePrepay = (workspace.prepays || []).find((row) => row.poId === po.id && row.status !== "rejected" && row.status !== "cancelled");
-        if (po.status === "awaiting_prepay" && hasRole("admin") && !livePrepay) {
-          const amount = document.createElement("input");
-          amount.placeholder = "要小于 " + po.amount;
-          amount.dataset.field = "prepay-amount";
-          amount.dataset.id = po.id;
-          const contract = document.createElement("input");
-          contract.placeholder = "如 HT-2026-001";
-          contract.dataset.field = "prepay-contract";
-          contract.dataset.id = po.id;
-          const proforma = document.createElement("input");
-          proforma.placeholder = "如 PF-2026-001";
-          proforma.dataset.field = "prepay-proforma";
-          proforma.dataset.id = po.id;
-          const form = document.createElement("div");
-          form.className = "prepay-form";
-          const title = document.createElement("div");
-          title.className = "asset-form-title";
-          title.textContent = "①-P1 提预付：合同号与形式发票号至少填一个，预付金额要小于采购单金额 "
-            + po.amount + " " + po.currency;
-          form.append(
-            title,
-            labeled("预付金额", amount),
-            labeled("合同号（与形式发票二选一）", contract),
-            labeled("形式发票号（与合同二选一）", proforma),
-            button("提预付", "prepay-create", po.id),
-          );
-          actions.append(form);
-        }
-        if (po.status === "fully_received" && po.dispositionDone && hasRole("finance") && !formalInvoice) {
-          if (po.paymentTerms === "prepay") {
-            const amount = document.createElement("input");
-            amount.placeholder = "正式发票金额";
-            amount.value = po.amount;
-            amount.dataset.field = "invoice-amount";
-            amount.dataset.id = po.id;
-            actions.append(amount);
-          }
-          actions.append(button("登记正式发票", "invoice", po.id));
-        }
-        if (po.status === "fully_received" && formalInvoice && hasRole("finance")) {
-          actions.append(button("三单匹配", "match", po.id));
-          actions.append(button("作废发票", "invoice-cancel", formalInvoice.id, "danger"));
-        }
-        if (po.status === "matched" && hasRole("finance")) {
-          actions.append(button("撤销匹配", "match-reset", po.id, "ghost"));
-        }
-        if (po.status === "matched" && hasRole("admin") && po.paymentTerms !== "prepay" && !livePrepay) {
-          actions.append(button("发起付款", "pay-request", po.id));
-        }
-        if (po.status === "matched" && hasRole("admin") && livePrepay && livePrepay.status === "settled_with_balance") {
-          actions.append(button("发起尾款", "pay-request", po.id));
-        }
-        if (po.status === "fully_received" || po.status === "matched") actions.prepend(threeWayPanel(po));
-        block.append(actions);
-        mountDoc("PO", po.status, block, po.id);
+        
+        mountDoc("PO", po.status, renderPoDoc(po), po.id);
       }
       for (const card of workspace.assets || []) {
-        const block = document.createElement("div");
-        block.className = "doc";
-        const title = document.createElement("strong");
-        title.textContent = card.assetNo + " · " + card.name + " · " + card.capitalizedAmount + " " + card.currency;
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        const assetBits = ["资产", statusLabel(card.status)];
-        if (card.spec) assetBits.push("规格 " + card.spec);
-        if (card.deptId) assetBits.push("保管部门 " + card.deptId);
-        assetBits.push("保管 " + userName(card.custodianId));
-        assetBits.push("存放 " + card.location);
-        if (card.purchaseDate) assetBits.push("购入 " + card.purchaseDate);
-        meta.textContent = assetBits.join(" · ");
-        const actions = document.createElement("div");
-        actions.className = "row";
-        if (card.status !== "retired" && hasRole("admin")) {
-          const location = document.createElement("input");
-          location.placeholder = "如 前台 / 三楼机房";
-          location.value = card.location;
-          location.dataset.field = "asset-location";
-          location.dataset.id = card.id;
-          const custodian = document.createElement("select");
-          custodian.dataset.field = "asset-custodian";
-          custodian.dataset.id = card.id;
-          for (const user of workspace.users) {
-            if (user.id === card.creatorId) continue;
-            const option = document.createElement("option");
-            option.value = user.id;
-            option.textContent = user.displayName;
-            custodian.append(option);
-          }
-          actions.classList.add("with-labels");
-          actions.append(
-            labeled("新存放位置", location),
-            labeled("新保管人", custodian),
-            button("调拨", "asset-transfer", card.id),
-            button("停用", "asset-retire", card.id, "danger"),
-          );
-        }
-        block.append(title, meta, actions);
-        appendDetail(block, ["建卡 " + userName(card.creatorId), card.companyCode]);
-        mountDoc("ASSET", card.status, block, card.id);
+        
+        mountDoc("ASSET", card.status, renderAssetDoc(card), card.id);
       }
       const inventoryRows = workspace.inventory || [];
       for (const item of inventoryRows) {
-        const block = document.createElement("div");
-        block.className = "doc";
-        const title = document.createElement("strong");
-        title.textContent = item.docNo + " · " + item.itemName + " × " + item.qty + " · " + inventoryStatusLabel(item.status);
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        meta.textContent = [
-          "低值台账",
-          item.spec || "无规格",
-          "单价 " + item.unitPrice + " " + item.currency,
-          "仓库 " + warehouseName(item.warehouseId) + (item.location ? " · 货架 " + item.location : ""),
-          "保管 " + userName(item.keeperId),
-          "已领用 " + item.issuedQty + "/" + item.qty,
-        ].join(" · ");
-        block.append(title, meta);
-        appendRejectReason(block, item);
-        if (item.issues && item.issues.length) {
-          const list = document.createElement("div");
-          list.className = "rfq-result";
-          const head = document.createElement("div");
-          head.className = "meta";
-          head.textContent = "领用记录";
-          list.append(head);
-          for (const issue of item.issues) {
-            const row = document.createElement("div");
-            row.className = "rfq-view";
-            const state = issue.returnedAt ? "已归还" : "领用中";
-            row.textContent = userName(issue.recipientId) + " · " + issue.qty + " 件 · "
-              + (issue.issuedAt || "").slice(0, 10) + " 领用 · " + state
-              + (issue.note ? " · " + issue.note : "");
-            list.append(row);
-          }
-          block.append(list);
-        }
-        const actions = document.createElement("div");
-        actions.className = "row";
-        const remaining = item.qty - item.issuedQty;
-        if (item.status !== "cancelled" && canManageWarehouse() && remaining > 0) {
-          const recipient = document.createElement("select");
-          recipient.dataset.field = "inventory-recipient";
-          recipient.dataset.id = item.id;
-          for (const user of workspace.users) {
-            if (user.status && user.status !== "active") continue;
-            const option = document.createElement("option");
-            option.value = user.id;
-            option.textContent = user.displayName;
-            recipient.append(option);
-          }
-          const qty = document.createElement("input");
-          qty.placeholder = "领用数量";
-          qty.value = "1";
-          qty.dataset.field = "inventory-qty";
-          qty.dataset.id = item.id;
-          const note = document.createElement("input");
-          note.placeholder = "领用备注，可空";
-          note.dataset.field = "inventory-note";
-          note.dataset.id = item.id;
-          actions.append(recipient, qty, note, button("领用", "inventory-issue", item.id));
-        }
-        if (item.status !== "cancelled" && canManageWarehouse() && item.issuedQty > 0) {
-          const reason = document.createElement("input");
-          reason.placeholder = "归还原因，可空";
-          reason.dataset.field = "inventory-return-reason";
-          reason.dataset.id = item.id;
-          actions.append(reason, button("全部归还", "inventory-return", item.id, "ghost"));
-        }
-        if (actions.childElementCount > 0) block.append(actions);
-        mountDoc("INVT", item.status, block, item.id);
+        
+        mountDoc("INVT", item.status, renderInventoryDoc(item), item.id);
       }
       for (const prepay of workspace.prepays || []) {
-        if (docListedInTodos(todos, prepay.id) && !todoNeedsDoc(todos, prepay.id)) {
+        if (docListedInTodos(todos, prepay.id)) {
           const compact = renderCompactDoc("PREPAY", prepay);
           appendPrepayDetail(compact, prepay, workspaceDoc("PO", prepay.poId));
           mountDoc("PREPAY", prepay.status, compact, prepay.id);
           continue;
         }
-        const block = document.createElement("div");
-        block.className = "doc";
-        const title = document.createElement("strong");
-        title.textContent = prepay.docNo + " · 预付 " + prepay.amount + " " + prepay.currency;
-        const settle = (workspace.settles || []).find((row) => row.prepayId === prepay.id && row.status !== "reset");
-        const refund = (workspace.refunds || []).find((row) => row.prepayId === prepay.id && row.status !== "rejected");
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        meta.textContent = "预付 · " + statusLabel(prepay.status);
-        const actions = document.createElement("div");
-        actions.className = "row";
-        if ((prepay.status === "draft" || prepay.status === "rejected") && me && me.id === prepay.applicantId) {
-          actions.append(button("编辑", "edit", prepay.id, "ghost", "PREPAY"));
-          actions.append(button(prepay.status === "rejected" ? "重新提交" : "提交预付", "prepay-submit", prepay.id));
-          actions.append(button("取消预付", "prepay-cancel", prepay.id, "ghost"));
-        }
-        if (prepay.status === "submitted" && hasRole("dept")) {
-          actions.append(button("部门通过", "prepay-dept", prepay.id));
-          actions.append(button("驳回", "prepay-dept-reject", prepay.id, "danger"));
-        }
-        if (prepay.status === "dept_approved" && prepay.financeGate === "required" && hasRole("finance")) {
-          actions.append(button("财务加签", "prepay-fin", prepay.id));
-          actions.append(button("财务驳回", "prepay-finance-reject", prepay.id, "danger"));
-        }
-        if (prepay.status === "finance_cosigned" && prepay.ceoGate === "required" && hasRole("ceo")) {
-          actions.append(button("总经理批准", "prepay-ceo", prepay.id));
-          actions.append(button("总经理驳回", "prepay-ceo-reject", prepay.id, "danger"));
-        }
-        const financeDone = prepay.financeGate === "skipped" || prepay.financeGate === "approved";
-        const ceoDone = prepay.ceoGate === "skipped" || prepay.ceoGate === "approved";
-        const readyPay = financeDone && ceoDone && ["dept_approved", "finance_cosigned", "ceo_approved"].indexOf(prepay.status) >= 0;
-        if (readyPay && hasRole("finance")) {
-          actions.append(button("批准预付", "prepay-pay-approve", prepay.id));
-          actions.append(button("退回预付", "prepay-payment-reject", prepay.id, "danger"));
-        }
-        if (prepay.status === "finance_payment_approved" && hasRole("cashier")) {
-          const bank = document.createElement("input");
-          bank.placeholder = "银行回单号";
-          bank.value = "PREPAY-BANK";
-          bank.dataset.field = "prepay-bank";
-          bank.dataset.id = prepay.id;
-          actions.append(bank, button("付预付款", "prepay-pay", prepay.id));
-          actions.append(button("出纳退回", "prepay-pay-reject", prepay.id, "danger"));
-        }
-        if (prepay.status === "paid" && hasRole("finance")) {
-          const voucher = document.createElement("input");
-          voucher.placeholder = "预付凭证号";
-          voucher.value = "PREPAY-VCH";
-          voucher.dataset.field = "prepay-voucher";
-          voucher.dataset.id = prepay.id;
-          actions.append(voucher, button("记预付账款", "prepay-accrue", prepay.id));
-        }
-        if (prepay.status === "awaiting_delivery" && hasRole("finance")) {
-          actions.append(button("撤销记账", "prepay-accrue-undo", prepay.id, "ghost"));
-        }
-        if (prepay.status === "awaiting_delivery" && hasRole("finance")) {
-          const linked = workspace.pos.find((row) => row.id === prepay.poId);
-          if (linked && linked.status === "matched") actions.append(button("核销预付", "prepay-settle", prepay.id));
-        }
-        if (
-          (prepay.status === "settling" || prepay.status === "settled_equal" || prepay.status === "settled_with_balance") &&
-          hasRole("finance")
-        ) {
-          actions.append(button("撤销核销", "prepay-settle-undo", prepay.id, "ghost"));
-        }
-        if (prepay.status === "settling" && settle && settle.dp2Result === "over" && !refund && hasRole("admin")) {
-          actions.append(button("申请退款", "prepay-refund", prepay.id));
-        }
-        if (prepay.status === "settling" && settle && settle.dp2Result === "over" && !refund && hasRole("finance")) {
-          const reason = document.createElement("input");
-          reason.placeholder = "挂账原因码";
-          reason.value = "SUSPENSE";
-          reason.dataset.field = "suspense-reason";
-          reason.dataset.id = prepay.id;
-          actions.append(reason, button("挂账", "prepay-suspense", prepay.id));
-        }
-        if (refund && refund.status === "requested" && hasRole("finance")) {
-          actions.append(button("批准退款", "prepay-refund-approve", prepay.id));
-          actions.append(button("退回退款", "prepay-refund-reject", prepay.id, "danger"));
-        }
-        if (refund && refund.status === "finance_approved" && refund.mode === "refund" && hasRole("cashier")) {
-          const bank = document.createElement("input");
-          bank.placeholder = "退款回单号";
-          bank.value = "REFUND-BANK";
-          bank.dataset.field = "refund-bank";
-          bank.dataset.id = prepay.id;
-          actions.append(bank, button("执行退款", "prepay-refund-exec", prepay.id));
-          actions.append(button("退回退款", "prepay-refund-exec-reject", prepay.id, "danger"));
-        }
-        if (refund && refund.status === "finance_approved" && refund.mode === "suspense" && hasRole("finance")) {
-          actions.append(button("确认挂账", "prepay-refund-exec", prepay.id));
-          actions.append(button("退回挂账", "prepay-refund-exec-reject", prepay.id, "danger"));
-        }
-        if (prepay.status === "awaiting_delivery" && hasRole("finance")) {
-          actions.append(button("运行超期清单", "overdue-scan", prepay.id));
-        }
-        if ((prepay.status === "overdue_flagged" || prepay.status === "chasing") && hasRole("admin")) {
-          const note = document.createElement("input");
-          note.placeholder = "跟催记录";
-          note.value = "供应商未回复";
-          note.dataset.field = "chase-note";
-          note.dataset.id = prepay.id;
-          const outcome = document.createElement("select");
-          outcome.dataset.field = "chase-outcome";
-          outcome.dataset.id = prepay.id;
-          outcome.innerHTML = "<option value='no_result'>无果</option><option value='promised'>承诺交期</option>";
-          const promised = document.createElement("input");
-          promised.placeholder = "承诺交期 YYYY-MM-DD";
-          promised.dataset.field = "chase-date";
-          promised.dataset.id = prepay.id;
-          actions.append(note, outcome, promised, button("跟催", "prepay-chase", prepay.id));
-        }
-        if (prepay.status === "chasing" && hasRole("admin")) {
-          actions.append(button("申请追索", "prepay-reclaim", prepay.id));
-        }
-        const reclaim = (workspace.reclaims || []).find((row) => row.prepayId === prepay.id && row.status !== "rejected");
-        if (reclaim && reclaim.status === "requested" && hasRole("cashier")) {
-          const bank = document.createElement("input");
-          bank.placeholder = "收款回单号";
-          bank.value = "RECLAIM-BANK";
-          bank.dataset.field = "reclaim-bank";
-          bank.dataset.id = prepay.id;
-          const voucher = document.createElement("input");
-          voucher.placeholder = "冲预付凭证号";
-          voucher.value = "RECLAIM-REV";
-          voucher.dataset.field = "reclaim-voucher";
-          voucher.dataset.id = prepay.id;
-          actions.append(bank, voucher, button("追索入账", "prepay-reclaim-exec", prepay.id));
-          const reason = document.createElement("input");
-          reason.placeholder = "纠纷原因码";
-          reason.value = "VENDOR_DENY";
-          reason.dataset.field = "reclaim-reason";
-          reason.dataset.id = prepay.id;
-          actions.append(reason, button("挂纠纷", "prepay-reclaim-dispute", prepay.id));
-          actions.append(button("退回追索", "prepay-reclaim-reject", prepay.id, "danger"));
-        }
-        block.append(title, meta);
-        appendRejectReason(block, prepay);
-        const prepayDetail = approvalDetail(prepay);
-        if (settle && prepay.status !== "cancelled" && prepay.status !== "rejected") {
-          prepayDetail.push("核对 " + statusLabel(settle.dp2Result));
-        }
-        if (refund && prepay.status !== "cancelled" && prepay.status !== "rejected") {
-          prepayDetail.push("溢付 " + (refund.mode === "refund" ? "退款" : "挂账") + " " + statusLabel(refund.status));
-        }
-        appendPrepayDetail(block, prepay, workspaceDoc("PO", prepay.poId), prepayDetail);
-        block.append(actions);
-        mountDoc("PREPAY", prepay.status, block, prepay.id);
+        mountDoc("PREPAY", prepay.status, renderPrepayDoc(prepay), prepay.id);
       }
       for (const pay of workspace.payments || []) {
-        const block = document.createElement("div");
-        block.className = "doc";
-        const isTail = pay.sourceType === "prepay_tail";
-        const kindWord = isTail ? "尾款" : "付款";
-        const title = document.createElement("strong");
-        title.textContent = pay.docNo + " · " + kindWord + " " + pay.amount + " " + pay.currency;
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        meta.textContent = (isTail ? "尾款（预付核销后的应付余额）" : "付款") + " · " + payStageText(pay);
-        const actions = document.createElement("div");
-        actions.className = "row";
-        if (pay.status === "submitted" && me && me.id === pay.requestedBy) {
-          actions.append(button("撤回申请", "pay-withdraw", pay.id, "ghost"));
-        }
-        if (pay.status === "submitted" && hasRole("finance")) {
-          actions.append(button(isTail ? "批准尾款" : "批准付款", "pay-approve", pay.id));
-          actions.append(button("驳回", "pay-finance-reject", pay.id, "danger"));
-        }
-        if (pay.status === "finance_approved" && pay.ceoGate === "required" && hasRole("ceo")) {
-          actions.append(button(isTail ? "总经理批准尾款" : "总经理批准付款", "pay-ceo", pay.id));
-          actions.append(button("驳回", "pay-ceo-reject", pay.id, "danger"));
-        }
-        if ((pay.status === "ceo_approved" || (pay.status === "finance_approved" && pay.ceoGate === "skipped")) && hasRole("cashier")) {
-          const bank = document.createElement("input");
-          bank.placeholder = "银行回单号";
-          bank.value = "BANK-001";
-          bank.dataset.field = "bank";
-          bank.dataset.id = pay.id;
-          actions.append(bank, button(isTail ? "出纳付尾款" : "出纳付款", "pay", pay.id));
-          actions.append(button("出纳退回", "pay-cashier-reject", pay.id, "danger"));
-        }
-        block.append(title, meta);
-        appendRejectReason(block, pay);
-        appendPayDetail(block, pay, workspaceDoc("PO", pay.poId), [
-          isTail ? "①-P9 尾款（预付核销后余额，复用①-11 流程）" : "①-11 付款",
-          "记账人 " + userName(pay.voucherCreatorId),
-          pay.financeApproverId ? (isTail ? "财务批准尾款 " : "财务批准 ") + userName(pay.financeApproverId) : "",
-          pay.ceoApproverId ? (isTail ? "总经理批准尾款 " : "总经理批准 ") + userName(pay.ceoApproverId) : "",
-          pay.payerId ? (isTail ? "付尾款人 " : "付款人 ") + userName(pay.payerId) : "",
-        ]);
-        block.append(actions);
-        mountDoc("PAY", pay.status, block, pay.id);
+        
+        mountDoc("PAY", pay.status, renderPayDoc(pay), pay.id);
       }
       for (const pre of workspace.pres || []) {
-        if (docListedInTodos(todos, pre.id) && !todoNeedsDoc(todos, pre.id)) {
+        if (docListedInTodos(todos, pre.id)) {
           const compact = renderCompactDoc("PRE", pre);
           appendPurchaseDetail(compact, pre);
           mountDoc("PRE", pre.status, compact, pre.id);
           continue;
         }
-        const block = document.createElement("div");
-        block.className = "doc";
-        const title = document.createElement("strong");
-        title.textContent = pre.docNo + " · 事前 " + pre.amount + " " + pre.currency + " · " + pre.purpose;
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        meta.textContent = "事前 · " + statusLabel(pre.status);
-        const actions = document.createElement("div");
-        actions.className = "row";
-        if ((pre.status === "draft" || pre.status === "rejected") && me && me.id === pre.applicantId) {
-          actions.append(button("编辑", "edit", pre.id, "ghost", "PRE"));
-          actions.append(button(pre.status === "rejected" ? "重新提交" : "提交事前", "pre-submit", pre.id));
-        }
-        if (pre.status === "submitted" && hasRole("dept")) {
-          actions.append(button("事前通过", "pre-dept", pre.id));
-          actions.append(button("驳回", "pre-dept-reject", pre.id, "danger"));
-        }
-        if ((pre.status === "draft" || pre.status === "submitted" || pre.status === "approved" || pre.status === "rejected") && me && me.id === pre.applicantId && !pre.consumedByExpenseId) {
-          actions.append(button("取消事前", "pre-cancel", pre.id, "ghost"));
-        }
-        if (pre.status === "approved" && me && me.id === pre.applicantId) {
-          const account = document.createElement("input");
-          account.placeholder = "员工收款账户";
-          account.value = "62220001";
-          account.dataset.field = "exp-account";
-          account.dataset.id = pre.id;
-          actions.append(account, button("提报销草稿", "exp-create", pre.id));
-        }
-        block.append(title, meta);
-        appendRejectReason(block, pre);
-        appendPurchaseDetail(block, pre, pre.consumedByExpenseId && pre.status !== "cancelled" ? ["关联报销 " + pre.consumedByExpenseId] : []);
-        if (pre.status === "approved" && me && me.id === pre.applicantId) mountExpCreate(block, pre);
-        block.append(actions);
-        mountDoc("PRE", pre.status, block, pre.id);
+        mountDoc("PRE", pre.status, renderPreDoc(pre), pre.id);
       }
       for (const expense of workspace.expenses || []) {
-        if (docListedInTodos(todos, expense.id) && !todoNeedsDoc(todos, expense.id)) {
+        if (docListedInTodos(todos, expense.id)) {
           const compact = renderCompactDoc("EXP", expense);
           appendExpenseDetail(compact, expense);
           mountDoc("EXP", expense.status, compact, expense.id);
           continue;
         }
-        const block = document.createElement("div");
-        block.className = "doc";
-        const title = document.createElement("strong");
-        title.textContent = expense.docNo + " · 报销 " + expense.amount + " " + expense.currency;
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        const expenseBits = ["报销", statusLabel(expense.status)];
-        if (expense.status !== "cancelled" && expense.status !== "rejected" && (expense.invoiceNos || []).length) {
-          expenseBits.push("发票 " + expense.invoiceNos.join(","));
-        }
-        meta.textContent = expenseBits.join(" · ");
-        const actions = document.createElement("div");
-        actions.className = "row";
-        if ((expense.status === "draft" || expense.status === "rejected") && me && me.id === expense.applicantId) {
-          actions.append(button("编辑", "edit", expense.id, "ghost", "EXP"));
-          actions.append(button(expense.status === "rejected" ? "重新提交" : "提交报销", "exp-submit", expense.id));
-        }
-        if ((expense.status === "draft" || expense.status === "submitted" || expense.status === "rejected") && me && me.id === expense.applicantId) {
-          actions.append(button("取消报销", "exp-cancel", expense.id, "ghost"));
-        }
-        if (expense.status === "submitted" && hasRole("dept")) {
-          actions.append(button("部门通过", "exp-dept", expense.id));
-          actions.append(button("驳回", "exp-dept-reject", expense.id, "danger"));
-        }
-        if (expense.status === "dept_approved" && hasRole("finance")) {
-          actions.append(button("审票", "exp-ticket", expense.id));
-          actions.append(button("审票退回", "exp-ticket-reject", expense.id, "danger"));
-        }
-        if (expense.status === "ticket_checked" && expense.financeGate === "required" && hasRole("finance")) {
-          actions.append(button("超额加签", "exp-cosign", expense.id));
-          actions.append(button("加签退回", "exp-cosign-reject", expense.id, "danger"));
-        }
-        if (expense.status === "finance_cosigned" && expense.ceoGate === "required" && hasRole("ceo")) {
-          actions.append(button("总经理加签", "exp-ceo", expense.id));
-          actions.append(button("驳回", "exp-ceo-reject", expense.id, "danger"));
-        }
-        if (expense.status === "payment_approved" && hasRole("cashier")) {
-          const bank = document.createElement("input");
-          bank.placeholder = "银行回单号";
-          bank.value = "EXP-BANK";
-          bank.dataset.field = "exp-bank";
-          bank.dataset.id = expense.id;
-          actions.append(bank, button("打款给员工", "exp-pay", expense.id));
-          actions.append(button("出纳退回", "exp-pay-reject", expense.id, "danger"));
-        }
-        block.append(title, meta);
-        appendRejectReason(block, expense);
-        const expenseDetail = approvalDetail(expense);
-        if (expense.status !== "cancelled" && expense.status !== "rejected") {
-          expenseDetail.unshift("事前 " + expense.preApprovalId);
-        }
-        appendExpenseDetail(block, expense, expenseDetail);
-        block.append(actions);
-        mountDoc("EXP", expense.status, block, expense.id);
+        mountDoc("EXP", expense.status, renderExpenseDoc(expense), expense.id);
       }
       const endedCount = endedWrap.childElementCount;
       if (!liveCount && !endedCount && !wrap.childElementCount) {

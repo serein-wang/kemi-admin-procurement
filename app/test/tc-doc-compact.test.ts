@@ -86,16 +86,17 @@ function between(html: string, start: string, end: string): string {
   return html.slice(from, to);
 }
 
-function assertCompactFirst(loop: string, idExpr: string, kind: string) {
-  const gate = loop.indexOf(`docListedInTodos(todos, ${idExpr})`);
+function assertCompactFirst(loop: string, variable: string, kind: string, renderer: string) {
+  const gate = loop.indexOf(`docListedInTodos(todos, ${variable}.id)`);
   const compact = loop.indexOf(`renderCompactDoc("${kind}"`);
   const cont = loop.indexOf("continue;");
-  const reject = loop.indexOf("appendRejectReason");
-  const button = loop.indexOf("button(");
-  assert.ok(gate >= 0, idExpr);
+  const call = loop.indexOf(`${renderer}(${variable})`);
+  assert.ok(gate >= 0, variable);
   assert.ok(compact > gate && cont > compact);
-  assert.ok(reject > cont);
-  assert.ok(button > cont);
+  assert.ok(call > cont, renderer);
+  // 循环体里不再有按钮和驳回条：完整卡片搬进了 renderXxxDoc，待办和单据共用
+  assert.equal(loop.includes("appendRejectReason"), false);
+  assert.equal(loop.includes("button("), false);
   assert.equal(loop.includes("reject-reason"), false);
 }
 
@@ -125,19 +126,20 @@ test("待办里已有的单据在单据区只留摘要，驳回条和按钮留�
     assert.equal(compactSrc.includes("reject-reason"), false);
     assert.equal(compactSrc.includes("rejectReason"), false);
 
-    assertCompactFirst(between(html, "for (const pr of", "for (const po of"), "pr.id", "PR");
-    assertCompactFirst(between(html, "for (const prepay of", "for (const pay of"), "prepay.id", "PREPAY");
-    assertCompactFirst(between(html, "for (const pre of", "for (const expense of"), "pre.id", "PRE");
-    assertCompactFirst(between(html, "for (const expense of", "const endedCount"), "expense.id", "EXP");
+    assertCompactFirst(between(html, "for (const pr of", "for (const po of"), "pr", "PR", "renderPrDoc");
+    assertCompactFirst(between(html, "for (const prepay of", "for (const pay of"), "prepay", "PREPAY", "renderPrepayDoc");
+    assertCompactFirst(between(html, "for (const pre of", "for (const expense of"), "pre", "PRE", "renderPreDoc");
+    assertCompactFirst(between(html, "for (const expense of", "const endedCount"), "expense", "EXP", "renderExpenseDoc");
 
-    assert.match(html, /button\("编辑", "edit", pr\.id, "ghost", "PR"\)/);
-    assert.match(html, /button\("编辑", "edit", prepay\.id, "ghost", "PREPAY"\)/);
-    assert.match(html, /button\("编辑", "edit", pre\.id, "ghost", "PRE"\)/);
-    assert.match(html, /button\("编辑", "edit", expense\.id, "ghost", "EXP"\)/);
-    assert.match(html, /appendRejectReason\(block, pr\)/);
-    assert.match(html, /appendRejectReason\(block, prepay\)/);
-    assert.match(html, /appendRejectReason\(block, pre\)/);
-    assert.match(html, /appendRejectReason\(block, expense\)/);
+    // 完整卡片搬进 renderXxxDoc，待办里办理时用的就是它
+    for (const [fn, doc] of [["renderPrDoc", "pr"], ["renderPrepayDoc", "prepay"], ["renderPreDoc", "pre"], ["renderExpenseDoc", "expense"]]) {
+      const src = extractFn(html, fn);
+      assert.match(src, new RegExp(`appendRejectReason\\(block, ${doc}\\)`), fn);
+      assert.match(src, /button\(/, fn);
+      assert.match(src, new RegExp(`return block;`), fn);
+    }
+    assert.match(html, /const DOC_RENDERERS = \{/);
+    assert.match(html, /if \(!row\.action && doc && renderer\) \{/);
 
     const view = loadFns(html);
     const todos = [
