@@ -119,6 +119,19 @@ interface ExpenseLineDraft {
   itemImages?: unknown;
 }
 
+/** 去向与预付核销结果在审计意见里说人话，不甩内部代码。 */
+const DISPOSITION_TEXT: Record<string, string> = {
+  asset: "固定资产",
+  expense: "费用化",
+  unset: "未定",
+};
+
+const DP2_TEXT: Record<string, string> = {
+  equal: "预付等于票额，直接关闭",
+  short: "预付小于票额，差额待付尾款",
+  over: "预付大于票额，差额待退款或挂账",
+};
+
 const EXPENSE_ITEM_KEYS = [
   "itemName",
   "spec",
@@ -438,7 +451,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "draft",
       actorId: actor.id,
-      comment: "①-1 创建请购草稿",
+      comment: "创建请购草稿",
       skipped: false,
     });
     return clone(pr);
@@ -490,7 +503,7 @@ export class ProcurementService {
       fromStatus: pr.status,
       toStatus: pr.status,
       actorId: actor.id,
-      comment: pr.status === "rejected" ? "①-1 按驳回意见修改请购，尚未重新提交" : "①-1 修改请购草稿",
+      comment: pr.status === "rejected" ? "按驳回意见修改请购，尚未重新提交" : "修改请购草稿",
       skipped: false,
     });
     return clone(pr);
@@ -523,7 +536,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "submitted",
       actorId: actor.id,
-      comment: from === "rejected" ? "①-1 驳回后重新提交；Q8 软占用" : "①-1 提交请购；Q8 软占用",
+      comment: from === "rejected" ? "驳回后重新提交；Q8 软占用" : "提交请购；Q8 软占用",
       skipped: false,
     });
     return clone(pr);
@@ -535,7 +548,7 @@ export class ProcurementService {
     this.assertStatus(pr.status, "submitted", "请购");
     this.requireRole(actor, "dept");
     if (actor.id === pr.applicantId) {
-      this.sod(actor, "PR", pr.id, pr.status, "S3", "S3 申请人不得担任部门审批人");
+      this.sod(actor, "PR", pr.id, pr.status, "S3", "申请人不得担任部门审批人");
     }
     const lowValue = pr.docType === "low_value";
     const financePolicy = this.policies.GATE_PR_FINANCE;
@@ -571,7 +584,7 @@ export class ProcurementService {
       fromStatus: "submitted",
       toStatus: "dept_approved",
       actorId: actor.id,
-      comment: this.note("①-2 部门审批通过", comment),
+      comment: this.note("部门审批通过", comment),
       skipped: false,
     });
     if (lowValue) {
@@ -582,7 +595,7 @@ export class ProcurementService {
         actor,
         "dept_approved",
         "finance_approved",
-        "①-3 低值易耗按简化低额矩阵跳过财务加签",
+        "低值易耗按简化低额矩阵跳过财务加签",
         "low_value_matrix",
       );
       this.skipGate(
@@ -590,7 +603,7 @@ export class ProcurementService {
         actor,
         "finance_approved",
         "ceo_approved",
-        "①-4 低值易耗按简化低额矩阵跳过总经理",
+        "低值易耗按简化低额矩阵跳过总经理",
         "low_value_matrix",
       );
       this.enterSourcing(pr, actor, "dept_approved");
@@ -607,7 +620,7 @@ export class ProcurementService {
       actor,
       "dept_approved",
       "finance_approved",
-      financePolicy === "skip" ? "①-3 系统设置关闭财务加签，跳过" : "①-3 未达财务阈，跳过",
+      financePolicy === "skip" ? "系统设置关闭财务加签，跳过" : "未达财务阈，跳过",
       financePolicy === "skip" ? "policy_skip" : "below_threshold",
     );
     if (ceoRequired) {
@@ -620,7 +633,7 @@ export class ProcurementService {
       actor,
       "finance_approved",
       "ceo_approved",
-      ceoPolicy === "skip" ? "①-4 系统设置关闭总经理审批，跳过" : "①-4 未达总经理阈，跳过",
+      ceoPolicy === "skip" ? "系统设置关闭总经理审批，跳过" : "未达总经理阈，跳过",
       ceoPolicy === "skip" ? "policy_skip" : "below_threshold",
     );
     this.enterSourcing(pr, actor, "dept_approved");
@@ -633,7 +646,7 @@ export class ProcurementService {
     this.assertStatus(pr.status, "submitted", "请购");
     this.requireRole(actor, "dept");
     if (actor.id === pr.applicantId) {
-      this.sod(actor, "PR", pr.id, pr.status, "S3", "S3 申请人不得担任部门审批人");
+      this.sod(actor, "PR", pr.id, pr.status, "S3", "申请人不得担任部门审批人");
     }
     const reason = this.rejectReasonText(comment);
     this.releaseSoft(actor, pr, "pr_rejected");
@@ -647,7 +660,7 @@ export class ProcurementService {
       fromStatus: "submitted",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("①-2 部门驳回；释放软占用", reason),
+      comment: this.note("部门驳回；释放软占用", reason),
       skipped: false,
     });
     return clone(pr);
@@ -671,7 +684,7 @@ export class ProcurementService {
       fromStatus: "dept_approved",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("①-3 财务驳回；释放软占用", reason),
+      comment: this.note("财务驳回；释放软占用", reason),
       skipped: false,
     });
     return clone(pr);
@@ -695,7 +708,7 @@ export class ProcurementService {
       fromStatus: "finance_approved",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("①-4 总经理驳回；释放软占用", reason),
+      comment: this.note("总经理驳回；释放软占用", reason),
       skipped: false,
     });
     return clone(pr);
@@ -730,7 +743,7 @@ export class ProcurementService {
       toStatus: "cancelled",
       actorId: actor.id,
       comment: from === "draft"
-        ? "①-1 取消草稿"
+        ? "取消草稿"
         : from === "rejected"
           ? "申请人取消已驳回请购"
           : "请购取消；释放软占用",
@@ -754,7 +767,7 @@ export class ProcurementService {
       fromStatus: "ready_for_po",
       toStatus: "sourcing",
       actorId: actor.id,
-      comment: this.note("①-5 退回比价，可重新比价或免比价", reason),
+      comment: this.note("退回比价，可重新比价或免比价", reason),
       skipped: false,
     });
     return clone(pr);
@@ -780,7 +793,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("①-5 退回申请人；释放软占用", reason),
+      comment: this.note("退回申请人；释放软占用", reason),
       skipped: false,
     });
     return clone(pr);
@@ -805,11 +818,11 @@ export class ProcurementService {
       fromStatus: "dept_approved",
       toStatus: "finance_approved",
       actorId: actor.id,
-      comment: this.note("①-3 财务加签通过", comment),
+      comment: this.note("财务加签通过", comment),
       skipped: false,
     });
     if (pr.ceoGate === "skipped") {
-      this.skipGate(pr, actor, "finance_approved", "ceo_approved", "①-4 未达总经理阈，跳过");
+      this.skipGate(pr, actor, "finance_approved", "ceo_approved", "未达总经理阈，跳过");
       this.enterSourcing(pr, actor, "finance_approved");
     } else if (pr.ceoGate !== "required") {
       this.fail("INVALID_STATE", "总经理关卡状态异常", 409);
@@ -834,7 +847,7 @@ export class ProcurementService {
       fromStatus: "finance_approved",
       toStatus: "ceo_approved",
       actorId: actor.id,
-      comment: this.note("①-4 总经理审批通过", comment),
+      comment: this.note("总经理审批通过", comment),
       skipped: false,
     });
     this.enterSourcing(pr, actor, "ceo_approved");
@@ -969,8 +982,8 @@ export class ProcurementService {
       toStatus: "ready_for_po",
       actorId: actor.id,
       comment: quotes.length < 3
-        ? `①-5 ${quotes.length} 家比价（不足 3 家：${shortReason}），选定 ${selectedName}`
-        : `①-5 ${quotes.length} 家比价，选定 ${selectedName}`,
+        ? `${quotes.length} 家比价（不足 3 家：${shortReason}），选定 ${selectedName}`
+        : `${quotes.length} 家比价，选定 ${selectedName}`,
       skipped: false,
     });
     return clone(pr);
@@ -1004,7 +1017,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "ready_for_po",
       actorId: actor.id,
-      comment: `①-5 免比价，原因码 ${reason}`,
+      comment: `免比价，原因码 ${reason}`,
       skipped: true,
       skippedReason,
     });
@@ -1107,8 +1120,8 @@ export class ProcurementService {
       toStatus: "issued",
       actorId: actor.id,
       comment: pickedQuote
-        ? `①-6 下行政采购单，按比价选定金额 ${pickedQuote.amount} ${po.currency}`
-        : "①-6 下行政采购单",
+        ? `下行政采购单，按比价选定金额 ${pickedQuote.amount} ${po.currency}`
+        : "下行政采购单",
       skipped: false,
     });
     const parked = terms === "prepay" ? "awaiting_prepay" : "awaiting_receipt";
@@ -1119,7 +1132,7 @@ export class ProcurementService {
       fromStatus: "issued",
       toStatus: parked,
       actorId: actor.id,
-      comment: terms === "prepay" ? "D6=prepay，进入待预付" : `D6=${terms}，待收货`,
+      comment: terms === "prepay" ? "先款后货，进入待预付" : `付款条件 ${terms === "monthly" ? "月结" : "货到付款"}，待收货`,
       skipped: false,
     });
     pr.status = "closed_converted";
@@ -1132,7 +1145,7 @@ export class ProcurementService {
       fromStatus: "ready_for_po",
       toStatus: "closed_converted",
       actorId: actor.id,
-      comment: "请购转 PO；Q8 软占用转为硬占用",
+      comment: "请购转采购单；软占用转硬占用",
       skipped: false,
     });
     return clone(po);
@@ -1157,7 +1170,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "cancelled",
       actorId: actor.id,
-      comment: "采购单取消；Q8 释放硬占用",
+      comment: "采购单取消；释放硬占用",
       skipped: false,
     });
     return clone(po);
@@ -1189,7 +1202,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "cancelled",
       actorId: actor.id,
-      comment: this.note("①-6 退回：采购单作废，释放硬占用", reason),
+      comment: this.note("退回：采购单作废，释放硬占用", reason),
       skipped: false,
     });
     if (pr.status === "closed_converted") {
@@ -1225,7 +1238,7 @@ export class ProcurementService {
     const po = this.po(poId);
     this.requireRole(actor, "admin");
     this.assertStatus(po.status, "paid", "采购单");
-    this.closePo(po, actor, "采购单关闭；Q8 释放硬占用");
+    this.closePo(po, actor, "采购单关闭；释放硬占用");
     return clone(po);
   }
 
@@ -1238,17 +1251,17 @@ export class ProcurementService {
     const po = this.po(poId);
     this.assertReceivable(po);
     if (actor.id === po.issuerId) {
-      this.sod(actor, "PO", po.id, po.status, "S1", "S1 下单人不得验收（PO.issuer ≠ GRN.accepter）");
+      this.sod(actor, "PO", po.id, po.status, "S1", "下单人不得验收（PO.issuer ≠ GRN.accepter）");
     }
     if (actor.id !== po.applicantId) {
-      this.fail("FORBIDDEN_ROLE", "①-7 默认由请购申请人验收", 403);
+      this.fail("FORBIDDEN_ROLE", "默认由请购申请人验收", 403);
     }
     const qty = this.qtyOrRemaining(po, input.qtyReceived);
     const result = this.receiptResult(input.result);
     if (result !== "rejected") this.readThreshold(po.currency, "capex");
     const note = result === "rejected"
-      ? this.note("①-7 验收不合格", this.rejectReasonText(input.comment))
-      : this.note(result === "concession" ? "①-7 让步接收" : "①-7 验收合格", input.comment);
+      ? this.note("验收不合格", this.rejectReasonText(input.comment))
+      : this.note(result === "concession" ? "让步接收" : "验收合格", input.comment);
     return this.confirmNewGrn(actor, po, qty, result, null, note);
   }
 
@@ -1258,21 +1271,21 @@ export class ProcurementService {
     const po = this.po(poId);
     const pr = this.pr(po.prId);
     if (pr.docType !== "low_value") {
-      this.fail("LOW_VALUE_ONLY", "批量收货只用于低值易耗单据，仍走路径①", 409);
+      this.fail("LOW_VALUE_ONLY", "批量收货只用于低值易耗单据；固定资产请按单件收货后建卡", 409);
     }
     this.assertReceivable(po);
     if (actor.id === po.issuerId) {
-      this.sod(actor, "PO", po.id, po.status, "S1", "S1 下单人不得验收（PO.issuer ≠ GRN.accepter）");
+      this.sod(actor, "PO", po.id, po.status, "S1", "下单人不得验收（PO.issuer ≠ GRN.accepter）");
     }
     if (actor.id !== po.applicantId) {
-      this.fail("FORBIDDEN_ROLE", "①-7 默认由请购申请人验收", 403);
+      this.fail("FORBIDDEN_ROLE", "默认由请购申请人验收", 403);
     }
     const result = this.receiptResult(input.result);
     if (result !== "rejected") this.readThreshold(po.currency, "capex");
     const qty = this.qtyOrRemaining(po, undefined);
     const note = result === "rejected"
-      ? this.note("①-7 低值批量收货不合格", this.rejectReasonText(input.comment))
-      : this.note(result === "concession" ? "①-7 低值批量收货让步接收" : "①-7 低值批量收货合格", input.comment);
+      ? this.note("低值批量收货不合格", this.rejectReasonText(input.comment))
+      : this.note(result === "concession" ? "低值批量收货让步接收" : "低值批量收货合格", input.comment);
     return this.confirmNewGrn(actor, po, qty, result, null, note);
   }
 
@@ -1281,7 +1294,7 @@ export class ProcurementService {
     const po = this.po(poId);
     this.assertReceivable(po);
     if (actor.id === po.issuerId) {
-      this.sod(actor, "PO", po.id, po.status, "S1", "S1 代收人不得为下单人");
+      this.sod(actor, "PO", po.id, po.status, "S1", "代收人不得为下单人");
     }
     this.requireRole(actor, "admin");
     const qty = this.qtyOrRemaining(po, input.qtyReceived);
@@ -1308,7 +1321,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "draft",
       actorId: actor.id,
-      comment: "①-7 行政代收登记，待申请人确认",
+      comment: "行政代收登记，待申请人确认",
       skipped: false,
     });
     return clone(grn);
@@ -1321,10 +1334,10 @@ export class ProcurementService {
     const po = this.po(grn.poId);
     this.assertReceivable(po);
     if (actor.id === po.issuerId) {
-      this.sod(actor, "GRN", grn.id, grn.status, "S1", "S1 下单人不得验收（PO.issuer ≠ GRN.accepter）");
+      this.sod(actor, "GRN", grn.id, grn.status, "S1", "下单人不得验收（PO.issuer ≠ GRN.accepter）");
     }
     if (actor.id !== po.applicantId) {
-      this.fail("FORBIDDEN_ROLE", "①-7 须申请人确认验收", 403);
+      this.fail("FORBIDDEN_ROLE", "须申请人确认验收", 403);
     }
     const result = this.receiptResult(input.result);
     if (result !== "rejected") this.readThreshold(po.currency, "capex");
@@ -1340,7 +1353,7 @@ export class ProcurementService {
         fromStatus: "draft",
         toStatus: "rejected",
         actorId: actor.id,
-        comment: "①-7 验收拒收",
+        comment: "验收拒收",
         skipped: false,
       });
       return clone(grn);
@@ -1352,7 +1365,7 @@ export class ProcurementService {
       fromStatus: "draft",
       toStatus: "confirmed",
       actorId: actor.id,
-      comment: `①-7 申请人确认代收，结果 ${result}`,
+      comment: `申请人确认代收，结果 ${result}`,
       skipped: false,
     });
     this.applyReceipt(po, actor);
@@ -1368,8 +1381,8 @@ export class ProcurementService {
     const po = this.po(poId);
     this.requireWarehouseManager(actor);
     if (po.status !== "fully_received") this.fail("INVALID_STATE", "须全部收货后才能费用化", 409);
-    if (po.disposition !== "expense") this.fail("NEED_ASSET_CARD", "D4 判定为固定资产，请建卡", 409);
-    if (po.dispositionDone) this.fail("INVALID_STATE", "①-8 去向已办理", 409);
+    if (po.disposition !== "expense") this.fail("NEED_ASSET_CARD", "去向为固定资产，请建卡", 409);
+    if (po.dispositionDone) this.fail("INVALID_STATE", "去向已办理", 409);
     po.dispositionMode = "expense";
     po.dispositionDone = true;
     po.updatedAt = this.now();
@@ -1379,7 +1392,7 @@ export class ProcurementService {
       fromStatus: po.status,
       toStatus: po.status,
       actorId: actor.id,
-      comment: "①-8b 费用化：直接进当期费用，不入库存、不做实物台账",
+      comment: "费用化：直接进当期费用，不入库存、不做实物台账",
       skipped: false,
     });
     return clone(po);
@@ -1398,8 +1411,8 @@ export class ProcurementService {
     const po = this.po(poId);
     this.requireRole(actor, "admin");
     if (po.status !== "fully_received") this.fail("INVALID_STATE", "须全部收货后才能入库", 409);
-    if (po.disposition !== "expense") this.fail("NEED_ASSET_CARD", "D4 判定为固定资产，请建卡", 409);
-    if (po.dispositionDone) this.fail("INVALID_STATE", "①-8 去向已办理", 409);
+    if (po.disposition !== "expense") this.fail("NEED_ASSET_CARD", "去向为固定资产，请建卡", 409);
+    if (po.dispositionDone) this.fail("INVALID_STATE", "去向已办理", 409);
     if (po.lines.length === 0) this.fail("INVALID_STATE", "采购单没有可入库的行项", 409);
     const warehouse = this.pickWarehouse(input.warehouseId);
     const location = (input.location ?? "").trim();
@@ -1448,7 +1461,7 @@ export class ProcurementService {
         fromStatus: null,
         toStatus: "in_stock",
         actorId: actor.id,
-        comment: `①-8b 低值入库：${line.itemName} × ${line.qty} → ${warehouse.name}${location ? " " + location : ""}`,
+        comment: `低值入库：${line.itemName} × ${line.qty} → ${warehouse.name}${location ? " " + location : ""}`,
         skipped: false,
       });
       return item;
@@ -1462,7 +1475,7 @@ export class ProcurementService {
       fromStatus: po.status,
       toStatus: po.status,
       actorId: actor.id,
-      comment: `①-8b 低值入库：生成 ${items.length} 条台账，提交行政入库 stub`,
+      comment: `低值入库：生成 ${items.length} 条台账，进入行政入库队列`,
       skipped: false,
     });
     return { po: clone(po), items: items.map((item) => clone(item)) };
@@ -1506,7 +1519,7 @@ export class ProcurementService {
       fromStatus: "in_stock",
       toStatus: item.status,
       actorId: actor.id,
-      comment: `①-8b 领用：${item.itemName} × ${qty} 给 ${recipient.displayName}`,
+      comment: `领用：${item.itemName} × ${qty} 给 ${recipient.displayName}`,
       skipped: false,
     });
     return clone(item);
@@ -1564,7 +1577,7 @@ export class ProcurementService {
       fromStatus: "issued",
       toStatus: item.status,
       actorId: actor.id,
-      comment: this.note(`①-8b 归还：${item.itemName} × ${qty}`, reason ?? undefined),
+      comment: this.note(`归还：${item.itemName} × ${qty}`, reason ?? undefined),
       skipped: false,
     });
     return clone(item);
@@ -1587,12 +1600,12 @@ export class ProcurementService {
     const po = this.po(poId);
     this.requireRole(actor, "admin");
     if (po.status !== "fully_received") this.fail("INVALID_STATE", "须全部收货后才能建卡", 409);
-    if (po.disposition !== "asset") this.fail("NOT_CAPEX", "D4 判定为费用化，不建资产卡", 409);
+    if (po.disposition !== "asset") this.fail("NOT_CAPEX", "去向为费用化，不建资产卡", 409);
     if (po.dispositionDone) this.fail("INVALID_STATE", "资产卡已建立", 409);
     const custodian = this.requireCustodian(input.custodianId);
     const location = this.requiredText(input.location, "存放位置");
     if (custodian.id === actor.id) {
-      this.sod(actor, "PO", po.id, po.status, "S4", "S4 固资建卡人不得担任保管人（creator ≠ custodian）");
+      this.sod(actor, "PO", po.id, po.status, "S4", "固资建卡人不得担任保管人（creator ≠ custodian）");
     }
     const grn = this.confirmedGrns(po).at(-1);
     if (!grn) this.fail("INVALID_STATE", "缺少已确认收货单", 409);
@@ -1645,7 +1658,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "active",
       actorId: actor.id,
-      comment: `①-8a 固定资产建卡：${assetNo} ${name}（规格 ${spec || "未填"}，保管部门 ${deptId}，购入 ${purchaseDate}）。S4 建卡人与保管人分离`,
+      comment: `固定资产建卡：${assetNo} ${name}（规格 ${spec || "未填"}，保管部门 ${deptId}，购入 ${purchaseDate}）。建卡人与保管人分离`,
       skipped: false,
     });
     return clone(card);
@@ -1742,7 +1755,7 @@ export class ProcurementService {
       this.fail("INVALID_STATE", "保管人与存放位置都没有变化", 409);
     }
     if (custodian.id === card.creatorId) {
-      this.sod(actor, "ASSET", card.id, card.status, "S4", "S4 固资建卡人不得担任保管人（creator ≠ custodian）");
+      this.sod(actor, "ASSET", card.id, card.status, "S4", "固资建卡人不得担任保管人（creator ≠ custodian）");
     }
     const from = card.status;
     card.custodianId = custodian.id;
@@ -1809,7 +1822,7 @@ export class ProcurementService {
         fromStatus: from,
         toStatus: "cancelled",
         actorId: actor.id,
-        comment: this.note("①-8b 撤销低值入库，台账作废留档", reason),
+        comment: this.note("撤销低值入库，台账作废留档", reason),
         skipped: false,
       });
     }
@@ -1823,7 +1836,7 @@ export class ProcurementService {
         fromStatus: "active",
         toStatus: "retired",
         actorId: actor.id,
-        comment: this.note("①-8 撤销建卡，资产卡停用留档", reason),
+        comment: this.note("撤销建卡，资产卡停用留档", reason),
         skipped: false,
       });
     }
@@ -1831,10 +1844,10 @@ export class ProcurementService {
     po.dispositionDone = false;
     po.updatedAt = this.now();
     const modeLabel = po.disposition === "asset"
-      ? "①-8a 撤销固定资产建卡"
+      ? "撤销固定资产建卡"
       : inventory.length > 0
-        ? "①-8b 撤销低值入库"
-        : "①-8b 撤销费用化";
+        ? "撤销低值入库"
+        : "撤销费用化";
     this.audit({
       entity: "PO",
       entityId: po.id,
@@ -1855,12 +1868,12 @@ export class ProcurementService {
     const po = this.po(input.poId);
     this.requireRole(actor, "finance");
     if (po.status !== "fully_received") this.fail("INVALID_STATE", "须完成收货且尚未匹配才能登记发票", 409);
-    if (!po.dispositionDone) this.fail("DISPOSITION_PENDING", "请先完成 ①-8a 建卡或 ①-8b 费用化", 409);
+    if (!po.dispositionDone) this.fail("DISPOSITION_PENDING", "请先完成建卡或费用化", 409);
     if (this.store.invoiceByPo(po.id)) this.fail("INVALID_STATE", "该采购单已登记正式发票", 409);
     const invoiceNo = this.requiredText(input.invoiceNo, "发票号码");
     this.assertInvoiceNoFree(invoiceNo);
     if (input.invoiceType === "proforma") {
-      this.fail("PROFORMA_NOT_FOR_SETTLEMENT", "形式发票只能用于启动预付，不能作为①-9正式进项发票", 422);
+      this.fail("PROFORMA_NOT_FOR_SETTLEMENT", "形式发票只能用于启动预付，不能作为正式进项发票", 422);
     }
     const invoiceType = input.invoiceType === "special" || input.invoiceType === "general" ? input.invoiceType : null;
     if (!invoiceType) this.fail("INVALID_INVOICE", "发票类型仅为 special、general 或 proforma");
@@ -1901,7 +1914,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "registered",
       actorId: actor.id,
-      comment: formalOf ? "①-9 登记正式进项发票，并保留形式发票关联" : "①-9 登记进项发票",
+      comment: formalOf ? "登记正式进项发票，并保留形式发票关联" : "登记进项发票",
       skipped: false,
     });
     return clone(invoice);
@@ -1912,7 +1925,7 @@ export class ProcurementService {
     const po = this.po(poId);
     this.requireRole(actor, "finance");
     if (po.status !== "fully_received") this.fail("INVALID_STATE", "采购单尚未处于可匹配状态", 409);
-    if (!po.dispositionDone) this.fail("DISPOSITION_PENDING", "请先完成 ①-8a 或 ①-8b", 409);
+    if (!po.dispositionDone) this.fail("DISPOSITION_PENDING", "请先完成建卡、费用化或低值入库", 409);
     const invoice = this.store.invoiceByPo(po.id);
     if (!invoice) {
       if (po.paymentTerms === "prepay" && this.livePrepay(po.id)?.proformaInvoiceId) {
@@ -1964,8 +1977,8 @@ export class ProcurementService {
       toStatus: "matched",
       actorId: actor.id,
       comment: prepayId
-        ? "①-10 三单匹配通过；已核对预付额，正式发票。匹配人记为记账人"
-        : "①-10 三单匹配通过；匹配人记为记账人",
+        ? "三单匹配通过；已核对预付额，正式发票。匹配人记为记账人"
+        : "三单匹配通过；匹配人记为记账人",
       skipped: false,
     });
     this.audit({
@@ -1999,7 +2012,7 @@ export class ProcurementService {
       fromStatus: "registered",
       toStatus: "cancelled",
       actorId: actor.id,
-      comment: this.note("①-9 发票作废，可重新登记", reason),
+      comment: this.note("发票作废，可重新登记", reason),
       skipped: false,
     });
     return clone(invoice);
@@ -2027,7 +2040,7 @@ export class ProcurementService {
       fromStatus: "matched",
       toStatus: "reset",
       actorId: actor.id,
-      comment: this.note("①-10 撤销三单匹配", reason),
+      comment: this.note("撤销三单匹配", reason),
       skipped: false,
     });
     this.audit({
@@ -2054,7 +2067,7 @@ export class ProcurementService {
     if (this.store.activePaymentByPo(po.id)) this.fail("INVALID_STATE", "付款申请已存在", 409);
     const match = this.store.matchByPo(po.id);
     if (!match) this.fail("INVALID_STATE", "缺少匹配单", 409);
-    return this.openPayment(actor, po, match, "po_balance", po.amount, "①-11 发起付款申请");
+    return this.openPayment(actor, po, match, "po_balance", po.amount, "发起付款申请");
   }
 
   private requestTailOrReject(
@@ -2082,7 +2095,7 @@ export class ProcurementService {
     if (compareAmount(tail, "0.00") <= 0) {
       this.fail("FULL_PAYMENT_EXCLUSIVE", "没有应付尾款", 409);
     }
-    const payment = this.openPayment(actor, po, match, "prepay_tail", tail, "①-P9 发起尾款（复用①-11）");
+    const payment = this.openPayment(actor, po, match, "prepay_tail", tail, "发起尾款（走同一套付款审批）");
     settle.tailPayId = payment.id;
     return payment;
   }
@@ -2163,8 +2176,8 @@ export class ProcurementService {
       toStatus: "finance_approved",
       actorId: actor.id,
       comment: payment.sourceType === "prepay_tail"
-        ? "①-12 财务批准尾款（①-P9）"
-        : "①-12 财务批准付款",
+        ? "财务批准尾款"
+        : "财务批准付款",
       skipped: false,
     });
     if (!ceoRequired) {
@@ -2174,7 +2187,7 @@ export class ProcurementService {
         fromStatus: "finance_approved",
         toStatus: "finance_approved",
         actorId: actor.id,
-        comment: "①-12 未达付款总经理档，跳过总经理审批",
+        comment: "未达付款总经理档，跳过总经理审批",
         skipped: true,
         skippedReason: "below_threshold",
       });
@@ -2189,7 +2202,7 @@ export class ProcurementService {
     this.requireRole(actor, "finance");
     this.assertStatus(payment.status, "submitted", "付款");
     const reason = this.rejectReasonText(comment);
-    return this.rejectPaymentToMatched(actor, payment, "①-12 财务驳回付款", reason);
+    return this.rejectPaymentToMatched(actor, payment, "财务驳回付款", reason);
   }
 
   /** ①-12 总经理批准付款。只在财务批准且达总经理档时可用。 */
@@ -2209,7 +2222,7 @@ export class ProcurementService {
       fromStatus: "finance_approved",
       toStatus: "ceo_approved",
       actorId: actor.id,
-      comment: "①-12 总经理批准付款",
+      comment: "总经理批准付款",
       skipped: false,
     });
     return clone(payment);
@@ -2223,7 +2236,7 @@ export class ProcurementService {
     this.assertStatus(payment.status, "finance_approved", "付款");
     if (payment.ceoGate !== "required") this.fail("INVALID_STATE", "当前付款不需要总经理审批", 409);
     const reason = this.rejectReasonText(comment);
-    return this.rejectPaymentToMatched(actor, payment, "①-12 总经理驳回付款", reason);
+    return this.rejectPaymentToMatched(actor, payment, "总经理驳回付款", reason);
   }
 
   private rejectPaymentToMatched(actor: User, payment: Payment, label: string, reason: string): Payment {
@@ -2265,7 +2278,7 @@ export class ProcurementService {
     this.assertStatus(payment.status, "submitted", "付款");
     const reason = (comment ?? "").trim() || "申请人撤回付款申请";
     if (reason.length > 200) this.fail("INVALID_INPUT", "理由过长");
-    return this.rejectPaymentToMatched(actor, payment, "①-11 撤回付款申请", reason);
+    return this.rejectPaymentToMatched(actor, payment, "撤回付款申请", reason);
   }
 
   /** ①-13 出纳退回：账号或回单信息不对，退回发起人改完再走一遍。 */
@@ -2277,7 +2290,7 @@ export class ProcurementService {
       this.fail("INVALID_STATE", `付款状态是 ${payment.status}，不能退回`, 409);
     }
     const reason = this.rejectReasonText(comment);
-    return this.rejectPaymentToMatched(actor, payment, "①-13 出纳退回付款", reason);
+    return this.rejectPaymentToMatched(actor, payment, "出纳退回付款", reason);
   }
 
   pay(actorId: string, paymentId: string, bankRef: string): Payment {
@@ -2288,7 +2301,7 @@ export class ProcurementService {
       this.fail("INVALID_STATE", `付款状态是 ${payment.status}，不能付款`, 409);
     }
     if (payment.status === "finance_approved" && payment.ceoGate === "required") {
-      this.fail("INVALID_STATE", "付款已达总经理档，须 ①-12 总经理审批后才能付款", 409);
+      this.fail("INVALID_STATE", "付款已达总经理档，须总经理审批后才能付款", 409);
     }
     if (actor.id === payment.voucherCreatorId) {
       this.sod(
@@ -2297,7 +2310,7 @@ export class ProcurementService {
         payment.id,
         payment.status,
         "S2",
-        "S2 记账人不得付款（voucher.creator ≠ payment.payer）",
+        "记账人不得付款（voucher.creator ≠ payment.payer）",
       );
     }
     const ref = this.requiredText(bankRef, "银行回单号");
@@ -2319,7 +2332,7 @@ export class ProcurementService {
       fromStatus: payFrom,
       toStatus: "paid",
       actorId: actor.id,
-      comment: tail ? "①-13 出纳付尾款（①-P9）" : "①-13 出纳付款",
+      comment: tail ? "出纳付尾款" : "出纳付款",
       skipped: false,
     });
     this.audit({
@@ -2347,7 +2360,7 @@ export class ProcurementService {
     this.requireRole(actor, "admin");
     const po = this.po(input.poId);
     if (po.paymentTerms !== "prepay") {
-      this.fail("PREPAY_TERMS_REQUIRED", "只有 D6=prepay 的采购单可以提预付", 409);
+      this.fail("PREPAY_TERMS_REQUIRED", "只有先款后货的采购单可以提预付", 409);
     }
     if (po.status !== "awaiting_prepay") this.fail("INVALID_STATE", "采购单不在待预付", 409);
     if (this.livePrepay(po.id)) this.fail("PREPAY_OPEN", "该采购单已有未关闭的预付申请", 409);
@@ -2411,7 +2424,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "draft",
       actorId: actor.id,
-      comment: "①-P1 创建预付申请草稿",
+      comment: "创建预付申请草稿",
       skipped: false,
     });
     return clone(prepay);
@@ -2436,7 +2449,7 @@ export class ProcurementService {
     this.assertDraftOrRejected(prepay.status, "预付");
     const po = this.po(prepay.poId);
     if (po.paymentTerms !== "prepay") {
-      this.fail("PREPAY_TERMS_REQUIRED", "只有 D6=prepay 的采购单可以改预付", 409);
+      this.fail("PREPAY_TERMS_REQUIRED", "只有先款后货的采购单可以改预付", 409);
     }
     if (po.status !== "awaiting_prepay") this.fail("INVALID_STATE", "采购单不在待预付，不能修改预付", 409);
     this.assertNoOtherLivePrepay(po.id, prepay.id);
@@ -2460,7 +2473,7 @@ export class ProcurementService {
       fromStatus: prepay.status,
       toStatus: prepay.status,
       actorId: actor.id,
-      comment: prepay.status === "rejected" ? "①-P1 按驳回意见修改预付，尚未重新提交" : "①-P1 修改预付草稿",
+      comment: prepay.status === "rejected" ? "按驳回意见修改预付，尚未重新提交" : "修改预付草稿",
       skipped: false,
     });
     return clone(prepay);
@@ -2511,8 +2524,8 @@ export class ProcurementService {
       toStatus: "submitted",
       actorId: actor.id,
       comment: from === "rejected"
-        ? "①-P1 驳回后重新提交"
-        : full ? "①-P1 提交全额预付" : "①-P1 提交预付申请",
+        ? "驳回后重新提交"
+        : full ? "提交全额预付" : "提交预付申请",
       skipped: false,
     });
     return clone(prepay);
@@ -2524,7 +2537,7 @@ export class ProcurementService {
     this.assertStatus(prepay.status, "submitted", "预付");
     this.requireRole(actor, "dept");
     if (actor.id === prepay.applicantId) {
-      this.sod(actor, "PREPAY", prepay.id, prepay.status, "S3", "S3 预付申请人不得担任部门审批人");
+      this.sod(actor, "PREPAY", prepay.id, prepay.status, "S3", "预付申请人不得担任部门审批人");
     }
     const band = this.prepayBand(prepay);
     prepay.deptApproverId = actor.id;
@@ -2536,7 +2549,7 @@ export class ProcurementService {
       fromStatus: "submitted",
       toStatus: "dept_approved",
       actorId: actor.id,
-      comment: this.note("①-P2 部门审批通过", comment),
+      comment: this.note("部门审批通过", comment),
       skipped: false,
     });
     this.routePrepayBand(prepay, actor, band);
@@ -2549,7 +2562,7 @@ export class ProcurementService {
     this.assertStatus(prepay.status, "submitted", "预付");
     this.requireRole(actor, "dept");
     if (actor.id === prepay.applicantId) {
-      this.sod(actor, "PREPAY", prepay.id, prepay.status, "S3", "S3 预付申请人不得担任部门审批人");
+      this.sod(actor, "PREPAY", prepay.id, prepay.status, "S3", "预付申请人不得担任部门审批人");
     }
     const reason = this.rejectReasonText(comment);
     prepay.deptApproverId = actor.id;
@@ -2562,7 +2575,7 @@ export class ProcurementService {
       fromStatus: "submitted",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("①-P2 部门驳回", reason),
+      comment: this.note("部门驳回", reason),
       skipped: false,
     });
     return clone(prepay);
@@ -2586,7 +2599,7 @@ export class ProcurementService {
       fromStatus: "dept_approved",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("①-P3 财务驳回", reason),
+      comment: this.note("财务驳回", reason),
       skipped: false,
     });
     return clone(prepay);
@@ -2608,11 +2621,11 @@ export class ProcurementService {
       fromStatus: "dept_approved",
       toStatus: "finance_cosigned",
       actorId: actor.id,
-      comment: this.note("①-P3 财务加签通过", comment),
+      comment: this.note("财务加签通过", comment),
       skipped: false,
     });
     if (prepay.ceoGate === "skipped") {
-      this.skipPrepay(prepay, actor, "finance_cosigned", "ceo_approved", "①-P4 未达预付总经理阈，跳过");
+      this.skipPrepay(prepay, actor, "finance_cosigned", "ceo_approved", "未达预付总经理阈，跳过");
     }
     return clone(prepay);
   }
@@ -2633,7 +2646,7 @@ export class ProcurementService {
       fromStatus: "finance_cosigned",
       toStatus: "ceo_approved",
       actorId: actor.id,
-      comment: this.note("①-P4 总经理审批通过", comment),
+      comment: this.note("总经理审批通过", comment),
       skipped: false,
     });
     return clone(prepay);
@@ -2657,7 +2670,7 @@ export class ProcurementService {
       fromStatus: "finance_cosigned",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("①-P4 总经理驳回", reason),
+      comment: this.note("总经理驳回", reason),
       skipped: false,
     });
     return clone(prepay);
@@ -2699,7 +2712,7 @@ export class ProcurementService {
     this.assertReadyForPrepayPayment(prepay);
     this.requireRole(actor, "finance");
     if (actor.id === prepay.applicantId) {
-      this.sod(actor, "PREPAY", prepay.id, prepay.status, "S5", "S5 预付申请人不得担任预付审批人");
+      this.sod(actor, "PREPAY", prepay.id, prepay.status, "S5", "预付申请人不得担任预付审批人");
     }
     const from = prepay.status;
     prepay.paymentApproverId = actor.id;
@@ -2711,7 +2724,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "finance_payment_approved",
       actorId: actor.id,
-      comment: "①-P5 批准预付待付",
+      comment: "批准预付待付",
       skipped: false,
     });
     return clone(prepay);
@@ -2724,7 +2737,7 @@ export class ProcurementService {
     this.requireRole(actor, "cashier");
     if (!prepay.paymentApproverId) this.fail("INVALID_STATE", "缺少预付审批人", 409);
     if (actor.id === prepay.applicantId || actor.id === prepay.paymentApproverId) {
-      this.sod(actor, "PREPAY", prepay.id, prepay.status, "S5", "S5 预付申请人、预付审批人、预付付款人必须互不相同");
+      this.sod(actor, "PREPAY", prepay.id, prepay.status, "S5", "预付申请人、预付审批人、预付付款人必须互不相同");
     }
     const ref = this.requiredText(bankRef, "银行回单号");
     if (ref.length > 64) this.fail("INVALID_BANK_REF", "银行回单号过长");
@@ -2739,7 +2752,7 @@ export class ProcurementService {
       fromStatus: "finance_payment_approved",
       toStatus: "paid",
       actorId: actor.id,
-      comment: "①-P6 出纳付预付款",
+      comment: "出纳付预付款",
       skipped: false,
     });
     return clone(prepay);
@@ -2768,7 +2781,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("①-P5 财务退回预付", reason),
+      comment: this.note("财务退回预付", reason),
       skipped: false,
     });
     return clone(prepay);
@@ -2790,7 +2803,7 @@ export class ProcurementService {
       fromStatus: "finance_payment_approved",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("①-P6 出纳退回预付", reason),
+      comment: this.note("出纳退回预付", reason),
       skipped: false,
     });
     return clone(prepay);
@@ -2815,7 +2828,7 @@ export class ProcurementService {
       fromStatus: "paid",
       toStatus: "accrued",
       actorId: actor.id,
-      comment: "①-P7 记预付账款（本地凭证号，不回写金蝶）",
+      comment: "记预付账款（本地凭证号，不回写金蝶）",
       skipped: false,
     });
     prepay.status = "awaiting_delivery";
@@ -2874,7 +2887,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "paid",
       actorId: actor.id,
-      comment: this.note("①-P7 撤销预付记账，回到已付款重记", reason),
+      comment: this.note("撤销预付记账，回到已付款重记", reason),
       skipped: false,
     });
     this.audit({
@@ -2929,7 +2942,7 @@ export class ProcurementService {
       fromStatus: "awaiting_delivery",
       toStatus: "settling",
       actorId: actor.id,
-      comment: `①-P8 核销预付；D-P2=${result}`,
+      comment: `核销预付；核对结果 ${DP2_TEXT[result]}`,
       skipped: false,
     });
     this.audit({
@@ -2961,7 +2974,7 @@ export class ProcurementService {
         fromStatus: "settling",
         toStatus: "settled_with_balance",
         actorId: actor.id,
-        comment: "预付小于票额，待①-P9尾款",
+        comment: "预付小于票额，待尾款",
         skipped: false,
       });
     }
@@ -3027,7 +3040,7 @@ export class ProcurementService {
       fromStatus: "active",
       toStatus: "reset",
       actorId: actor.id,
-      comment: this.note("①-P8 撤销核销", reason),
+      comment: this.note("撤销核销", reason),
       skipped: false,
     });
     this.audit({
@@ -3100,7 +3113,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: status,
       actorId: actor.id,
-      comment: mode === "refund" ? "①-P10 行政发起退款" : `①-P10 财务负责人批准挂账，原因码 ${reasonCode}`,
+      comment: mode === "refund" ? "行政发起退款" : `财务负责人批准挂账，原因码 ${reasonCode}`,
       skipped: false,
     });
     return clone(refund);
@@ -3124,7 +3137,7 @@ export class ProcurementService {
       fromStatus: "requested",
       toStatus: "finance_approved",
       actorId: actor.id,
-      comment: "①-P10 财务批准退款",
+      comment: "财务批准退款",
       skipped: false,
     });
     return clone(refund);
@@ -3151,7 +3164,7 @@ export class ProcurementService {
       fromStatus: "requested",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("①-P10 财务退回退款申请", reason),
+      comment: this.note("财务退回退款申请", reason),
       skipped: false,
     });
     return clone(refund);
@@ -3180,7 +3193,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note(refund.mode === "refund" ? "①-P10 出纳退回退款执行" : "①-P10 财务退回挂账确认", reason),
+      comment: this.note(refund.mode === "refund" ? "出纳退回退款执行" : "财务退回挂账确认", reason),
       skipped: false,
     });
     return clone(refund);
@@ -3219,7 +3232,7 @@ export class ProcurementService {
       fromStatus: "finance_approved",
       toStatus: "executed",
       actorId: actor.id,
-      comment: refund.mode === "refund" ? "①-P10 出纳执行退款" : "①-P10 确认挂账",
+      comment: refund.mode === "refund" ? "出纳执行退款" : "确认挂账",
       skipped: false,
     });
     this.audit({
@@ -3263,7 +3276,7 @@ export class ProcurementService {
         fromStatus: from,
         toStatus: "overdue_flagged",
         actorId: actor.id,
-        comment: `①-E1 超期清单：已付 ${item.ageDays} 天未验收，阈值 ${collected.overdueDays} 天`,
+        comment: `超期清单：已付 ${item.ageDays} 天未验收，阈值 ${collected.overdueDays} 天`,
         skipped: false,
       });
       item.status = "overdue_flagged";
@@ -3326,7 +3339,7 @@ export class ProcurementService {
         fromStatus: from,
         toStatus: prepay.status,
         actorId: actor.id,
-        comment: outcome === "promised" ? `①-E2 跟催，供应商承诺 ${promisedDeliveryDate}` : "①-E2 跟催，无果",
+        comment: outcome === "promised" ? `跟催，供应商承诺 ${promisedDeliveryDate}` : "跟催，无果",
         skipped: false,
       });
     }
@@ -3380,7 +3393,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "requested",
       actorId: actor.id,
-      comment: "①-E3 退款/追索申请",
+      comment: "退款/追索申请",
       skipped: false,
     });
     this.audit({
@@ -3389,7 +3402,7 @@ export class ProcurementService {
       fromStatus: "chasing",
       toStatus: "reclaim_requested",
       actorId: actor.id,
-      comment: "①-E3 追索启动",
+      comment: "追索启动",
       skipped: false,
     });
     return clone(reclaim);
@@ -3417,7 +3430,7 @@ export class ProcurementService {
       fromStatus: "requested",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("①-E3 出纳退回追索申请", reason),
+      comment: this.note("出纳退回追索申请", reason),
       skipped: false,
     });
     this.audit({
@@ -3463,7 +3476,7 @@ export class ProcurementService {
         fromStatus: "requested",
         toStatus: "reclaimed",
         actorId: actor.id,
-        comment: "①-E3b 出纳收款入账，并记本地冲预付凭证（不回写金蝶）",
+        comment: "出纳收款入账，并记本地冲预付凭证（不回写金蝶）",
         skipped: false,
       });
       this.audit({
@@ -3475,7 +3488,7 @@ export class ProcurementService {
         comment: "超期追索已结清",
         skipped: false,
       });
-      this.closePo(po, actor, "①-E3b 追索结清，采购单关闭");
+      this.closePo(po, actor, "追索结清，采购单关闭");
     } else if (input.outcome === "disputed") {
       if ((input.bankRef ?? "").trim() || (input.reversalVoucherRef ?? "").trim()) {
         this.fail("INVALID_INPUT", "挂纠纷不填写回单或冲预付凭证");
@@ -3489,7 +3502,7 @@ export class ProcurementService {
         fromStatus: "requested",
         toStatus: "disputed",
         actorId: actor.id,
-        comment: `①-E3b 挂纠纷，原因码 ${reclaim.disputeReason}`,
+        comment: `挂纠纷，原因码 ${reclaim.disputeReason}`,
         skipped: false,
       });
       this.audit({
@@ -3562,7 +3575,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "draft",
       actorId: actor.id,
-      comment: "②-1 创建事前申请草稿",
+      comment: "创建事前申请草稿",
       skipped: false,
     });
     return clone(pre);
@@ -3608,7 +3621,7 @@ export class ProcurementService {
       fromStatus: pre.status,
       toStatus: pre.status,
       actorId: actor.id,
-      comment: pre.status === "rejected" ? "②-1 按驳回意见修改事前申请，尚未重新提交" : "②-1 修改事前草稿",
+      comment: pre.status === "rejected" ? "按驳回意见修改事前申请，尚未重新提交" : "修改事前草稿",
       skipped: false,
     });
     return clone(pre);
@@ -3630,7 +3643,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "submitted",
       actorId: actor.id,
-      comment: from === "rejected" ? "②-1 驳回后重新提交" : "②-1 提交事前申请",
+      comment: from === "rejected" ? "驳回后重新提交" : "提交事前申请",
       skipped: false,
     });
     return clone(pre);
@@ -3642,7 +3655,7 @@ export class ProcurementService {
     this.assertStatus(pre.status, "submitted", "事前申请");
     this.requireRole(actor, "dept");
     if (actor.id === pre.applicantId) {
-      this.sod(actor, "PRE", pre.id, pre.status, "S3", "S3 事前申请人不得担任部门审批人");
+      this.sod(actor, "PRE", pre.id, pre.status, "S3", "事前申请人不得担任部门审批人");
     }
     pre.deptApproverId = actor.id;
     pre.status = "approved";
@@ -3653,7 +3666,7 @@ export class ProcurementService {
       fromStatus: "submitted",
       toStatus: "approved",
       actorId: actor.id,
-      comment: this.note("②-2 事前审批通过", comment),
+      comment: this.note("事前审批通过", comment),
       skipped: false,
     });
     return clone(pre);
@@ -3665,7 +3678,7 @@ export class ProcurementService {
     this.assertStatus(pre.status, "submitted", "事前申请");
     this.requireRole(actor, "dept");
     if (actor.id === pre.applicantId) {
-      this.sod(actor, "PRE", pre.id, pre.status, "S3", "S3 事前申请人不得担任部门审批人");
+      this.sod(actor, "PRE", pre.id, pre.status, "S3", "事前申请人不得担任部门审批人");
     }
     const reason = this.rejectReasonText(comment);
     pre.deptApproverId = actor.id;
@@ -3678,7 +3691,7 @@ export class ProcurementService {
       fromStatus: "submitted",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("②-2 事前驳回", reason),
+      comment: this.note("事前驳回", reason),
       skipped: false,
     });
     return clone(pre);
@@ -3776,7 +3789,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "draft",
       actorId: actor.id,
-      comment: `②-4 创建报销草稿，关联 ${pre.docNo}`,
+      comment: `创建报销草稿，关联 ${pre.docNo}`,
       skipped: false,
     });
     return clone(expense);
@@ -3830,7 +3843,7 @@ export class ProcurementService {
       fromStatus: expense.status,
       toStatus: expense.status,
       actorId: actor.id,
-      comment: expense.status === "rejected" ? "②-4 按驳回意见修改报销，尚未重新提交" : "②-4 修改报销草稿",
+      comment: expense.status === "rejected" ? "按驳回意见修改报销，尚未重新提交" : "修改报销草稿",
       skipped: false,
     });
     return clone(expense);
@@ -3866,7 +3879,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "submitted",
       actorId: actor.id,
-      comment: from === "rejected" ? "②-4 驳回后重新提交，已占用事前申请" : "②-4 提交报销，已占用事前申请",
+      comment: from === "rejected" ? "驳回后重新提交，已占用事前申请" : "提交报销，已占用事前申请",
       skipped: false,
     });
     return clone(expense);
@@ -3878,7 +3891,7 @@ export class ProcurementService {
     this.assertStatus(expense.status, "submitted", "报销");
     this.requireRole(actor, "dept");
     if (actor.id === expense.applicantId) {
-      this.sod(actor, "EXP", expense.id, expense.status, "S3", "S3 报销申请人不得担任部门审批人");
+      this.sod(actor, "EXP", expense.id, expense.status, "S3", "报销申请人不得担任部门审批人");
     }
     expense.deptApproverId = actor.id;
     expense.status = "dept_approved";
@@ -3889,7 +3902,7 @@ export class ProcurementService {
       fromStatus: "submitted",
       toStatus: "dept_approved",
       actorId: actor.id,
-      comment: this.note("②-5 部门审批通过", comment),
+      comment: this.note("部门审批通过", comment),
       skipped: false,
     });
     return clone(expense);
@@ -3901,7 +3914,7 @@ export class ProcurementService {
     this.assertStatus(expense.status, "submitted", "报销");
     this.requireRole(actor, "dept");
     if (actor.id === expense.applicantId) {
-      this.sod(actor, "EXP", expense.id, expense.status, "S3", "S3 报销申请人不得担任部门审批人");
+      this.sod(actor, "EXP", expense.id, expense.status, "S3", "报销申请人不得担任部门审批人");
     }
     const reason = this.rejectReasonText(comment);
     expense.deptApproverId = actor.id;
@@ -3916,7 +3929,7 @@ export class ProcurementService {
       fromStatus: "submitted",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("②-5 部门驳回", reason),
+      comment: this.note("部门驳回", reason),
       skipped: false,
     });
     return clone(expense);
@@ -3964,7 +3977,7 @@ export class ProcurementService {
       fromStatus: "dept_approved",
       toStatus: "ticket_checked",
       actorId: actor.id,
-      comment: "②-6 财务审票通过。审票人记为记账人",
+      comment: "财务审票通过。审票人记为记账人",
       skipped: false,
     });
     if (!over) {
@@ -3977,7 +3990,7 @@ export class ProcurementService {
         fromStatus: "ticket_checked",
         toStatus: "payment_approved",
         actorId: actor.id,
-        comment: "②-7 未超报销限额，跳过加签",
+        comment: "未超报销限额，跳过加签",
         skipped: true,
         skippedReason: "below_threshold",
       });
@@ -4013,7 +4026,7 @@ export class ProcurementService {
       fromStatus: "dept_approved",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("②-6 财务审票退回", reason),
+      comment: this.note("财务审票退回", reason),
       skipped: false,
     });
     return clone(expense);
@@ -4038,7 +4051,7 @@ export class ProcurementService {
       fromStatus: "ticket_checked",
       toStatus: "finance_cosigned",
       actorId: actor.id,
-      comment: this.note("②-7 报销超额，财务加签", comment),
+      comment: this.note("报销超额，财务加签", comment),
       skipped: false,
     });
     if (ceoRequired) {
@@ -4051,7 +4064,7 @@ export class ProcurementService {
       fromStatus: "finance_cosigned",
       toStatus: "payment_approved",
       actorId: actor.id,
-      comment: "②-7 未达报销总经理档，跳过总经理，待出纳付款",
+      comment: "未达报销总经理档，跳过总经理，待出纳付款",
       skipped: true,
       skippedReason: "below_threshold",
     });
@@ -4083,7 +4096,7 @@ export class ProcurementService {
       fromStatus: "ticket_checked",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("②-7 财务退回加签", reason),
+      comment: this.note("财务退回加签", reason),
       skipped: false,
     });
     return clone(expense);
@@ -4106,7 +4119,7 @@ export class ProcurementService {
       fromStatus: "finance_cosigned",
       toStatus: "payment_approved",
       actorId: actor.id,
-      comment: this.note("②-7 总经理批准报销", comment),
+      comment: this.note("总经理批准报销", comment),
       skipped: false,
     });
     return clone(expense);
@@ -4134,7 +4147,7 @@ export class ProcurementService {
       fromStatus: "finance_cosigned",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("②-7 总经理驳回", reason),
+      comment: this.note("总经理驳回", reason),
       skipped: false,
     });
     return clone(expense);
@@ -4161,7 +4174,7 @@ export class ProcurementService {
       fromStatus: "payment_approved",
       toStatus: "rejected",
       actorId: actor.id,
-      comment: this.note("②-8 出纳退回报销", reason),
+      comment: this.note("出纳退回报销", reason),
       skipped: false,
     });
     return clone(expense);
@@ -4174,7 +4187,7 @@ export class ProcurementService {
     this.assertStatus(expense.status, "payment_approved", "报销");
     if (!expense.ticketCheckerId) this.fail("INVALID_STATE", "缺少审票人", 409);
     if (actor.id === expense.ticketCheckerId) {
-      this.sod(actor, "EXP", expense.id, expense.status, "S2", "S2 报销审票人不得担任付款人（记账人 ≠ 付款人）");
+      this.sod(actor, "EXP", expense.id, expense.status, "S2", "报销审票人不得担任付款人（记账人 ≠ 付款人）");
     }
     const ref = this.requiredText(bankRef, "银行回单号");
     if (ref.length > 64) this.fail("INVALID_BANK_REF", "银行回单号过长");
@@ -4189,7 +4202,7 @@ export class ProcurementService {
       fromStatus: "payment_approved",
       toStatus: "paid",
       actorId: actor.id,
-      comment: `②-8 出纳打款至员工账户 ${expense.employeeAccount}`,
+      comment: `出纳打款至员工账户 ${expense.employeeAccount}`,
       skipped: false,
     });
     return clone(expense);
@@ -4288,17 +4301,17 @@ export class ProcurementService {
 
     for (const pr of this.store.prs.values()) {
       if (isApplicant(pr) && (pr.status === "draft" || pr.status === "rejected")) {
-        items.push(this.todoItem("PR", pr, pr.purpose, "applicant", pr.status === "rejected" ? "①-1 被驳回，改完重新提交" : "①-1 请购草稿待提交"));
+        items.push(this.todoItem("PR", pr, pr.purpose, "applicant", pr.status === "rejected" ? "被驳回，改完重新提交" : "请购草稿待提交"));
       } else if (roles.has("dept") && pr.status === "submitted" && !isApplicant(pr)) {
-        items.push(this.todoItem("PR", pr, pr.purpose, "dept", "①-2 部门审批", { action: "dept-approve", actionLabel: "通过", rejectAction: "dept-reject" }));
+        items.push(this.todoItem("PR", pr, pr.purpose, "dept", "部门审批", { action: "dept-approve", actionLabel: "通过", rejectAction: "dept-reject" }));
       } else if (roles.has("finance") && pr.status === "dept_approved" && pr.financeGate === "required") {
-        items.push(this.todoItem("PR", pr, pr.purpose, "finance", "①-3 财务加签", { action: "finance-approve", actionLabel: "通过", rejectAction: "finance-reject" }));
+        items.push(this.todoItem("PR", pr, pr.purpose, "finance", "财务加签", { action: "finance-approve", actionLabel: "通过", rejectAction: "finance-reject" }));
       } else if (roles.has("ceo") && pr.status === "finance_approved" && pr.ceoGate === "required") {
-        items.push(this.todoItem("PR", pr, pr.purpose, "ceo", "①-4 总经理审批", { action: "ceo-approve", actionLabel: "通过", rejectAction: "ceo-reject" }));
+        items.push(this.todoItem("PR", pr, pr.purpose, "ceo", "总经理审批", { action: "ceo-approve", actionLabel: "通过", rejectAction: "ceo-reject" }));
       } else if (roles.has("admin") && pr.status === "sourcing") {
-        items.push(this.todoItem("PR", pr, pr.purpose, "admin", "①-5 询价比价 / 免比价"));
+        items.push(this.todoItem("PR", pr, pr.purpose, "admin", "询价比价 / 免比价"));
       } else if (roles.has("admin") && pr.status === "ready_for_po") {
-        items.push(this.todoItem("PR", pr, pr.purpose, "admin", "①-6 下采购单 PO"));
+        items.push(this.todoItem("PR", pr, pr.purpose, "admin", "下采购单 PO"));
       }
     }
 
@@ -4306,20 +4319,20 @@ export class ProcurementService {
       const readyToPay = gatesDone([prepay.financeGate, prepay.ceoGate])
         && ["dept_approved", "finance_cosigned", "ceo_approved"].indexOf(prepay.status) >= 0;
       if (isApplicant(prepay) && (prepay.status === "draft" || prepay.status === "rejected")) {
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "applicant", prepay.status === "rejected" ? "①-P1 被驳回，改完重新提交" : "①-P1 预付草稿待提交"));
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "applicant", prepay.status === "rejected" ? "被驳回，改完重新提交" : "预付草稿待提交"));
       } else if (roles.has("dept") && prepay.status === "submitted" && !isApplicant(prepay)) {
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "dept", "①-P2 部门审批", { action: "prepay-dept", actionLabel: "通过", rejectAction: "prepay-dept-reject" }));
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "dept", "部门审批", { action: "prepay-dept", actionLabel: "通过", rejectAction: "prepay-dept-reject" }));
       } else if (roles.has("finance") && prepay.status === "dept_approved" && prepay.financeGate === "required") {
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "①-P3 财务加签", { action: "prepay-fin", actionLabel: "财务加签", rejectAction: "prepay-finance-reject" }));
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "财务加签", { action: "prepay-fin", actionLabel: "财务加签", rejectAction: "prepay-finance-reject" }));
       } else if (roles.has("ceo") && prepay.status === "finance_cosigned" && prepay.ceoGate === "required") {
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "ceo", "①-P4 总经理批准", { action: "prepay-ceo", actionLabel: "总经理批准", rejectAction: "prepay-ceo-reject" }));
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "ceo", "总经理批准", { action: "prepay-ceo", actionLabel: "总经理批准", rejectAction: "prepay-ceo-reject" }));
       } else if (roles.has("finance") && readyToPay) {
         // ①-P5：财务加签/总经理档都过了（或按矩阵跳过），等财务批准付款
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "①-P5 批准预付待付", { action: "prepay-pay-approve", actionLabel: "批准预付", rejectAction: "prepay-payment-reject" }));
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "批准预付待付", { action: "prepay-pay-approve", actionLabel: "批准预付", rejectAction: "prepay-payment-reject" }));
       } else if (roles.has("cashier") && prepay.status === "finance_payment_approved") {
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "cashier", "①-P6 出纳付预付款"));
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "cashier", "出纳付预付款"));
       } else if (roles.has("finance") && prepay.status === "paid") {
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "①-P7 记预付账款"));
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "记预付账款"));
       }
     }
 
@@ -4327,22 +4340,22 @@ export class ProcurementService {
       const poTitle = this.store.prs.get(po.prId)?.purpose || "采购单";
       const livePrepay = this.livePrepay(po.id);
       if (po.status === "awaiting_prepay" && roles.has("admin") && !livePrepay) {
-        items.push(this.todoItem("PO", po, poTitle, "admin", "①-P1 提预付（采购单待预付）"));
+        items.push(this.todoItem("PO", po, poTitle, "admin", "提预付（采购单待预付）"));
       } else if (po.status === "awaiting_receipt" && isApplicant(po)) {
-        items.push(this.todoItem("PO", po, poTitle, "applicant", "①-7 收货验收"));
+        items.push(this.todoItem("PO", po, poTitle, "applicant", "收货验收"));
       } else if (po.status === "partially_received" && isApplicant(po)) {
-        items.push(this.todoItem("PO", po, poTitle, "applicant", "①-7 继续收货验收"));
+        items.push(this.todoItem("PO", po, poTitle, "applicant", "继续收货验收"));
       } else if (po.status === "fully_received" && !po.dispositionDone && roles.has("admin")) {
-        items.push(this.todoItem("PO", po, poTitle, "admin", "①-8 建卡 / 费用化 / 低值入库"));
+        items.push(this.todoItem("PO", po, poTitle, "admin", "建卡 / 费用化 / 低值入库"));
       } else if (po.status === "fully_received" && po.dispositionDone && roles.has("finance") && !this.hasFormalInvoice(po.id)) {
-        items.push(this.todoItem("PO", po, poTitle, "finance", "①-9 登记进项发票"));
+        items.push(this.todoItem("PO", po, poTitle, "finance", "登记进项发票"));
       } else if (po.status === "fully_received" && roles.has("finance") && this.hasFormalInvoice(po.id) && !this.hasMatch(po.id)) {
-        items.push(this.todoItem("PO", po, poTitle, "finance", "①-10 三单匹配"));
+        items.push(this.todoItem("PO", po, poTitle, "finance", "三单匹配"));
       } else if (po.status === "matched" && roles.has("admin")) {
         if (livePrepay && livePrepay.status === "settled_with_balance") {
-          items.push(this.todoItem("PO", po, poTitle, "admin", "①-P9 发起尾款（预付核销后余额）"));
+          items.push(this.todoItem("PO", po, poTitle, "admin", "发起尾款（预付核销后余额）"));
         } else if (!livePrepay) {
-          items.push(this.todoItem("PO", po, poTitle, "admin", "①-11 发起付款"));
+          items.push(this.todoItem("PO", po, poTitle, "admin", "发起付款"));
         }
       }
     }
@@ -4353,37 +4366,37 @@ export class ProcurementService {
       // 付款单没有 applicantId：发起人就是 requestedBy。
       const payRow = { ...payment, applicantId: payment.requestedBy };
       if (roles.has("finance") && payment.status === "submitted") {
-        items.push(this.todoItem("PAY", payRow, label, "finance", (tail ? "①-P9 财务批准尾款" : "①-12 财务批准付款"), { action: "pay-approve", actionLabel: tail ? "批准尾款" : "批准付款", rejectAction: "pay-finance-reject" }));
+        items.push(this.todoItem("PAY", payRow, label, "finance", (tail ? "财务批准尾款" : "财务批准付款"), { action: "pay-approve", actionLabel: tail ? "批准尾款" : "批准付款", rejectAction: "pay-finance-reject" }));
       } else if (roles.has("ceo") && payment.status === "finance_approved" && payment.ceoGate === "required") {
-        items.push(this.todoItem("PAY", payRow, label, "ceo", tail ? "①-P9 总经理批准尾款" : "①-12 总经理批准付款", { action: "pay-ceo", actionLabel: "总经理批准", rejectAction: "pay-ceo-reject" }));
+        items.push(this.todoItem("PAY", payRow, label, "ceo", tail ? "总经理批准尾款" : "总经理批准付款", { action: "pay-ceo", actionLabel: "总经理批准", rejectAction: "pay-ceo-reject" }));
       } else if (roles.has("cashier") && (payment.status === "ceo_approved" || (payment.status === "finance_approved" && payment.ceoGate !== "required"))) {
-        items.push(this.todoItem("PAY", payRow, label, "cashier", tail ? "①-P9 出纳付尾款" : "①-13 出纳付款"));
+        items.push(this.todoItem("PAY", payRow, label, "cashier", tail ? "出纳付尾款" : "出纳付款"));
       }
     }
 
     for (const pre of this.store.pres.values()) {
       if (isApplicant(pre) && (pre.status === "draft" || pre.status === "rejected")) {
-        items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", pre.status === "rejected" ? "②-1 被驳回，改完重新提交" : "②-1 事前申请草稿待提交"));
+        items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", pre.status === "rejected" ? "被驳回，改完重新提交" : "事前申请草稿待提交"));
       } else if (roles.has("dept") && pre.status === "submitted" && !isApplicant(pre)) {
-        items.push(this.todoItem("PRE", pre, pre.purpose, "dept", "②-2 部门审批", { action: "pre-dept", actionLabel: "通过", rejectAction: "pre-dept-reject" }));
+        items.push(this.todoItem("PRE", pre, pre.purpose, "dept", "部门审批", { action: "pre-dept", actionLabel: "通过", rejectAction: "pre-dept-reject" }));
       } else if (isApplicant(pre) && pre.status === "approved" && !pre.consumedByExpenseId) {
-        items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", "②-4 提报销（事前已批准）"));
+        items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", "提报销（事前已批准）"));
       }
     }
 
     for (const expense of this.store.expenses.values()) {
       if (isApplicant(expense) && (expense.status === "draft" || expense.status === "rejected")) {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "applicant", expense.status === "rejected" ? "②-4 被驳回，改完重新提交" : "②-4 报销草稿待提交"));
+        items.push(this.todoItem("EXP", expense, expense.purpose, "applicant", expense.status === "rejected" ? "被驳回，改完重新提交" : "报销草稿待提交"));
       } else if (roles.has("dept") && expense.status === "submitted" && !isApplicant(expense)) {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "dept", "②-5 部门审批", { action: "exp-dept", actionLabel: "通过", rejectAction: "exp-dept-reject" }));
+        items.push(this.todoItem("EXP", expense, expense.purpose, "dept", "部门审批", { action: "exp-dept", actionLabel: "通过", rejectAction: "exp-dept-reject" }));
       } else if (roles.has("finance") && expense.status === "dept_approved") {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "finance", "②-6 财务审票", { action: "exp-ticket", actionLabel: "审票", rejectAction: "exp-ticket-reject" }));
+        items.push(this.todoItem("EXP", expense, expense.purpose, "finance", "财务审票", { action: "exp-ticket", actionLabel: "审票", rejectAction: "exp-ticket-reject" }));
       } else if (roles.has("finance") && expense.status === "ticket_checked" && expense.financeGate === "required") {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "finance", "②-7 超额加签", { action: "exp-cosign", actionLabel: "加签", rejectAction: "exp-cosign-reject" }));
+        items.push(this.todoItem("EXP", expense, expense.purpose, "finance", "超额加签", { action: "exp-cosign", actionLabel: "加签", rejectAction: "exp-cosign-reject" }));
       } else if (roles.has("ceo") && expense.status === "finance_cosigned" && expense.ceoGate === "required") {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "ceo", "②-7 总经理加签", { action: "exp-ceo", actionLabel: "加签", rejectAction: "exp-ceo-reject" }));
+        items.push(this.todoItem("EXP", expense, expense.purpose, "ceo", "总经理加签", { action: "exp-ceo", actionLabel: "加签", rejectAction: "exp-ceo-reject" }));
       } else if (roles.has("cashier") && expense.status === "payment_approved") {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "cashier", "②-8 打款给员工"));
+        items.push(this.todoItem("EXP", expense, expense.purpose, "cashier", "打款给员工"));
       }
     }
 
@@ -4575,7 +4588,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "awaiting_delivery",
       actorId: actor.id,
-      comment: "到货，退出①-E 跟催，回到待核销",
+      comment: "到货，结束跟催，回到待核销",
       skipped: false,
     });
   }
@@ -4916,8 +4929,8 @@ export class ProcurementService {
     if (band === "low") {
       prepay.financeGate = "skipped";
       prepay.ceoGate = "skipped";
-      this.skipPrepay(prepay, actor, "dept_approved", "finance_cosigned", "①-P3 未达预付财务阈，跳过");
-      this.skipPrepay(prepay, actor, "finance_cosigned", "ceo_approved", "①-P4 未达预付总经理阈，跳过");
+      this.skipPrepay(prepay, actor, "dept_approved", "finance_cosigned", "未达预付财务阈，跳过");
+      this.skipPrepay(prepay, actor, "finance_cosigned", "ceo_approved", "未达预付总经理阈，跳过");
       return;
     }
     if (band === "mid") {
@@ -5019,7 +5032,7 @@ export class ProcurementService {
     }
     pr.status = "sourcing";
     pr.updatedAt = this.now();
-    const hint = pr.rfqRequired ? "进入 ①-5，须三家比价" : "未强制比价，须填写免比价原因码后进入下单";
+    const hint = pr.rfqRequired ? "进入比价环节，须三家比价" : "未强制比价，须填写免比价原因码后进入下单";
     this.audit({
       entity: "PR",
       entityId: pr.id,
@@ -5069,7 +5082,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: po.status,
       actorId: actor.id,
-      comment: po.status === "fully_received" ? `收齐。D4=${po.disposition}` : "部分收货",
+      comment: po.status === "fully_received" ? `收齐。去向 ${DISPOSITION_TEXT[po.disposition]}` : "部分收货",
       skipped: false,
     });
     this.releaseOverdueOnArrival(po, actor);
@@ -5113,7 +5126,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: grn.status,
       actorId: actor.id,
-      comment: comment ?? `①-7 验收结果 ${result}`,
+      comment: comment ?? `验收结果 ${result}`,
       skipped: false,
     });
     if (grn.status === "confirmed") this.applyReceipt(po, actor);

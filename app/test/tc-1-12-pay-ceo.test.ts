@@ -59,7 +59,7 @@ test("TC-①-12 付款达总经理档须总经理批准后才能出纳付款", a
     assert.equal(paid.status, 200, JSON.stringify(paid.body));
     assert.equal(paid.body.status, "paid");
     assert.equal(handle.store.pos.get(po.id)?.status, "paid");
-    assert.ok(auditsOf(handle, "PAY", payment.id).some((row) => row.comment.includes("①-12 总经理批准付款")));
+    assert.ok(auditsOf(handle, "PAY", payment.id).some((row) => row.comment.includes("总经理批准付款")));
   } finally {
     await app.close();
   }
@@ -79,7 +79,7 @@ test("TC-①-12 未达总经理档时跳过并留审计，出纳可直接付款"
       (row) => row.skipped && row.skippedReason === "below_threshold",
     );
     assert.ok(skip);
-    assert.match(skip.comment, /①-12 未达付款总经理档/);
+    assert.match(skip.comment, /未达付款总经理档/);
 
     const ceoRejected = await call(app, people.ceo, "POST", `/api/payments/${payment.id}/ceo-approve`);
     assert.equal(ceoRejected.status, 409);

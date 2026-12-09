@@ -64,7 +64,7 @@ test("限额设置只有系统管理员能读能改", async () => {
     const read = await call(app, settings, "GET", "/api/settings/thresholds");
     assert.equal(read.status, 200, JSON.stringify(read.body));
     assert.equal(read.body.thresholds.THR_CNY_PAY, "30000.00");
-    assert.equal(read.body.labels.THR_CNY_PAY, "①-12 付款总经理档");
+    assert.equal(read.body.labels.THR_CNY_PAY, "付款总经理档");
   } finally {
     await app.close();
   }

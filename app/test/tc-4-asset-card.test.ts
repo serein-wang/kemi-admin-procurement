@@ -234,7 +234,7 @@ test("TC-①-8a 建卡表单七个字段都带标题，资产卡上显示规格�
     for (const caption of ["资产编号", "资产名称", "规格名称", "保管部门", "保管人（使用人）", "购入日期", "存放位置"]) {
       assert.match(html, new RegExp(`labeled\\("${caption}", `));
     }
-    assert.match(html, /①-8a 固定资产建卡：资产编号、资产名称、规格名称、保管部门、保管人、购入日期、存放位置/);
+    assert.match(html, /固定资产建卡：资产编号、资产名称、规格名称、保管部门、保管人、购入日期、存放位置/);
     assert.match(html, /assetBits\.push\("规格 " \+ card\.spec\)/);
     assert.match(html, /assetBits\.push\("保管部门 " \+ card\.deptId\)/);
     assert.match(html, /assetBits\.push\("购入 " \+ card\.purchaseDate\)/);

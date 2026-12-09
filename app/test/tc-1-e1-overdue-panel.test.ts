@@ -76,7 +76,7 @@ test("①-E1 超期清单面板：空清单写清阈值与口径，不留白", a
     const panel = loadPanel(String(page.body));
     const empty = panel({ overdueDays: 30, asOf: "2026-12-06T07:26:40.307Z", items: [], flagged: [] });
     const text = flatText(empty);
-    assert.match(text, /①-E1 超期清单 · 阈值 30 天 · 超期 0 张/);
+    assert.match(text, /超期清单 · 阈值 30 天 · 超期 0 张/);
     assert.match(text, /扫描时间 2026-12-06 07:26/);
     assert.match(text, /口径：已付款超过 30 天仍未验收/);
     assert.match(text, /没有超期预付。已付款且超过 30 天未验收的预付单会列在这里。/);
@@ -127,7 +127,7 @@ test("①-E1 超期清单面板：每张单列出单号、金额、已付天数�
       ],
     });
     const text = flatText(filled);
-    assert.match(text, /①-E1 超期清单 · 阈值 30 天 · 超期 2 张/);
+    assert.match(text, /超期清单 · 阈值 30 天 · 超期 2 张/);
     assert.match(text, /本次新标记 1 张/);
     assert.match(text, /PPY-0001 · 400.00 CNY · 已付 66 天（阈值 30 天）/);
     assert.match(text, /采购单 PO-0009 · 付款日 2026-10-01 · 状态 已超期 · 本次已标记超期/);
@@ -156,9 +156,9 @@ test("①-E1 按钮点下去把扫描结果留在页面上，并给出摘要提�
     assert.match(html, /if \(overdueReport\) wrap\.append\(renderOverduePanel\(overdueReport\)\);/);
 
     // 按钮带说明，点完给摘要，不再是笼统的「已完成」
-    assert.match(html, /运行①-E1超期清单/);
+    assert.match(html, /运行超期清单/);
     assert.match(html, /扫描已付款超过约定天数仍未验收的预付单/);
-    assert.match(html, /"①-E1 超期清单：阈值 " \+ report\.overdueDays \+ " 天，超期 " \+ report\.items\.length/);
+    assert.match(html, /"超期清单：阈值 " \+ report\.overdueDays \+ " 天，超期 " \+ report\.items\.length/);
     assert.match(html, /await refresh\(\);\s*\n\s*return;/);
 
     // 阈值没配置时给可操作的提示，而不是一句占位符报错

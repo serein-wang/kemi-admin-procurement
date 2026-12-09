@@ -23,8 +23,8 @@ test("TC-① happy after_delivery 请购到付款", async () => {
     assert.equal(approved.body.rfqRequired, true);
     const skips = auditsOf(handle, "PR", pr.id).filter((row) => row.skipped && row.skippedReason === "below_threshold");
     assert.equal(skips.length, 2);
-    assert.ok(skips.some((row) => row.comment.includes("①-3")));
-    assert.ok(skips.some((row) => row.comment.includes("①-4")));
+    assert.ok(skips.some((row) => /(未达财务阈|系统设置关闭财务加签)/.test(row.comment)));
+    assert.ok(skips.some((row) => /(未达总经理阈|系统设置关闭总经理审批)/.test(row.comment)));
 
     const quoted = await call(app, admin, "POST", `/api/pr/${pr.id}/rfq`, {
       quotes: [

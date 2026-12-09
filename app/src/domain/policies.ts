@@ -24,12 +24,12 @@ export type PolicyConfig = Record<PolicyKey, GatePolicy>;
 export const GATE_POLICIES: readonly GatePolicy[] = ["auto", "always", "skip"];
 
 export const POLICY_LABELS: Record<PolicyKey, string> = {
-  GATE_PR_FINANCE: "①-3 请购财务加签",
-  GATE_PR_CEO: "①-4 请购总经理审批",
-  GATE_RFQ: "①-5 三家比价",
-  GATE_PAY_CEO: "①-12 付款总经理审批",
-  GATE_REIM_COSIGN: "②-7 报销超额财务加签",
-  GATE_REIM_CEO: "②-7 报销总经理审批",
+  GATE_PR_FINANCE: "请购财务加签",
+  GATE_PR_CEO: "请购总经理审批",
+  GATE_RFQ: "三家比价",
+  GATE_PAY_CEO: "付款总经理审批",
+  GATE_REIM_COSIGN: "报销超额财务加签",
+  GATE_REIM_CEO: "报销总经理审批",
 };
 
 export const GATE_POLICY_LABELS: Record<GatePolicy, string> = {

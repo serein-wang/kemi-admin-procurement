@@ -39,7 +39,7 @@ test("①-P1 提预付表单带标题与提示，提交前前端先拦缺项", a
     assert.match(html, /labeled\("预付金额", amount\)/);
     assert.match(html, /labeled\("合同号（与形式发票二选一）", contract\)/);
     assert.match(html, /labeled\("形式发票号（与合同二选一）", proforma\)/);
-    assert.match(html, /①-P1 提预付：合同号与形式发票号至少填一个，预付金额要小于采购单金额/);
+    assert.match(html, /提预付：合同号与形式发票号至少填一个，预付金额要小于采购单金额/);
 
     // 前端拦截三类缺项，不发请求
     assert.match(html, /notice\("error", "先填预付金额"\)/);

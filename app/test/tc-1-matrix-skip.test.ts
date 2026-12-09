@@ -20,7 +20,7 @@ test("中额跳过总经理，高额两关都必审", async () => {
     const afterFinance = await call(app, finance, "POST", `/api/pr/${mid.id}/finance-approve`);
     assert.equal(afterFinance.status, 200, JSON.stringify(afterFinance.body));
     assert.equal(afterFinance.body.status, "sourcing");
-    const ceoSkip = auditsOf(handle, "PR", mid.id).find((row) => row.skipped && row.comment.includes("①-4"));
+    const ceoSkip = auditsOf(handle, "PR", mid.id).find((row) => row.skipped && row.comment.includes("总经理"));
     assert.equal(ceoSkip?.skippedReason, "below_threshold");
 
     const high = await createSubmitted(app, applicant, { qty: 1, estUnitPrice: "50000.00", purpose: "高额" });

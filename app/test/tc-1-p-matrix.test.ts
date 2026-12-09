@@ -24,7 +24,7 @@ test("TC-①-P-matrix 中额跳过总经理，全额预付与比例、合同按�
     assert.equal(midPay.body.status, "finance_payment_approved");
     const skips = auditsOf(handle, "PREPAY", mid.body.id).filter((row) => row.skipped && row.skippedReason === "below_threshold");
     assert.equal(skips.length, 1);
-    assert.equal(skips[0]?.comment.includes("①-P4"), true);
+    assert.equal(skips[0]?.comment.includes("预付总经理"), true);
 
     const fullPo = await issueTermsPo(app, people, { unitPrice: "100.00", paymentTerms: "prepay", purpose: "全额预付" });
     const full = await call(app, people.admin, "POST", "/api/prepay", {

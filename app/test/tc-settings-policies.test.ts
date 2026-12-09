@@ -80,7 +80,7 @@ test("审批开关只有系统管理员能读能改，非法取值被拒", async
     const read = await call(app, settings, "GET", "/api/settings/thresholds");
     assert.equal(read.status, 200, JSON.stringify(read.body));
     assert.equal(read.body.policies.GATE_PR_FINANCE, "auto");
-    assert.equal(read.body.policyLabels.GATE_PR_FINANCE, "①-3 请购财务加签");
+    assert.equal(read.body.policyLabels.GATE_PR_FINANCE, "请购财务加签");
     assert.equal(read.body.gatePolicyLabels.always, "一律必须");
 
     const saved = await call(app, settings, "PUT", "/api/settings/thresholds", {

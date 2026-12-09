@@ -9,7 +9,7 @@ test("①-10 三单匹配在页面上写清是哪三单、卡在哪一步", asyn
     const html = String(page.body);
 
     // 标题直接点名三张单据
-    assert.match(html, /①-10 三单匹配：采购单、收货单、进项发票三张单据核对一致后才能付款/);
+    assert.match(html, /三单匹配：采购单、收货单、进项发票三张单据核对一致后才能付款/);
 
     // 三行逐条列出，缺哪张就标红
     assert.match(html, /item\("①", "采购单", po\.docNo/);
@@ -19,9 +19,9 @@ test("①-10 三单匹配在页面上写清是哪三单、卡在哪一步", asyn
     assert.match(html, /已确认收货单有 " \+ grns\.length \+ " 张，匹配只认 1 张/);
 
     // 每种卡点都有明确下一步
-    assert.match(html, /还差一步：行政先完成 ①-8a 建卡 或 ①-8b 费用化 \/ 低值入库/);
+    assert.match(html, /还差一步：行政先完成建卡，或费用化 \/ 低值入库/);
     assert.match(html, /还差一步：需要恰好 1 张已确认收货单/);
-    assert.match(html, /还差一步：财务先登记正式进项发票（①-9）/);
+    assert.match(html, /还差一步：财务先登记正式进项发票/);
     assert.match(html, /还差一步：预付单要处于「待到货」/);
 
     // 结论：一致 / 金额不符 / 已匹配 / 预付核对

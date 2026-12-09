@@ -76,8 +76,8 @@ test("①-P9 财务环节的尾款单据写明「尾款」、应付余额与批�
 
     // 采购单卡片也标出待付尾款与尾款单号
     assert.match(html, /po\.status === "payment_pending" && tailPay \? "待付尾款" : statusLabel\(po\.status\)/);
-    assert.match(html, /①-P9 尾款 " \+ tailPay\.docNo/);
-    assert.match(html, /①-P9 尾款（预付核销后余额，复用①-11 流程）/);
+    assert.match(html, /尾款 " \+ tailPay\.docNo/);
+    assert.match(html, /尾款（预付核销后的余额，走同一套付款审批）/);
   } finally {
     await app.close();
   }

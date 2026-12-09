@@ -732,7 +732,7 @@
     <div class="grid" id="work-grid">
     <section id="create-col" hidden>
       <div class="card" id="pr-card" hidden>
-        <h2>①-1 新建请购</h2>
+        <h2>新建请购</h2>
         <form id="pr-form">
           <label>事由</label>
           <input name="purpose" value="会议室显示器" required />
@@ -767,7 +767,7 @@
         </form>
       </div>
       <div class="card" id="pre-card" hidden>
-        <h2>②-1 事前申请</h2>
+        <h2>事前申请</h2>
         <form id="pre-form">
           <label>事由</label>
           <input name="purpose" value="垫付办公耗材" required />
@@ -1285,7 +1285,7 @@
       block.className = "doc";
       block.dataset.panel = "overdue";
       const title = document.createElement("strong");
-      title.textContent = "①-E1 超期清单 · 阈值 " + report.overdueDays + " 天 · 超期 " + items.length + " 张";
+      title.textContent = "超期清单 · 阈值 " + report.overdueDays + " 天 · 超期 " + items.length + " 张";
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = [
@@ -1713,7 +1713,7 @@
 
           const head = document.createElement("div");
           head.className = "rfq-matrix-head";
-          head.textContent = "①-5 登记供应商报价 · 数量按申请数量（合计 " + totalQty
+          head.textContent = "登记供应商报价 · 数量按申请数量（合计 " + totalQty
             + " 件），单价自填，小计自动算；不足 3 家要写明原因，在下方选定 1 家后下采购单。";
           panel.append(head);
 
@@ -1978,7 +1978,7 @@
         box.className = "rfq-result";
         const head = document.createElement("div");
         head.className = "meta";
-        head.textContent = "①-5 比价结果 · " + quote.quotes.length + " 家 · 选定"
+        head.textContent = "比价结果 · " + quote.quotes.length + " 家 · 选定"
           + (quotedVendor || "—") + " · 比价人 " + userName(quote.comparerId);
         box.append(head);
         if (quote.shortQuoteReason) {
@@ -2020,19 +2020,19 @@
         poDetail.push("下单 " + userName(po.issuerId));
         poDetail.push("供应商 " + vendorName(po.vendorId));
         poDetail.push("验收人 " + userName(po.applicantId));
-        poDetail.push("D4 " + (po.disposition === "asset" ? "固定资产" : po.disposition === "expense" ? "费用/低值" : "未定"));
-        if (po.dispositionMode === "asset") poDetail.push("①-8a 已建资产卡");
-        if (po.dispositionMode === "expense") poDetail.push("①-8b 已费用化（不入库存）");
-        if (po.dispositionMode === "inventory") poDetail.push("①-8b 已低值入库（见台账）");
+        poDetail.push("去向 " + (po.disposition === "asset" ? "固定资产" : po.disposition === "expense" ? "费用/低值" : "未定"));
+        if (po.dispositionMode === "asset") poDetail.push("已建资产卡");
+        if (po.dispositionMode === "expense") poDetail.push("已费用化（不入库存）");
+        if (po.dispositionMode === "inventory") poDetail.push("已低值入库（见台账）");
         if (po.erpInboundRefs.length) poDetail.push("入库 " + po.erpInboundRefs.join(","));
       }
       for (const note of invoiceNotes(po.id)) poDetail.push(note);
       if (tailPay) {
-        poDetail.push("①-P9 尾款 " + tailPay.docNo + " · 应付 " + tailPay.amount + " " + po.currency + " · " + payStageText(tailPay));
+        poDetail.push("尾款 " + tailPay.docNo + " · 应付 " + tailPay.amount + " " + po.currency + " · " + payStageText(tailPay));
         const tailCalc = tailCalcText(tailPay);
         if (tailCalc) poDetail.push(tailCalc);
       } else if (livePay) {
-        poDetail.push("①-11 付款 " + livePay.docNo + " · " + livePay.amount + " " + po.currency + " · " + payStageText(livePay));
+        poDetail.push("付款 " + livePay.docNo + " · " + livePay.amount + " " + po.currency + " · " + payStageText(livePay));
       }
       appendPurchaseDetail(block, po, poDetail);
       const actions = document.createElement("div");
@@ -2075,7 +2075,7 @@
         choice.className = "disposition-choice";
         const legend = document.createElement("div");
         legend.className = "choice-title";
-        legend.textContent = "①-8b 处理选项（二选一）";
+        legend.textContent = "处理选项（二选一）";
         const options = document.createElement("div");
         options.className = "disposition-options";
         const radios = [];
@@ -2132,7 +2132,7 @@
         shelfLabel.append(shelf);
         const fields = document.createElement("div");
         fields.className = "disposition-fields";
-        fields.append(warehouseLabel, shelfLabel, button("确认 ①-8b", "disposition", po.id));
+        fields.append(warehouseLabel, shelfLabel, button("确认", "disposition", po.id));
         const syncFields = () => {
           const picked = radios.find((row) => row.checked);
           const isInventory = picked && picked.value === "inventory";
@@ -2177,7 +2177,7 @@
         form.className = "asset-form";
         const title = document.createElement("div");
         title.className = "asset-form-title";
-        title.textContent = "①-8a 固定资产建卡：资产编号、资产名称、规格名称、保管部门、保管人、购入日期、存放位置";
+        title.textContent = "固定资产建卡：资产编号、资产名称、规格名称、保管部门、保管人、购入日期、存放位置";
         form.append(
           title,
           labeled("资产编号", assetNo),
@@ -2210,7 +2210,7 @@
         form.className = "prepay-form";
         const title = document.createElement("div");
         title.className = "asset-form-title";
-        title.textContent = "①-P1 提预付：合同号与形式发票号至少填一个，预付金额要小于采购单金额 "
+        title.textContent = "提预付：合同号与形式发票号至少填一个，预付金额要小于采购单金额 "
           + po.amount + " " + po.currency;
         form.append(
           title,
@@ -2560,7 +2560,7 @@
       block.append(title, meta);
       appendRejectReason(block, pay);
       appendPayDetail(block, pay, workspaceDoc("PO", pay.poId), [
-        isTail ? "①-P9 尾款（预付核销后余额，复用①-11 流程）" : "①-11 付款",
+        isTail ? "尾款（预付核销后的余额，走同一套付款审批）" : "付款",
         "记账人 " + userName(pay.voucherCreatorId),
         pay.financeApproverId ? (isTail ? "财务批准尾款 " : "财务批准 ") + userName(pay.financeApproverId) : "",
         pay.ceoApproverId ? (isTail ? "总经理批准尾款 " : "总经理批准 ") + userName(pay.ceoApproverId) : "",
@@ -2692,7 +2692,7 @@
       if (hasRole("finance")) {
         const tools = document.createElement("div");
         tools.className = "row";
-        tools.append(button("运行①-E1超期清单", "overdue-scan", "all"));
+        tools.append(button("运行超期清单", "overdue-scan", "all"));
         const hint = document.createElement("span");
         hint.className = "hint";
         hint.textContent = "扫描已付款超过约定天数仍未验收的预付单，命中即标记「已超期」并可跟催";
@@ -2807,7 +2807,7 @@
         countEl.textContent = "0 条台账";
         const empty = document.createElement("div");
         empty.className = "wh-empty";
-        empty.textContent = "还没有低值入库。①-8b 选「低值入库」后，台账会出现在这里。";
+        empty.textContent = "还没有低值入库。选「低值入库」后，台账会出现在这里。";
         panel.append(empty);
         return;
       }
@@ -3287,7 +3287,7 @@
       box.dataset.role = "three-way";
       const head = document.createElement("div");
       head.className = "three-way-head";
-      head.textContent = "①-10 三单匹配：采购单、收货单、进项发票三张单据核对一致后才能付款";
+      head.textContent = "三单匹配：采购单、收货单、进项发票三张单据核对一致后才能付款";
       box.append(head);
 
       const list = document.createElement("div");
@@ -3341,13 +3341,13 @@
         foot.textContent = "已匹配（" + match.docNo + " · 记账人 " + userName(match.matchedBy) + "），可以发起付款";
       } else if (!po.dispositionDone) {
         foot.className = "three-way-foot wait";
-        foot.textContent = "还差一步：行政先完成 ①-8a 建卡 或 ①-8b 费用化 / 低值入库";
+        foot.textContent = "还差一步：行政先完成建卡，或费用化 / 低值入库";
       } else if (grns.length !== 1) {
         foot.className = "three-way-foot wait";
         foot.textContent = "还差一步：需要恰好 1 张已确认收货单";
       } else if (!invoice) {
         foot.className = "three-way-foot wait";
-        foot.textContent = "还差一步：财务先登记正式进项发票（①-9）";
+        foot.textContent = "还差一步：财务先登记正式进项发票";
       } else if (po.paymentTerms === "prepay") {
         if (!prepayReady) {
           foot.className = "three-way-foot wait";
@@ -3611,7 +3611,7 @@
       else if (row.entity === "PAY") {
         const po = workspaceDoc("PO", doc.poId);
         appendDetail(parent, [
-          doc.sourceType === "prepay_tail" ? "尾款（预付核销后的应付余额）" : "①-11 付款",
+          doc.sourceType === "prepay_tail" ? "尾款（预付核销后的应付余额）" : "付款",
           po ? "采购单 " + po.docNo : "",
           payStageText(doc),
         ]);
@@ -5426,7 +5426,7 @@
             if (text.includes("PREPAY_OVERDUE_DAYS")) {
               notice(
                 "error",
-                "①-E1 超期清单没跑成：超期天数阈值 PREPAY_OVERDUE_DAYS 还是占位符。"
+                "超期清单没跑成：超期天数阈值 PREPAY_OVERDUE_DAYS 还是占位符。"
                   + "请系统管理员在规则里填入天数（例如 30），再运行本清单。",
               );
               return;
@@ -5436,7 +5436,7 @@
           overdueReport = report;
           notice(
             "ok",
-            "①-E1 超期清单：阈值 " + report.overdueDays + " 天，超期 " + report.items.length
+            "超期清单：阈值 " + report.overdueDays + " 天，超期 " + report.items.length
               + " 张，本次新标记 " + report.flagged.length + " 张",
           );
           await refresh();

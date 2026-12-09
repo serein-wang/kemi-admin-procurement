@@ -40,7 +40,7 @@ test("预付到财务：①-P3 必审进财务待办；小额跳过加签后由 
     const midTodo = find(financeTodos, mid.body.id);
     assert.ok(midTodo, "中额预付必须在财务待办里");
     assert.equal(midTodo.queue, "finance");
-    assert.match(midTodo.step, /①-P3/);
+    assert.match(midTodo.step, /财务加签/);
     assert.equal(midTodo.action, "prepay-fin");
 
     // 小额预付（< 3000）：①-P3 按矩阵跳过，但 ①-P5 批准预付仍然是财务的活
@@ -56,7 +56,7 @@ test("预付到财务：①-P3 必审进财务待办；小额跳过加签后由 
     const smallTodo = find(financeAfterSmall, small.body.id);
     assert.ok(smallTodo, "小额预付跳过加签后必须出现在财务待办（①-P5）");
     assert.equal(smallTodo.queue, "finance");
-    assert.match(smallTodo.step, /①-P5/);
+    assert.match(smallTodo.step, /批准预付待付/);
     assert.equal(smallTodo.action, "prepay-pay-approve");
 
     // 财务批准待付 → 出纳待办 ①-P6
@@ -67,7 +67,7 @@ test("预付到财务：①-P3 必审进财务待办；小额跳过加签后由 
     const cashierTodo = find(await todosOf(app, people.cashier), small.body.id);
     assert.ok(cashierTodo, "批准待付后必须进 ①-P6 出纳待办");
     assert.equal(cashierTodo.queue, "cashier");
-    assert.match(cashierTodo.step, /①-P6/);
+    assert.match(cashierTodo.step, /出纳付预付款/);
 
     // 出纳付完 → 财务 ①-P7 记预付账款
     const paid = await call(app, people.cashier, "POST", `/api/prepay/${small.body.id}/pay`, { bankRef: "BANK-TODO-1" });
@@ -75,7 +75,7 @@ test("预付到财务：①-P3 必审进财务待办；小额跳过加签后由 
     assert.equal(find(await todosOf(app, people.cashier), small.body.id), undefined);
     const accrueTodo = find(await todosOf(app, people.finance), small.body.id);
     assert.ok(accrueTodo, "付款后财务要看到 ①-P7 记账");
-    assert.match(accrueTodo.step, /①-P7/);
+    assert.match(accrueTodo.step, /记预付账款/);
   } finally {
     await app.close();
   }
@@ -113,7 +113,7 @@ test("①-12 / ①-13 付款单：财务批准、总经理、出纳付款都进�
     assert.equal(ceoOk.status, 200, JSON.stringify(ceoOk.body));
     const cashierTodo = find(await todosOf(app, people.cashier), pay.body.id);
     assert.ok(cashierTodo, "总经理批完必须进出纳待办（①-13）");
-    assert.match(cashierTodo.step, /①-13/);
+    assert.match(cashierTodo.step, /出纳付款/);
   } finally {
     await app.close();
   }
@@ -129,7 +129,7 @@ test("采购单与请购的办理步骤也在待办里：比价、下单、收�
     await call(app, people.dept, "POST", `/api/pr/${pr.id}/dept-approve`);
     const sourcingTodo = find(await todosOf(app, people.admin), pr.id);
     assert.ok(sourcingTodo, "比价步骤必须进行政专员待办");
-    assert.match(sourcingTodo.step, /①-5/);
+    assert.match(sourcingTodo.step, /询价比价/);
 
     // 比价完 → 待下单 ①-6
     await call(app, people.admin, "POST", `/api/pr/${pr.id}/rfq`, {
@@ -137,7 +137,7 @@ test("采购单与请购的办理步骤也在待办里：比价、下单、收�
     });
     const readyTodo = find(await todosOf(app, people.admin), pr.id);
     assert.ok(readyTodo, "待下单必须进行政专员待办");
-    assert.match(readyTodo.step, /①-6/);
+    assert.match(readyTodo.step, /下采购单/);
 
     const po = await call(app, people.admin, "POST", `/api/pr/${pr.id}/issue-po`, { paymentTerms: "after_delivery", vendorName: "夹具供应商" });
     assert.equal(po.status, 200, JSON.stringify(po.body));
@@ -145,32 +145,32 @@ test("采购单与请购的办理步骤也在待办里：比价、下单、收�
     // 下单后 → 申请人 ①-7 收货验收
     const receiveTodo = find(await todosOf(app, people.applicant), po.body.id);
     assert.ok(receiveTodo, "下单后必须进申请人收货待办");
-    assert.match(receiveTodo.step, /①-7/);
+    assert.match(receiveTodo.step, /收货验收/);
     assert.equal(receiveTodo.entity, "PO");
 
     // 收齐但没处置 → 行政专员 ①-8
     await call(app, people.applicant, "POST", `/api/po/${po.body.id}/receive`, { result: "accepted" });
     const disposeTodo = find(await todosOf(app, people.admin), po.body.id);
     assert.ok(disposeTodo, "收齐后必须进 ①-8 建卡/入库待办");
-    assert.match(disposeTodo.step, /①-8/);
+    assert.match(disposeTodo.step, /建卡/);
 
     // 处置完没发票 → 财务 ①-9
     await call(app, people.admin, "POST", `/api/po/${po.body.id}/expense`);
     const invoiceTodo = find(await todosOf(app, people.finance), po.body.id);
     assert.ok(invoiceTodo, "处置完必须进财务 ①-9 登记发票待办");
-    assert.match(invoiceTodo.step, /①-9/);
+    assert.match(invoiceTodo.step, /登记进项发票/);
 
     // 有发票没匹配 → 财务 ①-10
     await call(app, people.finance, "POST", "/api/invoices", { poId: po.body.id, invoiceNo: "INV-TODO-2", invoiceType: "special", amount: "2000.00", tax: "0.00" });
     const matchTodo = find(await todosOf(app, people.finance), po.body.id);
     assert.ok(matchTodo, "有发票必须进财务 ①-10 匹配待办");
-    assert.match(matchTodo.step, /①-10/);
+    assert.match(matchTodo.step, /三单匹配/);
 
     // 匹配完 → 行政专员 ①-11 发起付款
     await call(app, people.finance, "POST", "/api/matches", { poId: po.body.id });
     const payRequestTodo = find(await todosOf(app, people.admin), po.body.id);
     assert.ok(payRequestTodo, "匹配完必须进 ①-11 发起付款待办");
-    assert.match(payRequestTodo.step, /①-11/);
+    assert.match(payRequestTodo.step, /发起付款/);
   } finally {
     await app.close();
   }
@@ -191,7 +191,7 @@ test("报销②-8 与事前②-4：出纳打款和提报销都在待办里", asy
     await call(app, people.dept, "POST", `/api/pre/${pre.body.id}/dept-approve`);
     const preTodo = find(await todosOf(app, people.applicant), pre.body.id);
     assert.ok(preTodo, "事前批准后申请人要看到 ②-4 提报销");
-    assert.match(preTodo.step, /②-4/);
+    assert.match(preTodo.step, /提报销/);
 
     // 报销：部门 → 审票 → 加签 → 出纳 ②-8
     const exp = await call(app, people.applicant, "POST", "/api/exp", {
@@ -216,7 +216,7 @@ test("报销②-8 与事前②-4：出纳打款和提报销都在待办里", asy
     assert.equal(finalState.body.status, "payment_approved", JSON.stringify(finalState.body));
     const cashierTodo = find(await todosOf(app, people.cashier), exp.body.id);
     assert.ok(cashierTodo, "报销批完必须进出纳 ②-8 待办");
-    assert.match(cashierTodo.step, /②-8/);
+    assert.match(cashierTodo.step, /打款给员工/);
   } finally {
     await app.close();
   }
