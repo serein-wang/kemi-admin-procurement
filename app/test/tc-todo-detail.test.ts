@@ -250,7 +250,8 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(html, /allWarehouse\.textContent = "全部仓库"/);
     assert.match(html, /button\("确认去向", "disposition", po\.id\)/);
     assert.match(html, /button\("领用", "inventory-issue", item\.id\)/);
-    assert.match(html, /button\("全部归还", "inventory-return", item\.id, "ghost"\)/);
+    assert.match(html, /"归还 · " \+ userName\(issue\.recipientId\) \+ " " \+ issue\.qty \+ " 件"/);
+    assert.match(html, /back\.dataset\.issue = issue\.id;/);
     assert.match(html, /function inventoryStatusLabel\(status\)/);
     assert.match(html, /领用记录/);
     assert.match(html, /button\("作废发票", "invoice-cancel", formalInvoice\.id, "danger"\)/);

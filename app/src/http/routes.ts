@@ -528,6 +528,7 @@ export async function registerRoutes(
     return handle.service.returnInventory(session.userId, (request.params as { id: string }).id, {
       qty: input.qty === undefined ? undefined : typeof input.qty === "number" ? input.qty : Number(input.qty),
       reason: typeof input.reason === "string" ? input.reason : null,
+      issueId: typeof input.issueId === "string" && input.issueId.trim() ? input.issueId.trim() : null,
     });
   });
 

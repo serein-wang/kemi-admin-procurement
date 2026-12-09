@@ -1525,11 +1525,14 @@ export class ProcurementService {
     return clone(item);
   }
 
-  /** ①-8b 归还：领用人把实物退回台账，按最新领用记录先冲。 */
+  /**
+   * 归还：哪条领用退的，就冲哪条——`issueId` 指定领用记录（谁领的、领多少、哪天领的），
+   * 不指定才按最新领用记录先冲（批量归还）。审计意见里写明退回人。
+   */
   returnInventory(
     actorId: string,
     itemId: string,
-    input: { qty?: number; reason?: string | null },
+    input: { qty?: number; reason?: string | null; issueId?: string | null },
   ): InventoryItem {
     const actor = this.requireUser(actorId);
     this.requireRole(actor, "admin");
@@ -1538,46 +1541,77 @@ export class ProcurementService {
     const open = item.issues.filter((issue) => issue.returnedAt === null);
     const openQty = open.reduce((sum, issue) => sum + issue.qty, 0);
     if (openQty === 0) this.fail("INVENTORY_NOT_ISSUED", "该台账没有未归还的领用", 409);
-    const qty = input.qty ?? openQty;
-    if (!Number.isInteger(qty) || qty < 1 || qty > openQty) {
-      this.fail("INVALID_QTY", `归还数量须为 1 到 ${openQty} 的整数`, 422);
+    const target = input.issueId ? open.find((issue) => issue.id === input.issueId) : undefined;
+    if (input.issueId && !target) {
+      this.fail("ISSUE_NOT_OPEN", "这条领用记录不存在或已经归还，请刷新后再选", 409);
+    }
+    const limit = target ? target.qty : openQty;
+    const qty = input.qty ?? limit;
+    if (!Number.isInteger(qty) || qty < 1 || qty > limit) {
+      this.fail("INVALID_QTY", `归还数量须为 1 到 ${limit} 的整数`, 422);
     }
     const reason = (input.reason ?? "").trim() || null;
     const now = this.now();
-    let left = qty;
-    for (let index = open.length - 1; index >= 0 && left > 0; index -= 1) {
-      const issue = open[index]!;
-      if (issue.qty <= left) {
-        issue.returnedAt = now;
-        issue.returnReason = reason;
-        left -= issue.qty;
+    const returnedBy = new Set<string>();
+    if (target) {
+      returnedBy.add(target.recipientId);
+      if (qty === target.qty) {
+        target.returnedAt = now;
+        target.returnReason = reason;
       } else {
-        // 部分归还：拆成一条已归还和一条仍在领用的记录，保留原时间。
+        // 部分归还：拆成一条已归还和一条仍在领用的记录，领用人与原领用时间都保留。
         const back: InventoryIssue = {
           id: this.store.nextId("ISSUE"),
-          qty: left,
-          recipientId: issue.recipientId,
-          issuedById: issue.issuedById,
-          issuedAt: issue.issuedAt,
+          qty,
+          recipientId: target.recipientId,
+          issuedById: target.issuedById,
+          issuedAt: target.issuedAt,
           returnedAt: now,
           returnReason: reason,
-          note: issue.note,
+          note: target.note,
         };
-        issue.qty -= left;
+        target.qty -= qty;
         item.issues.push(back);
-        left = 0;
+      }
+    } else {
+      let left = qty;
+      for (let index = open.length - 1; index >= 0 && left > 0; index -= 1) {
+        const issue = open[index]!;
+        returnedBy.add(issue.recipientId);
+        if (issue.qty <= left) {
+          issue.returnedAt = now;
+          issue.returnReason = reason;
+          left -= issue.qty;
+        } else {
+          const back: InventoryIssue = {
+            id: this.store.nextId("ISSUE"),
+            qty: left,
+            recipientId: issue.recipientId,
+            issuedById: issue.issuedById,
+            issuedAt: issue.issuedAt,
+            returnedAt: now,
+            returnReason: reason,
+            note: issue.note,
+          };
+          issue.qty -= left;
+          item.issues.push(back);
+          left = 0;
+        }
       }
     }
     item.issuedQty -= qty;
     item.status = this.inventoryStatus(item);
     item.updatedAt = now;
+    const who = [...returnedBy]
+      .map((id) => this.store.users.get(id)?.displayName ?? id)
+      .join("、");
     this.audit({
       entity: "INVT",
       entityId: item.id,
       fromStatus: "issued",
       toStatus: item.status,
       actorId: actor.id,
-      comment: this.note(`归还：${item.itemName} × ${qty}`, reason ?? undefined),
+      comment: this.note(`归还：${item.itemName} × ${qty}（${who} 退回）`, reason ?? undefined),
       skipped: false,
     });
     return clone(item);

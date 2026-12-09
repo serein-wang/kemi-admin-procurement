@@ -645,6 +645,7 @@
     .wh-table td.wh-ops button + button { margin-left: 6px; }
     .wh-table tr.wh-action-row > td { background: #f7f9fc; }
     .wh-action-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+    .wh-action-form .labeled.wide { flex: 1 1 360px; max-width: 460px; }
     .wh-action-form .meta { flex: 1 1 100%; margin: 0 0 2px; }
     .wh-empty { padding: 26px 10px; text-align: center; color: var(--muted); font-size: 13px; }
     .wh-status { display: inline-block; padding: 3px 8px; border-radius: 5px; background: #eff2f6; color: #53647a; font-size: 12px; font-weight: 650; white-space: nowrap; }
@@ -2371,7 +2372,18 @@
         reason.placeholder = "归还原因，可空";
         reason.dataset.field = "inventory-return-reason";
         reason.dataset.id = item.id;
-        actions.append(reason, button("全部归还", "inventory-return", item.id, "ghost"));
+        actions.append(reason);
+        // 一条领用一个归还按钮：还的是谁的、几件，按钮上直接写清楚
+        for (const issue of (item.issues || []).filter((row) => !row.returnedAt)) {
+          const back = button(
+            "归还 · " + userName(issue.recipientId) + " " + issue.qty + " 件",
+            "inventory-return",
+            item.id,
+            "ghost",
+          );
+          back.dataset.issue = issue.id;
+          actions.append(back);
+        }
       }
       if (actions.childElementCount > 0) block.append(actions);
     
@@ -2782,6 +2794,11 @@
       renderAudits();
     }
 
+    function wideLabel(label) {
+      label.classList.add("wide");
+      return label;
+    }
+
     /** 库存台账里展开的领用/归还表单：填完就在这一行办，办完台账与领用记录一起刷新。 */
     function warehouseActionRow(item, remaining) {
       const tr = document.createElement("tr");
@@ -2793,13 +2810,43 @@
       const hint = document.createElement("div");
       hint.className = "meta";
       if (warehouseAction && warehouseAction.mode === "return") {
-        hint.textContent = item.itemName + " · 已领用 " + item.issuedQty + " 件，归还后库存回到 " + item.qty + " 件";
+        // 归还必须落到具体那条领用：谁领的、几件、哪天领的，退回后冲的就是这条
+        const open = (item.issues || []).filter((issue) => !issue.returnedAt).slice().reverse();
+        hint.textContent = item.itemName + " · 还有 " + open.length + " 条未归还，共 " + item.issuedQty + " 件";
+        const record = document.createElement("select");
+        record.dataset.field = "wh-issue";
+        record.dataset.id = item.id;
+        for (const issue of open) {
+          const option = document.createElement("option");
+          option.value = issue.id;
+          option.textContent = userName(issue.recipientId) + " · " + issue.qty + " 件 · "
+            + String(issue.issuedAt).slice(0, 10) + " 领用" + (issue.note ? " · " + issue.note : "");
+          record.append(option);
+        }
+        const qty = document.createElement("input");
+        qty.type = "number";
+        qty.min = "1";
+        qty.max = String(open[0] ? open[0].qty : item.issuedQty);
+        qty.value = String(open[0] ? open[0].qty : item.issuedQty);
+        qty.dataset.field = "wh-return-qty";
+        qty.dataset.id = item.id;
+        const pickIssue = (issueId) => {
+          const picked = open.find((issue) => issue.id === issueId);
+          if (!picked) return;
+          record.value = picked.id;
+          qty.max = String(picked.qty);
+          qty.value = String(picked.qty);
+        };
+        record.addEventListener("change", () => pickIssue(record.value));
+        if (warehouseAction.issueId) pickIssue(warehouseAction.issueId);
         const reason = document.createElement("input");
         reason.placeholder = "归还原因，可空";
         reason.dataset.field = "wh-return-reason";
         reason.dataset.id = item.id;
         form.append(
           hint,
+          wideLabel(labeled("归还哪条领用（谁领的）", record)),
+          labeled("归还数量", qty),
           labeled("归还原因", reason),
           button("确认归还", "wh-return", item.id, "ghost"),
           button("取消", "wh-cancel", item.id, "ghost"),
@@ -3086,7 +3133,7 @@
         table.className = "wh-table";
         const head = document.createElement("thead");
         const headRow = document.createElement("tr");
-        for (const text of ["领用时间", "物品", "仓库", "数量", "领用人", "经办人", "状态", "备注"]) {
+        for (const text of ["领用时间", "物品", "仓库", "数量", "领用人", "经办人", "状态", "备注", "操作"]) {
           const th = document.createElement("th");
           th.textContent = text;
           headRow.append(th);
@@ -3119,6 +3166,15 @@
             ? (entry.issue.returnReason ? "归还：" + entry.issue.returnReason : "已归还")
             : (entry.issue.note || "—");
           tr.append(noteTd);
+          const opsTd = document.createElement("td");
+          opsTd.className = "wh-ops";
+          if (manage && entry.state === "open") {
+            const back = button("归还", "wh-return-issue", entry.row.id, "ghost");
+            back.dataset.issue = entry.issue.id;
+            opsTd.append(back);
+          }
+          if (!opsTd.childElementCount) opsTd.textContent = "—";
+          tr.append(opsTd);
           body.append(tr);
         }
         table.append(head, body);
@@ -5272,6 +5328,19 @@
         if (form) form.scrollIntoView({ behavior: "smooth", block: "nearest" });
         return;
       }
+      if (act === "wh-return-issue") {
+        if (!canManageWarehouse()) {
+          notice("error", "只有仓库管理员能领用或归还");
+          return;
+        }
+        warehouseTab = "stock";
+        warehouseFilter.status = "";
+        warehouseAction = { id, mode: "return", issueId: target.dataset.issue || null };
+        renderWarehouse();
+        const form = document.querySelector(".wh-action-row");
+        if (form) form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        return;
+      }
       if (act === "wh-cancel") {
         warehouseAction = null;
         renderWarehouse();
@@ -5292,9 +5361,16 @@
             });
             notice("ok", "已领用，库存已扣减");
           } else {
+            const issueId = fieldValue("wh-issue", id);
+            if (!issueId) throw new Error("请先选要归还哪条领用");
+            const qtyText = fieldValue("wh-return-qty", id).trim();
             await api("/api/inventory/" + id + "/return", {
               method: "POST",
-              body: JSON.stringify({ reason: fieldValue("wh-return-reason", id) }),
+              body: JSON.stringify({
+                issueId,
+                qty: qtyText ? Number(qtyText) : undefined,
+                reason: fieldValue("wh-return-reason", id),
+              }),
             });
             notice("ok", "已归还，库存已恢复");
           }
@@ -5447,7 +5523,10 @@
         if (act === "inventory-return") {
           await api("/api/inventory/" + id + "/return", {
             method: "POST",
-            body: JSON.stringify({ reason: fieldValue("inventory-return-reason", id) }),
+            body: JSON.stringify({
+              issueId: target.dataset.issue || null,
+              reason: fieldValue("inventory-return-reason", id),
+            }),
           });
         }
         if (act === "asset") {
