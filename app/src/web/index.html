@@ -641,6 +641,11 @@
     .wh-chip.blue { background: var(--blue-soft); color: var(--blue); }
     .wh-chip.green { background: #e7f6ee; color: #15644b; }
     .wh-table { min-width: 760px; }
+    .wh-table td.wh-ops { white-space: nowrap; }
+    .wh-table td.wh-ops button + button { margin-left: 6px; }
+    .wh-table tr.wh-action-row > td { background: #f7f9fc; }
+    .wh-action-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+    .wh-action-form .meta { flex: 1 1 100%; margin: 0 0 2px; }
     .wh-empty { padding: 26px 10px; text-align: center; color: var(--muted); font-size: 13px; }
     .wh-status { display: inline-block; padding: 3px 8px; border-radius: 5px; background: #eff2f6; color: #53647a; font-size: 12px; font-weight: 650; white-space: nowrap; }
     .wh-status.green { background: #e7f6ee; color: #15644b; }
@@ -823,7 +828,7 @@
       <div class="card">
         <h2>仓库台账 <span id="warehouse-count" class="meta"></span></h2>
         <div class="wh-hero">
-          <p>公共查询入口：所有登录账号都能查全部低值易耗品的库存、领用人和领用记录。维护仓库、领用与归还只对仓库管理员开放。</p>
+          <p>公共查询入口：所有登录账号都能查全部低值易耗品的库存、领用人和领用记录。仓库管理员可以直接在台账里领用与归还，不用回单据区；维护仓库只对仓库管理员开放。</p>
           <span id="warehouse-role" class="wh-status"></span>
         </div>
         <div id="warehouse-panel"></div>
@@ -901,6 +906,8 @@
     let currentView = "work";
     let warehouseTab = "stock";
     const warehouseFilter = { warehouseId: "", status: "", recipientId: "", keyword: "" };
+    /** 库存台账里正在展开的领用/归还表单：{ id, mode: "issue" | "return" }，一次只开一行。 */
+    let warehouseAction = null;
     let auditDocNo = "";
     const REJECT_URL = {
       "dept-reject": (id) => "/api/pr/" + id + "/dept-reject",
@@ -2775,6 +2782,66 @@
       renderAudits();
     }
 
+    /** 库存台账里展开的领用/归还表单：填完就在这一行办，办完台账与领用记录一起刷新。 */
+    function warehouseActionRow(item, remaining) {
+      const tr = document.createElement("tr");
+      tr.className = "wh-action-row";
+      const td = document.createElement("td");
+      td.colSpan = 9;
+      const form = document.createElement("div");
+      form.className = "wh-action-form";
+      const hint = document.createElement("div");
+      hint.className = "meta";
+      if (warehouseAction && warehouseAction.mode === "return") {
+        hint.textContent = item.itemName + " · 已领用 " + item.issuedQty + " 件，归还后库存回到 " + item.qty + " 件";
+        const reason = document.createElement("input");
+        reason.placeholder = "归还原因，可空";
+        reason.dataset.field = "wh-return-reason";
+        reason.dataset.id = item.id;
+        form.append(
+          hint,
+          labeled("归还原因", reason),
+          button("确认归还", "wh-return", item.id, "ghost"),
+          button("取消", "wh-cancel", item.id, "ghost"),
+        );
+      } else {
+        hint.textContent = item.itemName + " · 在库 " + remaining + " 件，领用后库存自动减少";
+        const recipient = document.createElement("select");
+        recipient.dataset.field = "wh-recipient";
+        recipient.dataset.id = item.id;
+        for (const user of workspace.users) {
+          if (user.status && user.status !== "active") continue;
+          const option = document.createElement("option");
+          option.value = user.id;
+          option.textContent = user.displayName;
+          recipient.append(option);
+        }
+        const qty = document.createElement("input");
+        qty.type = "number";
+        qty.min = "1";
+        qty.max = String(remaining);
+        qty.value = "1";
+        qty.placeholder = "最多 " + remaining + " 件";
+        qty.dataset.field = "wh-qty";
+        qty.dataset.id = item.id;
+        const note = document.createElement("input");
+        note.placeholder = "领用备注，可空";
+        note.dataset.field = "wh-note";
+        note.dataset.id = item.id;
+        form.append(
+          hint,
+          labeled("领用人", recipient),
+          labeled("数量（在库 " + remaining + " 件）", qty),
+          labeled("备注", note),
+          button("确认领用", "wh-issue", item.id),
+          button("取消", "wh-cancel", item.id, "ghost"),
+        );
+      }
+      td.append(form);
+      tr.append(td);
+      return tr;
+    }
+
     function renderWarehouse() {
       const panel = document.querySelector("#warehouse-panel");
       const countEl = document.querySelector("#warehouse-count");
@@ -2937,7 +3004,7 @@
           table.className = "wh-table";
           const head = document.createElement("thead");
           const headRow = document.createElement("tr");
-          for (const text of ["物品", "台账编号", "仓库", "在库/入库", "已领用", "状态", "当前领用人", "最近领用"]) {
+          for (const text of ["物品", "台账编号", "仓库", "在库/入库", "已领用", "状态", "当前领用人", "最近领用", "操作"]) {
             const th = document.createElement("th");
             th.textContent = text;
             headRow.append(th);
@@ -2972,7 +3039,19 @@
             const latestTd = document.createElement("td");
             latestTd.textContent = latest ? String(latest.issuedAt).slice(0, 10) : "—";
             tr.append(latestTd);
+            const remaining = Math.max(0, row.qty - row.issuedQty);
+            const opsTd = document.createElement("td");
+            opsTd.className = "wh-ops";
+            if (manage && row.status !== "cancelled") {
+              if (remaining > 0) opsTd.append(button("领用", "wh-issue-open", row.id, "ghost"));
+              if (row.issuedQty > 0) opsTd.append(button("归还", "wh-return-open", row.id, "ghost"));
+            }
+            if (!opsTd.childElementCount) opsTd.textContent = "—";
+            tr.append(opsTd);
             body.append(tr);
+            if (warehouseAction && warehouseAction.id === row.id && manage) {
+              body.append(warehouseActionRow(row, remaining));
+            }
           }
           table.append(head, body);
           tableWrap.append(table);
@@ -5179,6 +5258,51 @@
       if (act === "toggle-ended") {
         showEnded = !showEnded;
         renderDocs();
+        return;
+      }
+      // 仓库台账里直接领用/归还：展开一行表单，提交后台账与领用记录一起刷新
+      if (act === "wh-issue-open" || act === "wh-return-open") {
+        if (!canManageWarehouse()) {
+          notice("error", "只有仓库管理员能领用或归还");
+          return;
+        }
+        warehouseAction = { id, mode: act === "wh-issue-open" ? "issue" : "return" };
+        renderWarehouse();
+        const form = document.querySelector(".wh-action-row");
+        if (form) form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        return;
+      }
+      if (act === "wh-cancel") {
+        warehouseAction = null;
+        renderWarehouse();
+        return;
+      }
+      if (act === "wh-issue" || act === "wh-return") {
+        try {
+          if (act === "wh-issue") {
+            const qtyText = fieldValue("wh-qty", id).trim();
+            if (!qtyText) throw new Error("请先填领用数量");
+            await api("/api/inventory/" + id + "/issue", {
+              method: "POST",
+              body: JSON.stringify({
+                recipientId: fieldValue("wh-recipient", id),
+                qty: Number(qtyText),
+                note: fieldValue("wh-note", id),
+              }),
+            });
+            notice("ok", "已领用，库存已扣减");
+          } else {
+            await api("/api/inventory/" + id + "/return", {
+              method: "POST",
+              body: JSON.stringify({ reason: fieldValue("wh-return-reason", id) }),
+            });
+            notice("ok", "已归还，库存已恢复");
+          }
+          warehouseAction = null;
+          await refresh();
+        } catch (error) {
+          notice("error", error.message);
+        }
         return;
       }
       try {
