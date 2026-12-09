@@ -2132,7 +2132,7 @@
         shelfLabel.append(shelf);
         const fields = document.createElement("div");
         fields.className = "disposition-fields";
-        fields.append(warehouseLabel, shelfLabel, button("确认", "disposition", po.id));
+        fields.append(warehouseLabel, shelfLabel, button("确认去向", "disposition", po.id));
         const syncFields = () => {
           const picked = radios.find((row) => row.checked);
           const isInventory = picked && picked.value === "inventory";

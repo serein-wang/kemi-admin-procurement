@@ -248,7 +248,7 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(html, /disposition-option/);
     assert.match(html, /function renderWarehouse\(\)/);
     assert.match(html, /allWarehouse\.textContent = "全部仓库"/);
-    assert.match(html, /button\("确认", "disposition", po\.id\)/);
+    assert.match(html, /button\("确认去向", "disposition", po\.id\)/);
     assert.match(html, /button\("领用", "inventory-issue", item\.id\)/);
     assert.match(html, /button\("全部归还", "inventory-return", item\.id, "ghost"\)/);
     assert.match(html, /function inventoryStatusLabel\(status\)/);
