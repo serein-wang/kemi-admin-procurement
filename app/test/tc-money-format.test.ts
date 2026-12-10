@@ -82,14 +82,14 @@ test("金额按千分位分节（从右往左三位一分），整元不补零�
   }
 });
 
-test("分隔符只是展示：单据里存的、输入框里的仍是纯数字串", async () => {
+test("分隔符只是展示：库里存纯数字串，输入框先放原始值再格式化", async () => {
   const { app, handle } = await boot();
   try {
     const page = await app.inject({ method: "GET", url: "/" });
     const html = String(page.body);
-    // 输入框直接吃原始数字串，不经过 money()
-    assert.match(html, /amount\.value = po\.amount;/);
-    assert.match(html, /value: card\.location|textControl\(line\.estUnitPrice/);
+    // 输入框的初值是原始数字串，随后交给 moneyInput() 做显示格式；读值再 plainMoney() 去逗号
+    assert.match(html, /amount\.value = po\.amount;\s*\n\s*amount\.dataset\.field = "invoice-amount";/);
+    assert.match(html, /if \(opts\.money\) moneyInput\(input\);/);
     assert.equal(html.includes('money(po.amount);'), true);
     // 服务端存的是不带逗号的金额
     const amounts = [...handle.store.prs.values()].map((pr) => pr.amount);

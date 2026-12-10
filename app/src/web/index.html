@@ -769,7 +769,7 @@
           <label>数量</label>
           <input name="qty" type="number" min="1" step="1" value="2" required />
           <label>预估单价</label>
-          <input name="estUnitPrice" value="1500.00" required />
+          <input name="estUnitPrice" value="1,500" inputmode="decimal" data-money="1" required />
           <div class="row">
             <button type="submit">创建草稿</button>
             <button type="button" id="close-pr-create" class="ghost">收起</button>
@@ -1069,8 +1069,8 @@
         const input = document.createElement("input");
         input.value = values[key] || "";
         input.placeholder = "未配置";
-        input.inputMode = "decimal";
         input.dataset.threshold = key;
+        moneyInput(input);
         wrap.append(lab, code, input);
         grid.append(wrap);
       }
@@ -1122,7 +1122,7 @@
       if (!thresholdSettings) return;
       const values = {};
       for (const input of document.querySelectorAll("[data-threshold]")) {
-        const text = input.value.trim();
+        const text = plainMoney(input.value);
         values[input.dataset.threshold] = text === "" ? null : text;
       }
       const policies = {};
@@ -1819,10 +1819,10 @@
               const op = document.createElement("span");
               op.className = "rfq-op";
               op.textContent = "×";
-              const price = fieldInput("rfq-price-" + index + "-" + lineIndex, pr.id, "单价", vendor.price[lineIndex]);
+              const price = moneyInput(fieldInput("rfq-price-" + index + "-" + lineIndex, pr.id, "单价", vendor.price[lineIndex]));
               price.className = "rfq-price";
               price.addEventListener("input", () => {
-                vendor.price[lineIndex] = price.value;
+                vendor.price[lineIndex] = plainMoney(price.value);
                 syncVendor(index);
               });
               const sub = document.createElement("span");
@@ -1930,7 +1930,7 @@
             let hasValue = false;
             for (const row of cells[index]) {
               const q = Number(row.qty.value);
-              const price = Number(row.price.value);
+              const price = Number(plainMoney(row.price.value));
               if (Number.isFinite(q) && q > 0 && Number.isFinite(price) && price > 0) {
                 const amount = q * price;
                 sum += amount;
@@ -2221,6 +2221,7 @@
         amount.placeholder = "要小于 " + money(po.amount);
         amount.dataset.field = "prepay-amount";
         amount.dataset.id = po.id;
+        moneyInput(amount);
         const contract = document.createElement("input");
         contract.placeholder = "如 HT-2026-001";
         contract.dataset.field = "prepay-contract";
@@ -2251,6 +2252,7 @@
           amount.value = po.amount;
           amount.dataset.field = "invoice-amount";
           amount.dataset.id = po.id;
+          moneyInput(amount);
           actions.append(amount);
         }
         actions.append(button("登记正式发票", "invoice", po.id));
@@ -3617,6 +3619,39 @@
       return currency ? text + " " + currency : text;
     }
 
+    /** 去掉千分位逗号与空白，回到纯数字串——提交给服务端、参与计算都用这个。 */
+    function plainMoney(value) {
+      return String(value == null ? "" : value).replace(/[,，\s]/g, "");
+    }
+
+    /**
+     * 金额输入框：显示按千分位（12,800），聚焦编辑时回到纯数字（12800）。
+     * 只改显示——读值一律走 plainMoney，逗号不进接口也不进库。
+     */
+    function moneyInput(el) {
+      el.dataset.money = "1";
+      el.inputMode = "decimal";
+      el.autocomplete = "off";
+      const text = plainMoney(el.value);
+      if (text) el.value = money(text);
+      return el;
+    }
+
+    // 动输入框时去掉逗号好打字，离开输入框再按千分位补回来
+    document.addEventListener("focusin", (event) => {
+      const el = event.target;
+      if (el instanceof HTMLInputElement && el.dataset.money === "1") {
+        el.value = plainMoney(el.value);
+      }
+    });
+    document.addEventListener("focusout", (event) => {
+      const el = event.target;
+      if (el instanceof HTMLInputElement && el.dataset.money === "1") {
+        const text = plainMoney(el.value);
+        el.value = text ? money(text) : "";
+      }
+    });
+
     function appendPurchaseLine(parent, line, index, currency) {
       const box = document.createElement("div");
       box.className = "line-detail";
@@ -3792,7 +3827,8 @@
 
     function fieldValue(field, id) {
       const el = document.querySelector("[data-field='" + field + "'][data-id='" + id + "']");
-      return el ? el.value : "";
+      if (!el) return "";
+      return el.dataset.money === "1" ? plainMoney(el.value) : el.value;
     }
 
     function fieldInput(field, id, placeholder, value) {
@@ -4105,7 +4141,7 @@
               spec: form.get("spec"),
               purchaseUrl: form.get("purchaseUrl"),
               qty: Number(form.get("qty")),
-              estUnitPrice: String(form.get("estUnitPrice")),
+              estUnitPrice: plainMoney(form.get("estUnitPrice")),
               category: form.get("category"),
               images: prImages.map((item) => ({ name: item.name, dataUrl: item.dataUrl })),
             }],
@@ -4344,7 +4380,7 @@
       if (block.querySelector("[data-field=spec]")) line.spec = read("spec");
       if (block.querySelector("[data-field=purchaseUrl]")) line.purchaseUrl = read("purchaseUrl");
       if (block.querySelector("[data-field=qty]")) line.qty = read("qty");
-      if (block.querySelector("[data-field=estUnitPrice]")) line.estUnitPrice = read("estUnitPrice");
+      if (block.querySelector("[data-field=estUnitPrice]")) line.estUnitPrice = plainMoney(read("estUnitPrice"));
       if (block.querySelector("[data-field=category]")) line.category = read("category");
       if (block.querySelector("[data-field=invoiceNo]")) line.invoiceNo = read("invoiceNo");
     }
@@ -4392,7 +4428,7 @@
         step: "1",
         required: true,
       }));
-      appendField(block, "预估单价", textControl(line.estUnitPrice || "", { field: "estUnitPrice", required: true }));
+      appendField(block, "预估单价", textControl(line.estUnitPrice || "", { field: "estUnitPrice", required: true, money: true }));
       fillInvoiceThumbs(preview, { images: line[imageKey] }, (item) => {
         if (!item.remote && item.objectUrl) URL.revokeObjectURL(item.objectUrl);
         const at = line[imageKey].indexOf(item);
@@ -4733,7 +4769,8 @@
 
     function editValue(field) {
       const node = document.querySelector("#edit-fields [data-field='" + field + "']");
-      return node ? node.value : "";
+      if (!node) return "";
+      return node.dataset.money === "1" ? plainMoney(node.value) : node.value;
     }
 
     function appendField(parent, labelText, control) {
@@ -4754,6 +4791,7 @@
       if (opts.required) input.required = true;
       input.dataset.field = opts.field;
       if (opts.placeholder) input.placeholder = opts.placeholder;
+      if (opts.money) moneyInput(input);
       return input;
     }
 
@@ -4785,7 +4823,7 @@
         line.spec = block.querySelector("[data-field=spec]").value;
         line.purchaseUrl = block.querySelector("[data-field=purchaseUrl]").value;
         line.qty = block.querySelector("[data-field=qty]").value;
-        line.estUnitPrice = block.querySelector("[data-field=estUnitPrice]").value;
+        line.estUnitPrice = plainMoney(block.querySelector("[data-field=estUnitPrice]").value);
         line.category = block.querySelector("[data-field=category]").value;
       });
     }
@@ -4919,7 +4957,7 @@
         block.append(file, preview);
         appendField(block, "购买链接", textControl(line.purchaseUrl, { field: "purchaseUrl", type: "url", max: 2000, placeholder: "https://" }));
         appendField(block, "数量", textControl(line.qty, { field: "qty", type: "number", min: 1, step: "1", required: true }));
-        appendField(block, "预估单价", textControl(line.estUnitPrice, { field: "estUnitPrice", required: true }));
+        appendField(block, "预估单价", textControl(line.estUnitPrice, { field: "estUnitPrice", required: true, money: true }));
         if (editLines.length > 1) {
           const remove = document.createElement("button");
           remove.type = "button";
@@ -5173,7 +5211,7 @@
         linked.className = "meta";
         linked.textContent = "关联采购单 " + doc.poId + "。合同和形式发票至少保留一项。";
         fields.append(linked);
-        appendField(fields, "预付金额", textControl(doc.amount, { field: "amount", required: true }));
+        appendField(fields, "预付金额", textControl(doc.amount, { field: "amount", required: true, money: true }));
         appendField(fields, "合同号", textControl(doc.contractNo || "", { field: "contract", max: 200, placeholder: "可空" }));
         appendField(fields, "形式发票号", textControl(proformaNo, { field: "proforma", max: 200, placeholder: "可空" }));
       }
@@ -5248,7 +5286,7 @@
                 spec: line.spec,
                 purchaseUrl: line.purchaseUrl,
                 qty: Number(line.qty),
-                estUnitPrice: String(line.estUnitPrice),
+                estUnitPrice: plainMoney(line.estUnitPrice),
                 category: line.category,
                 images: (line.images || []).map((image) => (
                   image.remote && image.id && !image.dataUrl
@@ -5270,7 +5308,7 @@
                 spec: line.spec,
                 purchaseUrl: line.purchaseUrl,
                 qty: Number(line.qty),
-                estUnitPrice: String(line.estUnitPrice),
+                estUnitPrice: plainMoney(line.estUnitPrice),
                 category: line.category,
                 images: invoicePayload(line.images),
               })),
@@ -5290,14 +5328,14 @@
                 spec: line.spec,
                 purchaseUrl: line.purchaseUrl,
                 qty: Number(line.qty),
-                estUnitPrice: String(line.estUnitPrice),
+                estUnitPrice: plainMoney(line.estUnitPrice),
                 category: line.category,
                 itemImages: invoicePayload(line.itemImages),
               })),
             }),
           });
         } else if (entity === "PREPAY") {
-          const amount = editValue("amount").trim();
+          const amount = plainMoney(editValue("amount"));
           const proformaNo = editValue("proforma").trim();
           await api("/api/prepay/" + id + "/update", {
             method: "POST",
@@ -5731,7 +5769,7 @@
                 spec: line.spec,
                 purchaseUrl: line.purchaseUrl,
                 qty: Number(line.qty),
-                estUnitPrice: String(line.estUnitPrice),
+                estUnitPrice: plainMoney(line.estUnitPrice),
                 category: line.category,
                 itemImages: invoicePayload(line.itemImages),
               })),
@@ -5790,7 +5828,7 @@
               spec: line.spec,
               purchaseUrl: line.purchaseUrl,
               qty: Number(line.qty),
-              estUnitPrice: String(line.estUnitPrice),
+              estUnitPrice: plainMoney(line.estUnitPrice),
               category: line.category,
               images: invoicePayload(line.images),
             })),
