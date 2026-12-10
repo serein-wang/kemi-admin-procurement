@@ -1174,7 +1174,7 @@
         const details = Array.isArray(item.lines) && item.lines.length
           ? " · " + item.lines.map((line, index) => {
             const text = (line.itemName || (requested[index] && requested[index].itemName) || "")
-              + " " + line.qty + " × " + line.unitPrice;
+              + " " + line.qty + " × " + money(line.unitPrice);
             const diff = requested[index] && Number(requested[index].qty) !== Number(line.qty)
               ? "（申请 " + requested[index].qty + "）"
               : "";
@@ -1182,7 +1182,7 @@
           }).join("，")
           : "";
         lines.push({
-          text: item.vendorName + " · " + item.amount + " " + currency + details + " · 交期 " + item.leadTimeDays + " 天",
+          text: item.vendorName + " · " + moneyText(item.amount, currency) + details + " · 交期 " + item.leadTimeDays + " 天",
           picked: Boolean(item.selected),
         });
       }
@@ -1289,8 +1289,9 @@
         (row) => row.poId === pay.poId && row.status !== "rejected" && row.status !== "cancelled",
       );
       if (!invoice || !prepay) return "";
-      return "尾款 = 正式发票 " + invoice.amount + " − 已预付 " + prepay.amount
-        + " = 应付 " + pay.amount + " " + pay.currency + "（预付单 " + prepay.docNo + "）";
+      return "尾款 = 正式发票 " + moneyText(invoice.amount, pay.currency)
+        + " − 已预付 " + moneyText(prepay.amount, pay.currency)
+        + " = 应付 " + moneyText(pay.amount, pay.currency) + "（预付单 " + prepay.docNo + "）";
     }
 
     function shortMoment(value) {
@@ -1331,7 +1332,7 @@
         row.dataset.prepay = item.prepayId;
         const head = document.createElement("div");
         head.className = "overdue-head";
-        head.textContent = item.docNo + " · " + item.amount + " " + item.currency
+        head.textContent = item.docNo + " · " + moneyText(item.amount, item.currency)
           + " · 已付 " + item.ageDays + " 天（阈值 " + item.overdueDays + " 天）";
         const sub = document.createElement("div");
         sub.className = "meta";
@@ -1511,7 +1512,7 @@
       block.dataset.todo = row.id;
       const title = document.createElement("strong");
       title.textContent = (row.title && row.title !== row.docNo ? row.docNo + " · " + row.title : row.docNo)
-        + " · " + row.amount + " " + row.currency;
+        + " · " + moneyText(row.amount, row.currency);
       const meta = document.createElement("div");
       meta.className = "meta";
       const queueText = { applicant: "待你处理", dept: "待你审批", finance: "待你审批", ceo: "待你审批", admin: "待你办理", cashier: "待你办理" };
@@ -1613,7 +1614,7 @@
     function renderCompactDoc(kind, doc) {
       const labels = { PR: "请购", PREPAY: "预付", PRE: "事前", EXP: "报销", PO: "采购单", PAY: "付款" };
       const kindLabel = labels[kind] || kind;
-      const amount = doc.amount + " " + doc.currency;
+      const amount = moneyText(doc.amount, doc.currency);
       const block = document.createElement("div");
       block.className = "doc";
       block.dataset.compact = "todo";
@@ -1650,7 +1651,7 @@
       const block = document.createElement("div");
       block.className = "doc";
       const title = document.createElement("strong");
-      title.textContent = pr.docNo + " · " + pr.purpose + " · " + pr.amount + " " + pr.currency;
+      title.textContent = pr.docNo + " · " + pr.purpose + " · " + moneyText(pr.amount, pr.currency);
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = [
@@ -1934,7 +1935,7 @@
                 const amount = q * price;
                 sum += amount;
                 hasValue = true;
-                row.sub.textContent = "小计 " + amount.toFixed(2);
+                row.sub.textContent = "小计 " + money(amount);
                 row.sub.classList.remove("empty");
               } else {
                 row.sub.textContent = "小计 —";
@@ -1942,10 +1943,10 @@
               }
             }
             if (totalCells[index]) {
-              totalCells[index].textContent = hasValue ? sum.toFixed(2) + " " + pr.currency : "—";
+              totalCells[index].textContent = hasValue ? moneyText(sum.toFixed(2), pr.currency) : "—";
               totalCells[index].classList.toggle("empty", !hasValue);
             }
-            pickRows[index].amount.textContent = hasValue ? sum.toFixed(2) + " " + pr.currency : "待填";
+            pickRows[index].amount.textContent = hasValue ? moneyText(sum.toFixed(2), pr.currency) : "待填";
           }
 
           vendors.forEach((vendor, index) => {
@@ -2027,7 +2028,7 @@
       const block = document.createElement("div");
       block.className = "doc";
       const title = document.createElement("strong");
-      title.textContent = po.docNo + " · " + statusLabel(po.paymentTerms) + " · " + po.amount + " " + po.currency;
+      title.textContent = po.docNo + " · " + statusLabel(po.paymentTerms) + " · " + moneyText(po.amount, po.currency);
       const meta = document.createElement("div");
       meta.className = "meta";
       const livePay = (workspace.payments || []).find(
@@ -2050,11 +2051,11 @@
       }
       for (const note of invoiceNotes(po.id)) poDetail.push(note);
       if (tailPay) {
-        poDetail.push("尾款 " + tailPay.docNo + " · 应付 " + tailPay.amount + " " + po.currency + " · " + payStageText(tailPay));
+        poDetail.push("尾款 " + tailPay.docNo + " · 应付 " + moneyText(tailPay.amount, po.currency) + " · " + payStageText(tailPay));
         const tailCalc = tailCalcText(tailPay);
         if (tailCalc) poDetail.push(tailCalc);
       } else if (livePay) {
-        poDetail.push("付款 " + livePay.docNo + " · " + livePay.amount + " " + po.currency + " · " + payStageText(livePay));
+        poDetail.push("付款 " + livePay.docNo + " · " + moneyText(livePay.amount, po.currency) + " · " + payStageText(livePay));
       }
       appendPurchaseDetail(block, po, poDetail);
       const actions = document.createElement("div");
@@ -2217,7 +2218,7 @@
       const livePrepay = (workspace.prepays || []).find((row) => row.poId === po.id && row.status !== "rejected" && row.status !== "cancelled");
       if (po.status === "awaiting_prepay" && hasRole("admin") && !livePrepay) {
         const amount = document.createElement("input");
-        amount.placeholder = "要小于 " + po.amount;
+        amount.placeholder = "要小于 " + money(po.amount);
         amount.dataset.field = "prepay-amount";
         amount.dataset.id = po.id;
         const contract = document.createElement("input");
@@ -2233,7 +2234,7 @@
         const title = document.createElement("div");
         title.className = "asset-form-title";
         title.textContent = "提预付：合同号与形式发票号至少填一个，预付金额要小于采购单金额 "
-          + po.amount + " " + po.currency;
+          + moneyText(po.amount, po.currency);
         form.append(
           title,
           labeled("预付金额", amount),
@@ -2278,7 +2279,7 @@
       const block = document.createElement("div");
       block.className = "doc";
       const title = document.createElement("strong");
-      title.textContent = card.assetNo + " · " + card.name + " · " + card.capitalizedAmount + " " + card.currency;
+      title.textContent = card.assetNo + " · " + card.name + " · " + moneyText(card.capitalizedAmount, card.currency);
       const meta = document.createElement("div");
       meta.className = "meta";
       const assetBits = ["资产", statusLabel(card.status)];
@@ -2331,7 +2332,7 @@
       meta.textContent = [
         "低值台账",
         item.spec || "无规格",
-        "单价 " + item.unitPrice + " " + item.currency,
+        "单价 " + moneyText(item.unitPrice, item.currency),
         "仓库 " + warehouseName(item.warehouseId) + (item.location ? " · 货架 " + item.location : ""),
         "保管 " + userName(item.keeperId),
         "已领用 " + item.issuedQty + "/" + item.qty,
@@ -2409,7 +2410,7 @@
       const block = document.createElement("div");
       block.className = "doc";
       const title = document.createElement("strong");
-      title.textContent = prepay.docNo + " · 预付 " + prepay.amount + " " + prepay.currency;
+      title.textContent = prepay.docNo + " · 预付 " + moneyText(prepay.amount, prepay.currency);
       const settle = (workspace.settles || []).find((row) => row.prepayId === prepay.id && row.status !== "reset");
       const refund = (workspace.refunds || []).find((row) => row.prepayId === prepay.id && row.status !== "rejected");
       const meta = document.createElement("div");
@@ -2564,7 +2565,7 @@
       const isTail = pay.sourceType === "prepay_tail";
       const kindWord = isTail ? "尾款" : "付款";
       const title = document.createElement("strong");
-      title.textContent = pay.docNo + " · " + kindWord + " " + pay.amount + " " + pay.currency;
+      title.textContent = pay.docNo + " · " + kindWord + " " + moneyText(pay.amount, pay.currency);
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = (isTail ? "尾款（预付核销后的应付余额）" : "付款") + " · " + payStageText(pay);
@@ -2609,7 +2610,7 @@
       const block = document.createElement("div");
       block.className = "doc";
       const title = document.createElement("strong");
-      title.textContent = pre.docNo + " · 事前 " + pre.amount + " " + pre.currency + " · " + pre.purpose;
+      title.textContent = pre.docNo + " · 事前 " + moneyText(pre.amount, pre.currency) + " · " + pre.purpose;
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = "事前 · " + statusLabel(pre.status);
@@ -2648,7 +2649,7 @@
       const block = document.createElement("div");
       block.className = "doc";
       const title = document.createElement("strong");
-      title.textContent = expense.docNo + " · 报销 " + expense.amount + " " + expense.currency;
+      title.textContent = expense.docNo + " · 报销 " + moneyText(expense.amount, expense.currency);
       const meta = document.createElement("div");
       meta.className = "meta";
       const expenseBits = ["报销", statusLabel(expense.status)];
@@ -3464,7 +3465,7 @@
         list.append(row);
       };
 
-      item("①", "采购单", po.docNo + " · " + po.amount + " " + po.currency + " · " + statusLabel(po.paymentTerms), true);
+      item("①", "采购单", po.docNo + " · " + moneyText(po.amount, po.currency) + " · " + statusLabel(po.paymentTerms), true);
       if (grns.length === 1) {
         const grn = grns[0];
         item(
@@ -3483,7 +3484,7 @@
         );
       }
       if (invoice) {
-        item("③", "进项发票", invoice.invoiceNo + " · " + invoice.amount + " " + po.currency + " · 正式发票", true);
+        item("③", "进项发票", invoice.invoiceNo + " · " + moneyText(invoice.amount, po.currency) + " · 正式发票", true);
       } else {
         item("③", "进项发票", "还没有正式进项发票（形式发票不算，需财务先「登记正式发票」）", false);
       }
@@ -3510,16 +3511,16 @@
           foot.textContent = "还差一步：预付单要处于「待到货」，才能把预付额与正式发票一起核对";
         } else {
           foot.className = "three-way-foot ok";
-          foot.textContent = "三单齐了：核对预付 " + prepay.docNo + " · " + prepay.amount + " " + po.currency
+          foot.textContent = "三单齐了：核对预付 " + prepay.docNo + " · " + moneyText(prepay.amount, po.currency)
             + " 与正式发票是否一致，一致就可以匹配";
         }
       } else if (!sameAmount) {
         foot.className = "three-way-foot bad";
-        foot.textContent = "金额对不上：采购单 " + po.amount + " " + po.currency
-          + " ≠ 发票 " + invoice.amount + " " + po.currency + "，先作废重登发票或更正采购单再匹配";
+        foot.textContent = "金额对不上：采购单 " + moneyText(po.amount, po.currency)
+          + " ≠ 发票 " + moneyText(invoice.amount, po.currency) + "，先作废重登发票或更正采购单再匹配";
       } else {
         foot.className = "three-way-foot ok";
-        foot.textContent = "三单一致（数量 " + grns[0].qtyReceived + " 件、金额 " + po.amount + " " + po.currency
+        foot.textContent = "三单一致（数量 " + grns[0].qtyReceived + " 件、金额 " + moneyText(po.amount, po.currency)
           + "），可以匹配";
       }
       box.append(foot);
@@ -3595,9 +3596,22 @@
       appendItemImages(parent, [line]);
     }
 
+    /**
+     * 金额按会计标准分段：1234.5 → 1,234.50，-9876.5 → -9,876.50。
+     * 只动展示，「—」「待填」这类占位和非数字原样返回，输入框仍用原始数字串。
+     */
+    function money(value) {
+      const text = value == null ? "" : String(value).trim();
+      if (!text) return "";
+      const num = Number(text);
+      if (!Number.isFinite(num)) return text;
+      const [whole, decimal] = Math.abs(num).toFixed(2).split(".");
+      return (num < 0 ? "-" : "") + String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + decimal;
+    }
+
     function moneyText(price, currency) {
       if (price == null || String(price).trim() === "") return "—";
-      const text = String(price).trim();
+      const text = money(price);
       return currency ? text + " " + currency : text;
     }
 
@@ -3691,7 +3705,7 @@
       if (kind === "PREPAY") return appendPrepayFacts(parent, doc, linked);
       if (kind === "PAY") {
         const bits = [];
-        if (doc.amount) bits.push((doc.sourceType === "prepay_tail" ? "尾款金额 " : "金额 ") + doc.amount + (doc.currency ? " " + doc.currency : ""));
+        if (doc.amount) bits.push((doc.sourceType === "prepay_tail" ? "尾款金额 " : "金额 ") + (doc.currency ? moneyText(doc.amount, doc.currency) : money(doc.amount)));
         if (linked && linked.docNo) bits.push("采购单 " + linked.docNo);
         if (bits.length) appendMetaLine(parent, bits.join(" · "), "pay");
         const calc = tailCalcText(doc);
@@ -5586,7 +5600,7 @@
             return;
           }
           if (sourcePo && Number(amount) >= Number(sourcePo.amount)) {
-            notice("error", "预付金额要小于采购单金额 " + sourcePo.amount + "，等额就不是预付了");
+            notice("error", "预付金额要小于采购单金额 " + moneyText(sourcePo.amount, sourcePo.currency) + "，等额就不是预付了");
             return;
           }
           if (!contractNo && !proformaNo) {

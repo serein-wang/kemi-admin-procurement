@@ -57,7 +57,7 @@ test("①-P9 财务环节的尾款单据写明「尾款」、应付余额与批�
     // 卡片标题与阶段：尾款不是笼统的「付款」
     assert.match(html, /const isTail = pay\.sourceType === "prepay_tail";/);
     assert.match(html, /const kindWord = isTail \? "尾款" : "付款";/);
-    assert.match(html, /title\.textContent = pay\.docNo \+ " · " \+ kindWord \+ " " \+ pay\.amount \+ " " \+ pay\.currency;/);
+    assert.match(html, /title\.textContent = pay\.docNo \+ " · " \+ kindWord \+ " " \+ moneyText\(pay\.amount, pay\.currency\);/);
     assert.match(html, /尾款（预付核销后的应付余额）/);
     assert.match(html, /function payStageText\(pay\)/);
     assert.match(html, /待财务批准/);
@@ -65,7 +65,7 @@ test("①-P9 财务环节的尾款单据写明「尾款」、应付余额与批�
     assert.match(html, /待出纳付款/);
 
     // 尾款算式：正式发票 − 已预付 = 应付尾款
-    assert.match(html, /尾款 = 正式发票 " \+ invoice\.amount \+ " − 已预付 " \+ prepay\.amount/);
+    assert.match(html, /尾款 = 正式发票 " \+ moneyText\(invoice\.amount, pay\.currency\)/);
     assert.match(html, /function tailCalcText\(pay\)/);
     assert.match(html, /尾款金额 " : "金额 "/);
 

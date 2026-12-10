@@ -34,7 +34,7 @@ function extractFn(html: string, name: string): string {
 }
 
 function loadFns(html: string) {
-  const names = ["statusLabel", "prLineDetail", "docListedInTodos", "compactDocLine", "renderCompactDoc"];
+  const names = ["statusLabel", "prLineDetail", "money", "moneyText", "docListedInTodos", "compactDocLine", "renderCompactDoc"];
   const source = names.map((name) => extractFn(html, name)).join("\n");
   return new Function(`${source}\nreturn { ${names.join(", ")} };`)() as {
     statusLabel: (code: string | null) => string;
@@ -171,7 +171,7 @@ test("待办里已有的单据在单据区只留摘要，驳回条和按钮留�
     assert.equal(pr.dataset.compact, "todo");
     assert.equal(pr.dataset.id, "PR-0021");
     assert.deepEqual(texts(pr), [
-      "PR-0021 · 会议室显示器 · 2000.00 CNY",
+      "PR-0021 · 会议室显示器 · 2,000.00 CNY",
       "请购 · 已驳回",
       "显示器 · 规格 27 寸 IPS，壁挂支架 · https://example.com/monitor",
       "处理请用上方待办",

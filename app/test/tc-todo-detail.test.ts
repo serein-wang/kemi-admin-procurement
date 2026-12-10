@@ -91,6 +91,7 @@ function loadView(html: string): View {
     "appendItemImages",
     "appendThumbGroup",
     "appendItemThumb",
+    "money",
     "moneyText",
     "appendPurchaseLine",
     "appendExpenseLine",
@@ -307,8 +308,8 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
         "CNY",
       ),
       [
-        { text: "供应商甲 · 2900.00 CNY · 交期 7 天", picked: false },
-        { text: "供应商乙 · 3000.00 CNY · 交期 5 天", picked: true },
+        { text: "供应商甲 · 2,900.00 CNY · 交期 7 天", picked: false },
+        { text: "供应商乙 · 3,000.00 CNY · 交期 5 天", picked: true },
       ],
     );
     assert.match(html, /比价结果 · " \+ quote.quotes.length \+ " 家 · 选定/);
@@ -382,7 +383,7 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(texts(pr), /品名 显示器/);
     assert.match(texts(pr), /品类 固资/);
     assert.match(texts(pr), /数量 1/);
-    assert.match(texts(pr), /预估单价 1500\.00 CNY/);
+    assert.match(texts(pr), /预估单价 1,500\.00 CNY/);
     assert.equal(tagged(pr, "img").length, 1);
     assert.deepEqual(acts(pr), ["finance-approve", "finance-reject"]);
 

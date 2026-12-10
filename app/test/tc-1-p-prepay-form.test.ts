@@ -45,7 +45,7 @@ test("①-P1 提预付表单带标题与提示，提交前前端先拦缺项", a
     assert.match(html, /notice\("error", "先填预付金额"\)/);
     assert.match(html, /notice\("error", "预付金额要大于 0"\)/);
     assert.match(html, /notice\("error", "预付要填合同号或形式发票号，至少一个"\)/);
-    assert.match(html, /预付金额要小于采购单金额 " \+ sourcePo\.amount/);
+    assert.match(html, /预付金额要小于采购单金额 " \+ moneyText\(sourcePo\.amount, sourcePo\.currency\)/);
 
     // 提示浮层固定在右上角，滚到页面下方点按钮也能看见
     assert.match(html, /#notice \{\s*\n\s*position: fixed;/);

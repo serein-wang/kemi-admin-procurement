@@ -26,7 +26,7 @@ test("①-10 三单匹配在页面上写清是哪三单、卡在哪一步", asyn
 
     // 结论：一致 / 金额不符 / 已匹配 / 预付核对
     assert.match(html, /三单一致（数量 " \+ grns\[0\]\.qtyReceived \+ " 件、金额/);
-    assert.match(html, /金额对不上：采购单 " \+ po\.amount/);
+    assert.match(html, /金额对不上：采购单 " \+ moneyText\(po\.amount, po\.currency\)/);
     assert.match(html, /已匹配（" \+ match\.docNo \+ " · 记账人/);
     assert.match(html, /三单齐了：核对预付 " \+ prepay\.docNo/);
 
