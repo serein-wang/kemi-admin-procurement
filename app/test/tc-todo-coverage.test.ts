@@ -221,3 +221,122 @@ test("报销②-8 与事前②-4：出纳打款和提报销都在待办里", asy
     await app.close();
   }
 });
+
+/** 预付走到「待到货」：货到付款前的那一段由出纳+财务记完账。 */
+async function prepayAwaitingDelivery(app: App, suffix: string) {
+  const people = await loginActors(app);
+  const po = await issueTermsPo(app, people, {
+    unitPrice: "100.00",
+    paymentTerms: "prepay",
+    purpose: `核销待办 ${suffix}`,
+  });
+  const created = await call(app, people.admin, "POST", "/api/prepay", {
+    poId: po.id,
+    amount: "40.00",
+    proforma: { invoiceNo: `PF-${suffix}`, amount: "40.00", tax: "0.00" },
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const prepayId = created.body.id as string;
+  assert.equal((await call(app, people.admin, "POST", `/api/prepay/${prepayId}/submit`)).status, 200);
+  assert.equal((await call(app, people.dept, "POST", `/api/prepay/${prepayId}/dept-approve`)).status, 200);
+  assert.equal((await call(app, people.finance, "POST", `/api/prepay/${prepayId}/payment-approve`)).status, 200);
+  assert.equal(
+    (await call(app, people.cashier, "POST", `/api/prepay/${prepayId}/pay`, { bankRef: `BANK-${suffix}` })).status,
+    200,
+  );
+  assert.equal(
+    (await call(app, people.finance, "POST", `/api/prepay/${prepayId}/accrue`, { voucherRef: `VCH-${suffix}` })).status,
+    200,
+  );
+  return { people, po, prepayId };
+}
+
+test("核销预付必须进财务待办；核销出溢付后，退款与挂账各自有人办", async () => {
+  const { app } = await boot();
+  try {
+    const { people, po, prepayId } = await prepayAwaitingDelivery(app, "SETTLE");
+
+    // 货还没到、票还没匹配：核销还算不清，这一单不在财务待办里占位
+    assert.equal(find(await todosOf(app, people.finance), prepayId), undefined, "三单匹配前不该出现核销待办");
+
+    assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" })).status, 200);
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`)).status, 200);
+    assert.equal(
+      (await call(app, people.finance, "POST", "/api/invoices", {
+        poId: po.id,
+        invoiceNo: "INV-SETTLE",
+        invoiceType: "special",
+        amount: "25.00",
+        tax: "0.00",
+      })).status,
+      200,
+    );
+    assert.equal((await call(app, people.finance, "POST", "/api/matches", { poId: po.id })).status, 200);
+
+    // 三单匹配完，财务待办里就该是「核销预付」
+    const settleTodo = find(await todosOf(app, people.finance), prepayId);
+    assert.ok(settleTodo, "三单匹配后核销预付必须进财务待办");
+    assert.equal(settleTodo.entity, "PREPAY");
+    assert.equal(settleTodo.queue, "finance");
+    assert.match(settleTodo.step, /核销预付/);
+
+    // 预付 40 / 票 25 → 溢付 15：行政申请退款、财务挂账各看自己那一步
+    const settled = await call(app, people.finance, "POST", `/api/prepay/${prepayId}/settle`);
+    assert.equal(settled.status, 200, JSON.stringify(settled.body));
+    assert.equal(settled.body.status, "settling");
+    assert.match(find(await todosOf(app, people.admin), prepayId)?.step ?? "", /申请退款/);
+    assert.match(find(await todosOf(app, people.finance), prepayId)?.step ?? "", /挂账/);
+
+    // 行政申请退款 → 财务批准退款；批完轮到出纳执行
+    assert.equal((await call(app, people.admin, "POST", `/api/prepay/${prepayId}/refund`, { mode: "refund" })).status, 200);
+    assert.match(find(await todosOf(app, people.finance), prepayId)?.step ?? "", /批准退款/);
+    assert.equal(find(await todosOf(app, people.admin), prepayId), undefined, "发起退款后行政这一步就办完了");
+    assert.equal((await call(app, people.finance, "POST", `/api/prepay/${prepayId}/refund/approve`)).status, 200);
+    assert.equal(find(await todosOf(app, people.finance), prepayId), undefined);
+    assert.match(find(await todosOf(app, people.cashier), prepayId)?.step ?? "", /执行退款/);
+    assert.equal(
+      (await call(app, people.cashier, "POST", `/api/prepay/${prepayId}/refund/execute`, { bankRef: "BANK-RF" })).status,
+      200,
+    );
+    assert.equal(find(await todosOf(app, people.cashier), prepayId), undefined, "退款执行完不该再挂待办");
+  } finally {
+    await app.close();
+  }
+});
+
+test("超期未到货：跟催、追索、追索入账都进各自待办", async () => {
+  const state = { at: new Date("2026-01-01T00:00:00.000Z") };
+  const { app } = await boot({ clock: () => new Date(state.at.getTime()) });
+  try {
+    const { people, prepayId } = await prepayAwaitingDelivery(app, "OVERDUE");
+    state.at = new Date(state.at.getTime() + 31 * 86_400_000);
+
+    const scan = await call(app, people.finance, "POST", "/api/prepay-overdue/scan");
+    assert.equal(scan.status, 200, JSON.stringify(scan.body));
+    assert.deepEqual(scan.body.flagged, [prepayId]);
+    assert.match(find(await todosOf(app, people.admin), prepayId)?.step ?? "", /跟催供应商/);
+
+    // 跟催无果后，行政这边就从「跟催」变成「申请追索」
+    assert.equal(
+      (await call(app, people.admin, "POST", `/api/prepay/${prepayId}/chase`, {
+        outcome: "no_result",
+        note: "供应商未回复",
+      })).status,
+      200,
+    );
+    assert.match(find(await todosOf(app, people.admin), prepayId)?.step ?? "", /申请追索/);
+    assert.equal((await call(app, people.admin, "POST", `/api/prepay/${prepayId}/reclaim`)).status, 200);
+    assert.match(find(await todosOf(app, people.cashier), prepayId)?.step ?? "", /追索入账/);
+    assert.equal(
+      (await call(app, people.cashier, "POST", `/api/prepay/${prepayId}/reclaim/execute`, {
+        outcome: "reclaimed",
+        bankRef: "BANK-RCL",
+        reversalVoucherRef: "REV-RCL",
+      })).status,
+      200,
+    );
+    assert.equal(find(await todosOf(app, people.cashier), prepayId), undefined);
+  } finally {
+    await app.close();
+  }
+});

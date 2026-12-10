@@ -4367,6 +4367,44 @@ export class ProcurementService {
         items.push(this.todoItem("PREPAY", prepay, "预付申请", "cashier", "出纳付预付款"));
       } else if (roles.has("finance") && prepay.status === "paid") {
         items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "记预付账款"));
+      } else if (roles.has("finance") && prepay.status === "awaiting_delivery") {
+        // 核销：三单匹配之后才算得清；还没匹配时这一单的活在三单匹配待办那里，不重复占位
+        const linked = this.store.pos.get(prepay.poId);
+        if (linked && linked.status === "matched") {
+          items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "核销预付"));
+        }
+      } else if ((roles.has("admin") || roles.has("finance")) && this.overUnhandled(prepay)) {
+        // 核销出溢付：行政申请退款、财务负责人挂账，二选一，都没选就卡在这里
+        items.push(this.todoItem(
+          "PREPAY",
+          prepay,
+          "预付申请",
+          roles.has("admin") ? "admin" : "finance",
+          roles.has("admin") ? "溢付处理：申请退款" : "溢付处理：挂账",
+        ));
+      } else if (roles.has("finance") && prepay.status === "settling") {
+        const refund = this.store.refundByPrepay(prepay.id);
+        if (refund && refund.status === "requested") {
+          items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "批准退款"));
+        } else if (refund && refund.status === "finance_approved" && refund.mode === "suspense") {
+          items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "确认挂账"));
+        }
+      } else if (roles.has("cashier") && prepay.status === "settling") {
+        const refund = this.store.refundByPrepay(prepay.id);
+        if (refund && refund.status === "finance_approved" && refund.mode === "refund") {
+          items.push(this.todoItem("PREPAY", prepay, "预付申请", "cashier", "执行退款"));
+        }
+      } else if (roles.has("admin") && (prepay.status === "overdue_flagged" || prepay.status === "chasing")) {
+        // 超期未到货：先跟催，跟过且承诺交期已过才能申请追索
+        items.push(this.todoItem(
+          "PREPAY",
+          prepay,
+          "预付申请",
+          "admin",
+          this.canReclaim(prepay) ? "超期未到货：申请追索" : "超期未到货：跟催供应商",
+        ));
+      } else if (roles.has("cashier") && prepay.status === "reclaim_requested") {
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "cashier", "追索入账"));
       }
     }
 
@@ -4436,6 +4474,22 @@ export class ProcurementService {
 
     items.sort((left, right) => left.docNo.localeCompare(right.docNo) || left.entity.localeCompare(right.entity));
     return items;
+  }
+
+  /** 核销出溢付、还没决定退款还是挂账。 */
+  private overUnhandled(prepay: PrepayRequest): boolean {
+    if (prepay.status !== "settling") return false;
+    const settle = this.store.settleByPrepay(prepay.id);
+    if (!settle || settle.dp2Result !== "over") return false;
+    return !this.store.refundByPrepay(prepay.id);
+  }
+
+  /** 跟催过、且没有未到期的承诺交期，才可以申请追索。 */
+  private canReclaim(prepay: PrepayRequest): boolean {
+    if (this.store.chasesByPrepay(prepay.id).length < 1) return false;
+    const promise = prepay.promisedDeliveryDate;
+    if (!promise) return true;
+    return promise < utcDay(this.clock());
   }
 
   private hasFormalInvoice(poId: string): boolean {
