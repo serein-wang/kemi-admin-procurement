@@ -32,7 +32,7 @@ function loadMoney(html: string) {
   };
 }
 
-test("金额按会计标准分段：千分位 + 两位小数，占位与非数字原样返回", async () => {
+test("金额按千分位分节（从右往左三位一分），整元不补零，占位与非数字原样返回", async () => {
   const { app } = await boot();
   try {
     const page = await app.inject({ method: "GET", url: "/" });
@@ -44,20 +44,26 @@ test("金额按会计标准分段：千分位 + 两位小数，占位与非数�
     assert.match(html, /function money\(value\)/);
     assert.ok(html.includes('replace(/\\B(?=(\\d{3})+(?!\\d))/g, ",")'), "千分位正则");
 
-    // 千分位：整千、百万、小数
-    assert.equal(money("900"), "900.00");
-    assert.equal(money("1500"), "1,500.00");
-    assert.equal(money("2000.00"), "2,000.00");
+    // 从右往左三位一分：千分位、百万、十亿
+    assert.equal(money("900"), "900");
+    assert.equal(money("1500"), "1,500");
+    assert.equal(money("12800.00"), "12,800");
+    assert.equal(money("55555556"), "55,555,556");
+    assert.equal(money("1234567.89"), "1,234,567.89");
+    assert.equal(money(12700), "12,700");
+
+    // 有角分才带两位小数
     assert.equal(money("1200.5"), "1,200.50");
+    assert.equal(money("1234.05"), "1,234.05");
     assert.equal(money("1234567.891"), "1,234,567.89");
-    assert.equal(money(1234.5), "1,234.50");
 
     // 负数、零、进位
     assert.equal(money("-9876.5"), "-9,876.50");
-    assert.equal(money("0"), "0.00");
+    assert.equal(money("0"), "0");
+    assert.equal(money("0.00"), "0");
     assert.equal(money("0.005"), "0.01");
 
-    // 占位与空值不留破折号错误，也不报错
+    // 占位与空值不报错
     assert.equal(money(""), "");
     assert.equal(money(null), "");
     assert.equal(money(undefined), "");
@@ -65,11 +71,32 @@ test("金额按会计标准分段：千分位 + 两位小数，占位与非数�
     assert.equal(money("—"), "—");
 
     // 币种跟在数字后面，空金额仍然显示占位
-    assert.equal(moneyText("2900.00", "CNY"), "2,900.00 CNY");
-    assert.equal(moneyText("90", "HKD"), "90.00 HKD");
+    assert.equal(moneyText("2900.00", "CNY"), "2,900 CNY");
+    assert.equal(moneyText("12800.00", "CNY"), "12,800 CNY");
+    assert.equal(moneyText("1234.50", "HKD"), "1,234.50 HKD");
     assert.equal(moneyText("", "CNY"), "—");
     assert.equal(moneyText(null, "CNY"), "—");
-    assert.equal(moneyText("80.00", null), "80.00");
+    assert.equal(moneyText("80.00", null), "80");
+  } finally {
+    await app.close();
+  }
+});
+
+test("分隔符只是展示：单据里存的、输入框里的仍是纯数字串", async () => {
+  const { app, handle } = await boot();
+  try {
+    const page = await app.inject({ method: "GET", url: "/" });
+    const html = String(page.body);
+    // 输入框直接吃原始数字串，不经过 money()
+    assert.match(html, /amount\.value = po\.amount;/);
+    assert.match(html, /value: card\.location|textControl\(line\.estUnitPrice/);
+    assert.equal(html.includes('money(po.amount);'), true);
+    // 服务端存的是不带逗号的金额
+    const amounts = [...handle.store.prs.values()].map((pr) => pr.amount);
+    for (const amount of amounts) {
+      assert.equal(amount.includes(","), false, amount);
+      assert.match(amount, /^\d+\.\d{2}$/);
+    }
   } finally {
     await app.close();
   }

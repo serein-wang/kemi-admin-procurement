@@ -278,7 +278,7 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     });
     const pre = view.renderTodoCard(todoRow({ step: "②-2 部门审批", action: "pre-dept", rejectAction: "pre-dept-reject" }));
     const preText = texts(pre);
-    assert.match(preText, /PRE-0013 · 垫付办公耗材 · 31\.00 CNY/);
+    assert.match(preText, /PRE-0013 · 垫付办公耗材 · 31 CNY/);
     assert.match(preText, /事前 · 待审批 · ②-2 部门审批/);
     assert.match(preText, /详情/);
     assert.match(preText, /项次 1/);
@@ -308,8 +308,8 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
         "CNY",
       ),
       [
-        { text: "供应商甲 · 2,900.00 CNY · 交期 7 天", picked: false },
-        { text: "供应商乙 · 3,000.00 CNY · 交期 5 天", picked: true },
+        { text: "供应商甲 · 2,900 CNY · 交期 7 天", picked: false },
+        { text: "供应商乙 · 3,000 CNY · 交期 5 天", picked: true },
       ],
     );
     assert.match(html, /比价结果 · " \+ quote.quotes.length \+ " 家 · 选定/);
@@ -356,7 +356,7 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(expenseText, /品类 服务/);
     assert.match(expenseText, /规格 夜间/);
     assert.match(expenseText, /数量 1/);
-    assert.match(expenseText, /预估单价 90\.00 HKD/);
+    assert.match(expenseText, /预估单价 90 HKD/);
     assert.match(expenseText, /发票附件/);
     assert.match(expenseText, /贴图/);
     assert.deepEqual(tagged(expense, "img").map((img) => img.src), [
@@ -383,7 +383,7 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(texts(pr), /品名 显示器/);
     assert.match(texts(pr), /品类 固资/);
     assert.match(texts(pr), /数量 1/);
-    assert.match(texts(pr), /预估单价 1,500\.00 CNY/);
+    assert.match(texts(pr), /预估单价 1,500 CNY/);
     assert.equal(tagged(pr, "img").length, 1);
     assert.deepEqual(acts(pr), ["finance-approve", "finance-reject"]);
 
@@ -467,7 +467,7 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     const poText = texts(poCard);
     assert.match(poText, /品名 白板/);
     assert.match(poText, /数量 3/);
-    assert.match(poText, /预估单价 80\.00 CNY/);
+    assert.match(poText, /预估单价 80 CNY/);
     assert.match(poText, /下单 行政专员丙/);
     assert.match(poText, /发票 INV-FORMAL/);
     assert.equal(acts(poCard).length, 0);
@@ -479,7 +479,7 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
       lines: [purchaseLine({ itemName: "插座", category: "low_value" })],
     }, ["记账人 财务丁"]);
     const payText = texts(payCard);
-    assert.match(payText, /金额 200\.00 CNY/);
+    assert.match(payText, /金额 200 CNY/);
     assert.match(payText, /采购单 PO-0008/);
     assert.match(payText, /品名 插座/);
     assert.match(payText, /品类 低值/);

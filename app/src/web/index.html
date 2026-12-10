@@ -3597,8 +3597,9 @@
     }
 
     /**
-     * 金额按会计标准分段：1234.5 → 1,234.50，-9876.5 → -9,876.50。
-     * 只动展示，「—」「待填」这类占位和非数字原样返回，输入框仍用原始数字串。
+     * 金额按 GB/T 15835 的千分位分节，从右往左三位一分：55555556 → 55,555,556。
+     * 整元不补零（12,800），有角分才带两位（1,234.50），负数 -9,876.50。
+     * 只动展示——数据库与输入框仍是原始数字串，分隔符不进库；「—」「待填」等占位和非数字原样返回。
      */
     function money(value) {
       const text = value == null ? "" : String(value).trim();
@@ -3606,7 +3607,8 @@
       const num = Number(text);
       if (!Number.isFinite(num)) return text;
       const [whole, decimal] = Math.abs(num).toFixed(2).split(".");
-      return (num < 0 ? "-" : "") + String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + decimal;
+      const head = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      return (num < 0 ? "-" : "") + head + (decimal === "00" ? "" : "." + decimal);
     }
 
     function moneyText(price, currency) {

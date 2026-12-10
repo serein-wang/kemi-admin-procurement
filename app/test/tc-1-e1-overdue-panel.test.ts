@@ -129,9 +129,9 @@ test("①-E1 超期清单面板：每张单列出单号、金额、已付天数�
     const text = flatText(filled);
     assert.match(text, /超期清单 · 阈值 30 天 · 超期 2 张/);
     assert.match(text, /本次新标记 1 张/);
-    assert.match(text, /PPY-0001 · 400.00 CNY · 已付 66 天（阈值 30 天）/);
+    assert.match(text, /PPY-0001 · 400 CNY · 已付 66 天（阈值 30 天）/);
     assert.match(text, /采购单 PO-0009 · 付款日 2026-10-01 · 状态 已超期 · 本次已标记超期/);
-    assert.match(text, /PPY-0002 · 1,200.00 CNY · 已付 35 天（阈值 30 天）/);
+    assert.match(text, /PPY-0002 · 1,200 CNY · 已付 35 天（阈值 30 天）/);
     assert.match(text, /采购单 PO-0012 · 付款日 2026-11-01 · 状态 已付款/);
     assert.doesNotMatch(text, /PPY-0002[\s\S]*本次已标记超期/);
     const list = filled.children.find((child) => child.className === "overdue-list");

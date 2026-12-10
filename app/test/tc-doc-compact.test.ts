@@ -171,7 +171,7 @@ test("待办里已有的单据在单据区只留摘要，驳回条和按钮留�
     assert.equal(pr.dataset.compact, "todo");
     assert.equal(pr.dataset.id, "PR-0021");
     assert.deepEqual(texts(pr), [
-      "PR-0021 · 会议室显示器 · 2,000.00 CNY",
+      "PR-0021 · 会议室显示器 · 2,000 CNY",
       "请购 · 已驳回",
       "显示器 · 规格 27 寸 IPS，壁挂支架 · https://example.com/monitor",
       "处理请用上方待办",
@@ -190,7 +190,7 @@ test("待办里已有的单据在单据区只留摘要，驳回条和按钮留�
       rejectReason: null,
     });
     assert.deepEqual(texts(pre), [
-      "PRE-8 · 事前 80.00 CNY · 出差",
+      "PRE-8 · 事前 80 CNY · 出差",
       "事前 · 草稿",
       "处理请用上方待办",
     ]);
@@ -210,7 +210,7 @@ test("待办里已有的单据在单据区只留摘要，驳回条和按钮留�
       invoiceNos: ["INV-1"],
     }), "出租车 · 发票 INV-1");
     assert.deepEqual(texts(expense), [
-      "EXP-2 · 报销 90.00 CNY",
+      "EXP-2 · 报销 90 CNY",
       "报销 · 已驳回",
       "出租车 · 发票 INV-1",
       "处理请用上方待办",
@@ -229,7 +229,7 @@ test("待办里已有的单据在单据区只留摘要，驳回条和按钮留�
     assert.equal(view.compactDocLine("PREPAY", { contractNo: "  " }), "");
     assert.equal(view.compactDocLine("PREPAY", { contractNo: "CT-9" }), "合同 CT-9");
     assert.deepEqual(texts(prepay), [
-      "PP-1 · 预付 40.00 HKD",
+      "PP-1 · 预付 40 HKD",
       "预付 · 已驳回",
       "合同 CT-9",
       "处理请用上方待办",
