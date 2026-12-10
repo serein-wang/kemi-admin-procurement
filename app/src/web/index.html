@@ -102,6 +102,9 @@
     }
     .grid { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; padding: 14px 0 40px; }
     .grid.single { grid-template-columns: minmax(0, 1fr); }
+    /* 发起申请时只留这一张表：待办与单据整块收起，表格居中、不摊满整行 */
+    #create-col { display: flex; justify-content: center; }
+    #create-col > .card { width: min(760px, 100%); }
     .card {
       background: var(--card);
       border: 1px solid var(--line);
@@ -710,8 +713,8 @@
       <button type="button" data-view="audit" hidden>审计</button>
     </nav>
     <div id="view-work">
-    <p class="lede">登录后直接看待办与单据；要新建就点「＋ 发起申请」，在弹出的下一步里选 1 公司采购 或 2 员工垫付。公司采购走请购与采购（货到付款 / 月结 / 预付 / 超期例外），员工垫付走强制事前申请后再报销。身份走 KEMI OIDC。角色、SoD 与阈值都在本模块。不做金蝶回写。</p>
-    <div class="card">
+    <p class="lede" id="work-lede">登录后直接看待办与单据；要新建就点「＋ 发起申请」，在弹出的下一步里选 1 公司采购 或 2 员工垫付。公司采购走请购与采购（货到付款 / 月结 / 预付 / 超期例外），员工垫付走强制事前申请后再报销。身份走 KEMI OIDC。角色、SoD 与阈值都在本模块。不做金蝶回写。</p>
+    <div class="card" id="login-card">
       <h2>登录</h2>
       <div class="row">
         <a class="linkish" id="kemi-login" href="__PREFIX__/auth/login">用 KEMI 登录</a>
@@ -735,6 +738,7 @@
     </section>
     <p id="login-gate" class="lede">登录后，待办和单据直接显示。要新建就点「＋ 发起申请」，在弹出的下一步里选公司采购或员工垫付。</p>
     <div id="path-workspace" hidden>
+    <div id="notice"></div>
     <div class="grid" id="work-grid">
     <section id="create-col" hidden>
       <div class="card" id="pr-card" hidden>
@@ -790,8 +794,7 @@
         </form>
       </div>
     </section>
-    <section>
-      <div id="notice"></div>
+    <section id="work-main">
       <div class="card" id="edit-card" hidden>
         <h2 id="edit-title">编辑单据</h2>
         <div id="edit-reject" class="reject-reason" hidden></div>
@@ -955,9 +958,19 @@
       const prCard = document.querySelector("#pr-card");
       const preCard = document.querySelector("#pre-card");
       const openBtn = document.querySelector("#open-create");
+      const main = document.querySelector("#work-main");
+      const lede = document.querySelector("#work-lede");
+      const loginCard = document.querySelector("#login-card");
+      const settingsCard = document.querySelector("#settings-card");
       const open = createStep !== null;
       col.hidden = !open;
-      grid.classList.toggle("single", !open);
+      // 发起申请就只留这张表：说明、登录卡、待办与单据一起收起，填完或点「收起」才回来
+      main.hidden = open;
+      lede.hidden = open;
+      loginCard.hidden = open;
+      settingsCard.hidden = open || !hasRole("settings") || !thresholdSettings;
+      // 左列与右列永远不同时出现，网格始终是单列
+      grid.classList.add("single");
       prCard.hidden = createStep !== "form" || selectedPath !== "company";
       preCard.hidden = createStep !== "form" || selectedPath !== "reimburse";
       // 表单已经展开时就不再重复显示入口

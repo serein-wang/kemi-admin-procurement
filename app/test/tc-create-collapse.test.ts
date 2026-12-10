@@ -13,6 +13,23 @@ test("「＋ 发起申请」弹窗选 1 公司采购 / 2 员工垫付，选完�
     assert.match(html, /<div class="grid" id="work-grid">/);
     assert.match(html, /\.grid\.single \{ grid-template-columns: minmax\(0, 1fr\); \}/);
 
+    // 发起申请时页面上只剩这张表：待办与单据整块（#work-main）一起收起
+    assert.match(html, /<section id="work-main">/);
+    assert.match(html, /const main = document\.querySelector\("#work-main"\);/);
+    assert.match(html, /main\.hidden = open;/);
+    assert.match(html, /grid\.classList\.add\("single"\);/);
+    assert.match(html, /#create-col \{ display: flex; justify-content: center; \}/);
+    assert.match(html, /#create-col > \.card \{ width: min\(760px, 100%\); \}/);
+    // 说明段与登录卡也一起收起，页面上只剩这张表
+    assert.match(html, /<p class="lede" id="work-lede">/);
+    assert.match(html, /<div class="card" id="login-card">/);
+    assert.match(html, /lede\.hidden = open;/);
+    assert.match(html, /loginCard\.hidden = open;/);
+    assert.match(html, /settingsCard\.hidden = open \|\| !hasRole\("settings"\) \|\| !thresholdSettings;/);
+    // 提示浮层在网格外，收起待办与单据也能照常弹出「已创建 PR-xxxx」
+    assert.match(html, /<div id="notice"><\/div>\s*\n\s*<div class="grid" id="work-grid">/);
+    assert.equal(html.includes('<section>\n      <div id="notice"></div>'), false);
+
     // 入口只有一个「＋ 发起申请」，页面上没有别的路径入口
     assert.match(html, /<button type="button" id="open-create">＋ 发起申请<\/button>/);
     assert.equal(html.includes('id="open-pr-create"'), false);
