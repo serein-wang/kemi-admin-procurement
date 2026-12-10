@@ -340,3 +340,48 @@ test("超期未到货：跟催、追索、追索入账都进各自待办", async
     await app.close();
   }
 });
+
+test("付完款最后一步也在待办里：行政关闭采购单并释放预算", async () => {
+  const { app, handle } = await boot();
+  try {
+    const people = await loginActors(app);
+    const po = await issueTermsPo(app, people, { unitPrice: "2000.00", paymentTerms: "after_delivery", purpose: "关单待办" });
+    assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" })).status, 200);
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`)).status, 200);
+    assert.equal(
+      (await call(app, people.finance, "POST", "/api/invoices", {
+        poId: po.id,
+        invoiceNo: "INV-CLOSE",
+        invoiceType: "special",
+        amount: "2000.00",
+        tax: "0.00",
+      })).status,
+      200,
+    );
+    assert.equal((await call(app, people.finance, "POST", "/api/matches", { poId: po.id })).status, 200);
+    const pay = await call(app, people.admin, "POST", "/api/payments", { poId: po.id });
+    assert.equal(pay.status, 200, JSON.stringify(pay.body));
+
+    // 付款还在走的时候，行政这一单没有活
+    assert.equal(find(await todosOf(app, people.admin), po.id), undefined);
+    assert.equal((await call(app, people.finance, "POST", `/api/payments/${pay.body.id}/finance-approve`)).status, 200);
+    assert.equal((await call(app, people.cashier, "POST", `/api/payments/${pay.body.id}/pay`, { bankRef: "BANK-CLOSE" })).status, 200);
+    assert.equal(handle.store.pos.get(po.id)?.status, "paid");
+
+    // 付完钱，行政待办出现「关闭采购单并释放预算」，财务/出纳都不该看到
+    const closeTodo = find(await todosOf(app, people.admin), po.id);
+    assert.ok(closeTodo, "付完款后行政要看到关闭采购单这一步");
+    assert.equal(closeTodo.entity, "PO");
+    assert.equal(closeTodo.queue, "admin");
+    assert.match(closeTodo.step, /关闭采购单并释放预算/);
+    assert.equal(find(await todosOf(app, people.finance), po.id), undefined);
+    assert.equal(find(await todosOf(app, people.cashier), po.id), undefined);
+
+    // 关掉之后采购单进入已关闭，待办不再挂着
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/close`)).status, 200);
+    assert.equal(handle.store.pos.get(po.id)?.status, "closed");
+    assert.equal(find(await todosOf(app, people.admin), po.id), undefined);
+  } finally {
+    await app.close();
+  }
+});

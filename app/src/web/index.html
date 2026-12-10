@@ -1587,7 +1587,8 @@
 
     function compactDocLine(kind, doc) {
       if (!doc) return "";
-      if (kind === "PR" || kind === "PRE") return prLineDetail(doc.lines);
+      if (kind === "PR" || kind === "PRE" || kind === "PO") return prLineDetail(doc.lines);
+      if (kind === "PAY") return doc.sourceType === "prepay_tail" ? "尾款" : "采购单余额付款";
       if (kind === "PREPAY") {
         const contract = typeof doc.contractNo === "string" ? doc.contractNo.trim() : "";
         return contract ? "合同 " + contract : "";
@@ -1610,7 +1611,7 @@
      * 不放驳回条，也不放按钮；处理留在上方待办。
      */
     function renderCompactDoc(kind, doc) {
-      const labels = { PR: "请购", PREPAY: "预付", PRE: "事前", EXP: "报销" };
+      const labels = { PR: "请购", PREPAY: "预付", PRE: "事前", EXP: "报销", PO: "采购单", PAY: "付款" };
       const kindLabel = labels[kind] || kind;
       const amount = doc.amount + " " + doc.currency;
       const block = document.createElement("div");
@@ -2742,7 +2743,11 @@
         mountDoc("PR", pr.status, renderPrDoc(pr), pr.id);
       }
       for (const po of workspace.pos || []) {
-        
+        if (docListedInTodos(todos, po.id)) {
+          const compact = renderCompactDoc("PO", po);
+          mountDoc("PO", po.status, compact, po.id);
+          continue;
+        }
         mountDoc("PO", po.status, renderPoDoc(po), po.id);
       }
       for (const card of workspace.assets || []) {
@@ -2764,7 +2769,10 @@
         mountDoc("PREPAY", prepay.status, renderPrepayDoc(prepay), prepay.id);
       }
       for (const pay of workspace.payments || []) {
-        
+        if (docListedInTodos(todos, pay.id)) {
+          mountDoc("PAY", pay.status, renderCompactDoc("PAY", pay), pay.id);
+          continue;
+        }
         mountDoc("PAY", pay.status, renderPayDoc(pay), pay.id);
       }
       for (const pre of workspace.pres || []) {

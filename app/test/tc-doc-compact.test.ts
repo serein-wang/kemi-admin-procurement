@@ -127,6 +127,8 @@ test("待办里已有的单据在单据区只留摘要，驳回条和按钮留�
     assert.equal(compactSrc.includes("rejectReason"), false);
 
     assertCompactFirst(between(html, "for (const pr of", "for (const po of"), "pr", "PR", "renderPrDoc");
+    assertCompactFirst(between(html, "for (const po of", "for (const card of"), "po", "PO", "renderPoDoc");
+    assertCompactFirst(between(html, "for (const pay of", "for (const pre of"), "pay", "PAY", "renderPayDoc");
     assertCompactFirst(between(html, "for (const prepay of", "for (const pay of"), "prepay", "PREPAY", "renderPrepayDoc");
     assertCompactFirst(between(html, "for (const pre of", "for (const expense of"), "pre", "PRE", "renderPreDoc");
     assertCompactFirst(between(html, "for (const expense of", "const endedCount"), "expense", "EXP", "renderExpenseDoc");

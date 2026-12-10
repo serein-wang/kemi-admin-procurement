@@ -4429,6 +4429,9 @@ export class ProcurementService {
         } else if (!livePrepay) {
           items.push(this.todoItem("PO", po, poTitle, "admin", "发起付款"));
         }
+      } else if (po.status === "paid" && roles.has("admin")) {
+        // 钱已经付完，最后一步是行政把采购单关掉并释放预算占用
+        items.push(this.todoItem("PO", po, poTitle, "admin", "关闭采购单并释放预算"));
       }
     }
 
