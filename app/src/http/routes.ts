@@ -583,6 +583,7 @@ export async function registerRoutes(
       invoiceType: text(input.invoiceType),
       amount: text(input.amount),
       tax: text(input.tax),
+      files: input.files,
     });
   });
 
@@ -616,6 +617,7 @@ export async function registerRoutes(
             invoiceNo: text(proformaBody.invoiceNo),
             amount: text(proformaBody.amount),
             tax: text(proformaBody.tax) || "0.00",
+            files: proformaBody.files,
           }
         : null,
       files: input.files,
@@ -642,6 +644,7 @@ export async function registerRoutes(
             invoiceNo: text(proformaBody.invoiceNo),
             amount: text(proformaBody.amount) || text(input.amount),
             tax: text(proformaBody.tax) || "0.00",
+            files: proformaBody.files,
           }
         : null,
       files: input.files,
@@ -782,10 +785,12 @@ export async function registerRoutes(
 
   app.post("/api/prepay/:id/pay", async (request) => {
     const session = requireSession(request);
+    const input = body(request);
     return handle.service.payPrepay(
       session.userId,
       (request.params as { id: string }).id,
-      text(body(request).bankRef),
+      text(input.bankRef),
+      input.files,
     );
   });
 
@@ -1040,10 +1045,12 @@ export async function registerRoutes(
 
   app.post("/api/exp/:id/pay", async (request) => {
     const session = requireSession(request);
+    const input = body(request);
     return handle.service.payExpense(
       session.userId,
       (request.params as { id: string }).id,
-      text(body(request).bankRef),
+      text(input.bankRef),
+      input.files,
     );
   });
 
@@ -1101,6 +1108,12 @@ export async function registerRoutes(
 
   app.post("/api/payments/:id/pay", async (request) => {
     const session = requireSession(request);
-    return handle.service.pay(session.userId, (request.params as { id: string }).id, text(body(request).bankRef));
+    const input = body(request);
+    return handle.service.pay(
+      session.userId,
+      (request.params as { id: string }).id,
+      text(input.bankRef),
+      input.files,
+    );
   });
 }

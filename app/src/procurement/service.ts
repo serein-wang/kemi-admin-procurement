@@ -1,9 +1,10 @@
 import { parseCategory } from "../domain/categories.js";
 import {
-  decodeContractFiles,
-  MAX_CONTRACT_FILES,
-  type DecodedContractFile,
-} from "../domain/contract-files.js";
+  decodeDocFiles,
+  docFileExtension,
+  MAX_DOC_FILES,
+  type DecodedDocFile,
+} from "../domain/doc-files.js";
 import { DomainError } from "../domain/errors.js";
 import {
   decodeLineImages,
@@ -74,6 +75,7 @@ import type {
   Payment,
   PaymentTerms,
   PreApproval,
+  DocFile,
   PrepayAttachment,
   PrepayFile,
   PrepayReclaim,
@@ -1902,7 +1904,14 @@ export class ProcurementService {
 
   registerInvoice(
     actorId: string,
-    input: { poId: string; invoiceNo: string; invoiceType: string; amount: string; tax: string },
+    input: {
+      poId: string;
+      invoiceNo: string;
+      invoiceType: string;
+      amount: string;
+      tax: string;
+      files?: unknown;
+    },
   ): InvoiceRegister {
     const actor = this.requireUser(actorId);
     const po = this.po(input.poId);
@@ -1932,6 +1941,7 @@ export class ProcurementService {
     }
     const now = this.now();
     const id = this.store.nextId("INV");
+    const files = this.resolveDocFiles(input.files, new Map(), new Set(), "invoice");
     const invoice: InvoiceRegister = {
       id,
       docNo: id,
@@ -1946,6 +1956,7 @@ export class ProcurementService {
       cancelReason: null,
       createdBy: actor.id,
       createdAt: now,
+      files,
     };
     this.store.invoices.set(invoice.id, invoice);
     this.audit({
@@ -1954,7 +1965,8 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "registered",
       actorId: actor.id,
-      comment: formalOf ? "登记正式进项发票，并保留形式发票关联" : "登记进项发票",
+      comment: (formalOf ? "登记正式进项发票，并保留形式发票关联" : "登记进项发票")
+        + (files.length ? `；附发票附件 ${files.length} 个` : ""),
       skipped: false,
     });
     return clone(invoice);
@@ -2172,6 +2184,7 @@ export class ProcurementService {
       createdAt: now,
       updatedAt: now,
       createdBy: actor.id,
+      files: [],
     };
     this.store.payments.set(payment.id, payment);
     const from = po.status;
@@ -2333,7 +2346,7 @@ export class ProcurementService {
     return this.rejectPaymentToMatched(actor, payment, "出纳退回付款", reason);
   }
 
-  pay(actorId: string, paymentId: string, bankRef: string): Payment {
+  pay(actorId: string, paymentId: string, bankRef: string, files?: unknown): Payment {
     const actor = this.requireUser(actorId);
     const payment = this.payment(paymentId);
     this.requireRole(actor, "cashier");
@@ -2355,10 +2368,12 @@ export class ProcurementService {
     }
     const ref = this.requiredText(bankRef, "银行回单号");
     if (ref.length > 64) this.fail("INVALID_BANK_REF", "银行回单号过长");
+    const receipts = this.resolveDocFiles(files, new Map(), new Set(), "receipt");
     const po = this.po(payment.poId);
     const payFrom = payment.status;
     payment.payerId = actor.id;
     payment.bankRef = ref;
+    payment.files = [...payment.files, ...receipts];
     payment.paidAt = this.now();
     payment.status = "paid";
     payment.updatedAt = payment.paidAt;
@@ -2393,7 +2408,7 @@ export class ProcurementService {
       poId: string;
       amount: string;
       contractNo?: string | null;
-      proforma?: { invoiceNo: string; amount: string; tax?: string } | null;
+      proforma?: { invoiceNo: string; amount: string; tax?: string; files?: unknown } | null;
       files?: unknown;
     },
   ): PrepayRequest {
@@ -2413,7 +2428,7 @@ export class ProcurementService {
     if (compareAmount(amount, po.amount) > 0) this.fail("PREPAY_EXCEEDS_PO", "预付金额不能超过采购单金额", 422);
     const contractNo = this.optionalText(input.contractNo, "合同号");
     const proforma = input.proforma ?? null;
-    const files = this.resolvePrepayFiles(input.files, new Map(), new Set());
+    const files = this.resolveDocFiles(input.files, new Map(), new Set(), "contract");
     if (!contractNo && !proforma && files.length === 0) {
       this.fail("ATTACHMENT_REQUIRED", "预付必须关联采购单，并附合同或形式发票之一（上传合同附件也算）", 422);
     }
@@ -2483,7 +2498,7 @@ export class ProcurementService {
     input: {
       amount: string;
       contractNo?: string | null;
-      proforma?: { invoiceNo: string; amount: string; tax?: string } | null;
+      proforma?: { invoiceNo: string; amount: string; tax?: string; files?: unknown } | null;
       files?: unknown;
     },
   ): PrepayRequest {
@@ -2502,8 +2517,11 @@ export class ProcurementService {
     if (compareAmount(amount, po.amount) > 0) this.fail("PREPAY_EXCEEDS_PO", "预付金额不能超过采购单金额", 422);
     const contractNo = this.optionalText(input.contractNo, "合同号");
     const proforma = input.proforma ?? null;
-    const retainable = new Map((prepay.files || []).map((file) => [file.id, file]));
-    const files = this.resolvePrepayFiles(input.files, retainable, new Set());
+    const existingFiles = prepay.files || [];
+    const retainable = new Map(
+      existingFiles.filter((file) => file.kind === "contract").map((file) => [file.id, file]),
+    );
+    const files = this.resolveDocFiles(input.files, retainable, new Set(), "contract");
     if (!contractNo && !proforma && files.length === 0) {
       this.fail("ATTACHMENT_REQUIRED", "预付必须关联采购单，并附合同或形式发票之一（上传合同附件也算）", 422);
     }
@@ -2511,10 +2529,11 @@ export class ProcurementService {
     const removedFiles = [...retainable.keys()].filter(
       (fileId) => !files.some((file) => file.id === fileId),
     );
+    const keptNonContract = existingFiles.filter((file) => file.kind !== "contract");
     prepay.amount = amount;
     prepay.contractNo = contractNo;
-    prepay.files = files;
-    this.forgetPrepayFiles(removedFiles);
+    prepay.files = [...files, ...keptNonContract];
+    this.forgetDocFiles(removedFiles);
     this.rebuildPrepayAttachments(prepay, po);
     this.resetPrepayFinanceSnapshot(prepay);
     prepay.updatedAt = this.now();
@@ -2783,7 +2802,7 @@ export class ProcurementService {
     return clone(prepay);
   }
 
-  payPrepay(actorId: string, prepayId: string, bankRef: string): PrepayRequest {
+  payPrepay(actorId: string, prepayId: string, bankRef: string, files?: unknown): PrepayRequest {
     const actor = this.requireUser(actorId);
     const prepay = this.prepay(prepayId);
     this.assertStatus(prepay.status, "finance_payment_approved", "预付");
@@ -2794,8 +2813,10 @@ export class ProcurementService {
     }
     const ref = this.requiredText(bankRef, "银行回单号");
     if (ref.length > 64) this.fail("INVALID_BANK_REF", "银行回单号过长");
+    const receipts = this.resolveDocFiles(files, new Map(), new Set(), "receipt");
     prepay.payerId = actor.id;
     prepay.bankRef = ref;
+    prepay.files = [...prepay.files, ...receipts];
     prepay.paidAt = this.now();
     prepay.status = "paid";
     prepay.updatedAt = prepay.paidAt;
@@ -3834,6 +3855,7 @@ export class ProcurementService {
       createdAt: now,
       updatedAt: now,
       createdBy: actor.id,
+      files: [],
     };
     this.store.expenses.set(expense.id, expense);
     this.audit({
@@ -4233,7 +4255,7 @@ export class ProcurementService {
     return clone(expense);
   }
 
-  payExpense(actorId: string, expenseId: string, bankRef: string): ExpenseClaim {
+  payExpense(actorId: string, expenseId: string, bankRef: string, files?: unknown): ExpenseClaim {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
     this.requireRole(actor, "cashier");
@@ -4244,8 +4266,10 @@ export class ProcurementService {
     }
     const ref = this.requiredText(bankRef, "银行回单号");
     if (ref.length > 64) this.fail("INVALID_BANK_REF", "银行回单号过长");
+    const receipts = this.resolveDocFiles(files, new Map(), new Set(), "receipt");
     expense.payerId = actor.id;
     expense.bankRef = ref;
+    expense.files = [...expense.files, ...receipts];
     expense.paidAt = this.now();
     expense.status = "paid";
     expense.updatedAt = expense.paidAt;
@@ -4296,8 +4320,8 @@ export class ProcurementService {
     if (!isAttach && !/^IMG-\d{4,}$/.test(id)) this.fail("NOT_FOUND", "附件不存在", 404);
     const row = this.store.images.get(id);
     if (!row) this.fail("NOT_FOUND", "附件不存在", 404);
-    const ext = row.mime === "application/pdf"
-      ? "pdf"
+    const ext = isAttach || row.mime === "application/pdf"
+      ? docFileExtension(row.mime)
       : imageExtension(row.mime as ImageMime);
     return { mime: row.mime, bytes: row.bytes, filename: `${id}.${ext}` };
   }
@@ -4839,6 +4863,7 @@ export class ProcurementService {
             retainable,
             seen,
             invoiceMessage,
+            true,
           ),
           ...this.keptItemFields(previous, retainable, seen, itemMessage),
         };
@@ -4849,7 +4874,7 @@ export class ProcurementService {
         const core = this.readItemCore(line);
         return {
           invoiceNo: line.invoiceNo,
-          images: this.resolveLineImages(line.images, retainable, seen, invoiceMessage),
+          images: this.resolveLineImages(line.images, retainable, seen, invoiceMessage, true),
           ...core,
           itemImages: this.resolveLineImages(line.itemImages, retainable, seen, itemMessage),
         };
@@ -4857,7 +4882,7 @@ export class ProcurementService {
       const previous = existing.find((row) => row.invoiceNo === line.invoiceNo);
       return {
         invoiceNo: line.invoiceNo,
-        images: this.resolveLineImages(line.images, retainable, seen, invoiceMessage),
+        images: this.resolveLineImages(line.images, retainable, seen, invoiceMessage, true),
         ...this.keptItemFields(previous, retainable, seen, itemMessage),
       };
     });
@@ -4973,7 +4998,7 @@ export class ProcurementService {
   private addProforma(
     actor: User,
     po: PurchaseOrder,
-    input: { invoiceNo: string; amount: string; tax?: string },
+    input: { invoiceNo: string; amount: string; tax?: string; files?: unknown },
     now: string,
   ): string {
     const invoiceNo = this.requiredText(input.invoiceNo, "形式发票号码");
@@ -4981,6 +5006,7 @@ export class ProcurementService {
     const amount = formatStored(input.amount);
     if (compareAmount(amount, "0.00") <= 0) this.fail("INVALID_AMOUNT", "形式发票金额必须大于 0");
     const tax = formatStored(input.tax ?? "0.00");
+    const files = this.resolveDocFiles(input.files, new Map(), new Set(), "proforma");
     const id = this.store.nextId("INV");
     const invoice: InvoiceRegister = {
       id,
@@ -4996,6 +5022,7 @@ export class ProcurementService {
       cancelReason: null,
       createdBy: actor.id,
       createdAt: now,
+      files,
     };
     this.store.invoices.set(invoice.id, invoice);
     this.audit({
@@ -5451,6 +5478,7 @@ export class ProcurementService {
     retainable: Map<string, PrLineImage>,
     seen: Set<string>,
     foreignMessage = "不能引用不属于本请购的贴图",
+    allowPdf = false,
   ): PrLineImage[] {
     if (raw == null) return [];
     if (!Array.isArray(raw)) this.fail("INVALID_INPUT", "贴图格式不正确");
@@ -5470,7 +5498,7 @@ export class ProcurementService {
       }
       const hasData = Boolean(record && typeof record.dataUrl === "string" && record.dataUrl.trim());
       if (id && !hasData) this.fail("INVALID_INPUT", foreignMessage);
-      const decoded = decodeLineImages([item]);
+      const decoded = decodeLineImages([item], { allowPdf });
       const stored = this.storeLineImage(decoded[0]!);
       seen.add(stored.id);
       return stored;
@@ -5512,7 +5540,7 @@ export class ProcurementService {
     actor: User,
     po: PurchaseOrder,
     prepay: PrepayRequest,
-    proforma: { invoiceNo: string; amount: string; tax?: string } | null,
+    proforma: { invoiceNo: string; amount: string; tax?: string; files?: unknown } | null,
   ): void {
     if (!proforma) {
       const existingId = prepay.proformaInvoiceId;
@@ -5533,9 +5561,21 @@ export class ProcurementService {
       }
       existing.amount = amount;
       existing.tax = tax;
+      if (proforma.files !== undefined) {
+        const retainable = new Map((existing.files || []).map((file) => [file.id, file]));
+        const kept = this.resolveDocFiles(proforma.files, retainable, new Set(), "proforma");
+        const removed = [...retainable.keys()].filter((fileId) => !kept.some((file) => file.id === fileId));
+        existing.files = kept;
+        this.forgetDocFiles(removed);
+      }
       return;
     }
-    prepay.proformaInvoiceId = this.addProforma(actor, po, { invoiceNo, amount, tax }, this.now());
+    prepay.proformaInvoiceId = this.addProforma(
+      actor,
+      po,
+      { invoiceNo, amount, tax, files: proforma.files },
+      this.now(),
+    );
   }
 
   private removeProformaIfUnused(invoiceId: string, exceptPrepayId: string): void {
@@ -5855,18 +5895,19 @@ export class ProcurementService {
   }
 
   /**
-   * 合同附件：仍在列表里的按 id 保留，新上传的按 data URL 写入字节仓库。
-   * 只认 PDF / PNG / JPEG，单个 5MB，最多 3 个。
+   * 票据附件：仍在列表里的按 id 保留，新上传的按 data URL 写入字节仓库。
+   * 只认 PDF / PNG / JPEG，单个 5MB，最多 3 个；kind 标明是合同、发票、形式发票还是回单。
    */
-  private resolvePrepayFiles(
+  private resolveDocFiles(
     raw: unknown,
-    retainable: Map<string, PrepayFile>,
+    retainable: Map<string, DocFile>,
     seen: Set<string>,
-  ): PrepayFile[] {
+    kind: DocFile["kind"],
+  ): DocFile[] {
     if (raw == null) return [];
-    if (!Array.isArray(raw)) this.fail("INVALID_ATTACHMENT", "合同附件格式不正确", 422);
-    if (raw.length > MAX_CONTRACT_FILES) {
-      this.fail("INVALID_ATTACHMENT", `合同附件最多 ${MAX_CONTRACT_FILES} 个`, 422);
+    if (!Array.isArray(raw)) this.fail("INVALID_ATTACHMENT", "附件格式不正确", 422);
+    if (raw.length > MAX_DOC_FILES) {
+      this.fail("INVALID_ATTACHMENT", `附件最多 ${MAX_DOC_FILES} 个`, 422);
     }
     return raw.map((item) => {
       const record = item && typeof item === "object" && !Array.isArray(item)
@@ -5874,36 +5915,45 @@ export class ProcurementService {
         : null;
       const id = record && typeof record.id === "string" ? record.id.trim() : "";
       if (id && retainable.has(id)) {
-        if (seen.has(id)) this.fail("INVALID_ATTACHMENT", "同一个合同附件不能重复引用", 422);
+        if (seen.has(id)) this.fail("INVALID_ATTACHMENT", "同一份附件不能重复引用", 422);
         seen.add(id);
         return retainable.get(id)!;
       }
       const hasData = Boolean(record && typeof record.dataUrl === "string" && record.dataUrl.trim());
       if (id && !hasData) {
-        this.fail("INVALID_ATTACHMENT", "不能引用不属于本预付的合同附件", 422);
+        this.fail("INVALID_ATTACHMENT", "不能引用不属于本单的附件", 422);
       }
-      const stored = this.storeContractFile(decodeContractFiles([item])[0]!);
+      const stored = this.storeDocFile(decodeDocFiles([item])[0]!, kind);
       seen.add(stored.id);
       return stored;
     });
   }
 
-  /** 被移除、且再没有别的预付引用的合同附件字节删掉。 */
-  private forgetPrepayFiles(candidates: string[]): void {
+  /** 被移除、且再没有别的单据引用的附件字节删掉。 */
+  private forgetDocFiles(candidates: string[]): void {
     if (candidates.length === 0) return;
     const used = new Set<string>();
     for (const prepay of this.store.prepays.values()) {
       for (const file of prepay.files || []) used.add(file.id);
+    }
+    for (const invoice of this.store.invoices.values()) {
+      for (const file of invoice.files || []) used.add(file.id);
+    }
+    for (const payment of this.store.payments.values()) {
+      for (const file of payment.files || []) used.add(file.id);
+    }
+    for (const expense of this.store.expenses.values()) {
+      for (const file of expense.files || []) used.add(file.id);
     }
     for (const id of candidates) {
       if (!used.has(id)) this.store.images.delete(id);
     }
   }
 
-  private storeContractFile(file: DecodedContractFile): PrepayFile {
+  private storeDocFile(file: DecodedDocFile, kind: DocFile["kind"]): DocFile {
     const id = this.store.nextId("ATT");
     this.store.images.set(id, { mime: file.mime, bytes: file.bytes, name: file.name });
-    return { id, mime: file.mime, name: file.name, byteLength: file.bytes.length };
+    return { id, mime: file.mime, name: file.name, byteLength: file.bytes.length, kind };
   }
 
   private storeLineImage(image: DecodedLineImage): PrLineImage {

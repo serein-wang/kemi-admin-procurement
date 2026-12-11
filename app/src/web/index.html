@@ -328,7 +328,7 @@
       white-space: nowrap;
     }
     .thumbs button { height: 24px; margin-top: 4px; padding: 0 6px; font-size: 12px; }
-    .attach-box { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; }
+    .attach-box { grid-column: 1 / -1; flex: 0 0 100%; display: flex; flex-direction: column; gap: 6px; }
     .attach-title { font-size: 12px; font-weight: 650; color: var(--ink); }
     .attach-files { display: flex; flex-wrap: wrap; gap: 8px; }
     .attach-chip {
@@ -352,7 +352,8 @@
     }
     .attach-chip a:hover { text-decoration: underline; }
     .attach-chip button { height: 22px; margin: 0; padding: 0 6px; font-size: 12px; }
-    .attach-pick { justify-self: start; }
+    .attach-pick { justify-self: start; align-self: flex-start; padding: 6px 14px; }
+    .attach-box .hint { margin-top: 0; text-align: left; align-self: stretch; }
     .path-choices {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -2264,12 +2265,21 @@
         const attach = document.createElement("div");
         attach.className = "attach-box";
         renderPrepayAttach(po.id, attach, "合同附件（可选）");
+        const proformaAttach = document.createElement("div");
+        proformaAttach.className = "attach-box";
+        renderAttach(
+          "proforma:" + po.id,
+          proformaAttach,
+          "形式发票附件（可选）",
+          "PDF / PNG / JPEG，单个 5MB，最多 3 个。只传附件不填号码时，号码按 PF-" + String(po.docNo || po.id) + " 自动生成。",
+        );
         form.append(
           title,
           labeled("预付金额", amount),
           labeled("合同号（与形式发票二选一）", contract),
           labeled("形式发票号（与合同二选一）", proforma),
           attach,
+          proformaAttach,
           button("提预付", "prepay-create", po.id),
         );
         actions.append(form);
@@ -2284,7 +2294,15 @@
           moneyInput(amount);
           actions.append(amount);
         }
-        actions.append(button("登记正式发票", "invoice", po.id));
+        const invoiceAttach = document.createElement("div");
+        invoiceAttach.className = "attach-box";
+        renderAttach(
+          "invoice:" + po.id,
+          invoiceAttach,
+          "发票附件（可选）",
+          "电子发票 PDF 或发票扫描件 / 照片，单个 5MB，最多 3 个。",
+        );
+        actions.append(invoiceAttach, button("登记正式发票", "invoice", po.id));
       }
       if (po.status === "fully_received" && formalInvoice && hasRole("finance")) {
         actions.append(button("三单匹配", "match", po.id));
@@ -2305,27 +2323,29 @@
       return block;
     }
 
-    const PREPAY_FILE_LIMIT = 3;
-    const PREPAY_FILE_BYTES = 5 * 1024 * 1024;
-    const PREPAY_FILE_TYPES = ["application/pdf", "image/png", "image/jpeg"];
-    /** 合同附件草稿：poId → 文件列表。已存过的带 id，新上传的带 dataUrl。 */
-    const prepayDrafts = new Map();
+    const DOC_FILE_LIMIT = 3;
+    const DOC_FILE_BYTES = 5 * 1024 * 1024;
+    const DOC_FILE_TYPES = ["application/pdf", "image/png", "image/jpeg"];
+    const DOC_KIND_LABEL = { contract: "合同附件", invoice: "发票附件", proforma: "形式发票附件", receipt: "银行回单" };
+    /** 票据附件草稿：key → 文件列表。已存过的带 id，新上传的带 dataUrl。 */
+    const attachDrafts = new Map();
 
-    function seedPrepayDraft(poId, seed) {
-      prepayDrafts.set(poId, (seed || []).map((file) => ({
+    function seedAttach(key, seed) {
+      attachDrafts.set(key, (seed || []).map((file) => ({
         id: file.id,
-        name: file.name || "合同附件",
+        name: file.name || "附件",
         byteLength: file.byteLength || 0,
+        kind: file.kind || "",
       })));
-      return prepayDrafts.get(poId);
+      return attachDrafts.get(key);
     }
 
-    function prepayDraft(poId) {
-      if (!prepayDrafts.has(poId)) seedPrepayDraft(poId, []);
-      return prepayDrafts.get(poId);
+    function attachDraft(key) {
+      if (!attachDrafts.has(key)) seedAttach(key, []);
+      return attachDrafts.get(key);
     }
 
-    function prepayFileSize(bytes) {
+    function docFileSize(bytes) {
       const size = Number(bytes) || 0;
       if (size <= 0) return "";
       if (size >= 1024 * 1024) return (size / 1024 / 1024).toFixed(1) + "MB";
@@ -2333,8 +2353,8 @@
     }
 
     /** 只取还在列表里的文件：已有的交 id，新传的交 dataUrl。 */
-    function prepayFilesPayload(poId) {
-      const files = prepayDrafts.get(poId) || [];
+    function attachPayload(key) {
+      const files = attachDrafts.get(key) || [];
       const rows = [];
       for (const file of files) {
         if (file.id) rows.push({ id: file.id });
@@ -2343,9 +2363,10 @@
       return rows;
     }
 
-    function renderPrepayAttach(poId, host, heading) {
+    /** 上传区：列出已选文件，能移除，能继续加。heading 写这是哪类附件。 */
+    function renderAttach(key, host, heading, hint) {
       host.replaceChildren();
-      const files = prepayDraft(poId);
+      const files = attachDraft(key);
       const title = document.createElement("div");
       title.className = "attach-title";
       title.textContent = heading;
@@ -2367,14 +2388,14 @@
         }
         const size = document.createElement("span");
         size.className = "hint";
-        size.textContent = prepayFileSize(file.byteLength);
+        size.textContent = docFileSize(file.byteLength);
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "ghost";
         remove.textContent = "移除";
         remove.addEventListener("click", () => {
           files.splice(index, 1);
-          renderPrepayAttach(poId, host, heading);
+          renderAttach(key, host, heading, hint);
         });
         chip.append(name, size, remove);
         list.append(chip);
@@ -2382,15 +2403,15 @@
       if (!files.length) {
         const empty = document.createElement("span");
         empty.className = "hint";
-        empty.textContent = "还没有合同附件";
+        empty.textContent = "还没有附件";
         list.append(empty);
       }
       host.append(title, list);
-      if (files.length < PREPAY_FILE_LIMIT) {
+      if (files.length < DOC_FILE_LIMIT) {
         const pick = document.createElement("button");
         pick.type = "button";
         pick.className = "ghost attach-pick";
-        pick.textContent = "＋ 上传合同附件";
+        pick.textContent = "＋ 上传附件";
         const input = document.createElement("input");
         input.type = "file";
         input.multiple = true;
@@ -2398,90 +2419,134 @@
         input.hidden = true;
         pick.addEventListener("click", () => input.click());
         input.addEventListener("change", () => {
-          takePrepayFiles(poId, host, heading, input.files);
+          takeAttachFiles(key, host, heading, hint, input.files);
           input.value = "";
         });
         host.append(pick, input);
       }
-      const hint = document.createElement("div");
-      hint.className = "hint";
-      hint.textContent = "PDF / PNG / JPEG，单个 5MB，最多 3 个。只填合同号是文字，上传附件才算凭证。";
-      host.append(hint);
+      const note = document.createElement("div");
+      note.className = "hint";
+      note.textContent = hint || "PDF / PNG / JPEG，单个 5MB，最多 3 个。";
+      host.append(note);
     }
 
-    function takePrepayFiles(poId, host, heading, fileList) {
-      const files = prepayDraft(poId);
+    function takeAttachFiles(key, host, heading, hint, fileList) {
+      const files = attachDraft(key);
       for (const file of Array.from(fileList || [])) {
-        if (!PREPAY_FILE_TYPES.includes(file.type)) {
-          notice("error", "合同附件仅支持 PDF、PNG、JPEG");
+        if (!DOC_FILE_TYPES.includes(file.type)) {
+          notice("error", heading + "仅支持 PDF、PNG、JPEG");
           continue;
         }
-        if (file.size > PREPAY_FILE_BYTES) {
-          notice("error", "单个合同附件不能超过 5MB");
+        if (file.size > DOC_FILE_BYTES) {
+          notice("error", "单个" + heading + "不能超过 5MB");
           continue;
         }
-        if (files.length >= PREPAY_FILE_LIMIT) {
-          notice("error", "合同附件最多 3 个");
+        if (files.length >= DOC_FILE_LIMIT) {
+          notice("error", heading + "最多 3 个");
           break;
         }
         const reader = new FileReader();
         reader.onload = () => {
           const dataUrl = typeof reader.result === "string" ? reader.result : "";
           if (!/^data:(application\/pdf|image\/png|image\/jpeg);base64,/.test(dataUrl)) {
-            notice("error", "合同附件读取失败");
+            notice("error", heading + "读取失败");
             return;
           }
-          files.push({ name: file.name || "合同附件", byteLength: file.size, dataUrl: dataUrl });
-          renderPrepayAttach(poId, host, heading);
+          files.push({ name: file.name || "附件", byteLength: file.size, dataUrl: dataUrl });
+          renderAttach(key, host, heading, hint);
         };
-        reader.onerror = () => notice("error", "合同附件读取失败");
+        reader.onerror = () => notice("error", heading + "读取失败");
         reader.readAsDataURL(file);
       }
     }
 
-    /** 预付单据上的合同附件：已有的按 id 下载，新传的打开本地文件。 */
-    function appendPrepayFiles(parent, doc, canRemove, onChange) {
-      const files = Array.isArray(doc && doc.files) ? doc.files : [];
-      if (!files.length) return false;
-      const row = document.createElement("div");
-      row.className = "attach-files";
-      row.dataset.role = "prepay-files";
-      const label = document.createElement("span");
-      label.className = "hint";
-      label.textContent = "合同附件";
-      row.append(label);
-      files.forEach((file, index) => {
-        if (!file || !file.id) return;
-        const chip = document.createElement("span");
-        chip.className = "attach-chip";
-        const link = document.createElement("a");
-        link.textContent = file.name || file.id;
-        link.title = file.name || file.id;
-        link.href = PREFIX + "/api/attachments/" + encodeURIComponent(file.id);
+    /** 预付合同附件。 */
+    function renderPrepayAttach(poId, host, heading) {
+      renderAttach(
+        "prepay:" + poId,
+        host,
+        heading,
+        "PDF / PNG / JPEG，单个 5MB，最多 3 个。只填合同号是文字，上传附件才算凭证。",
+      );
+    }
+
+    function seedPrepayDraft(poId, seed) {
+      return seedAttach("prepay:" + poId, seed);
+    }
+
+    function prepayDraft(poId) {
+      return attachDraft("prepay:" + poId);
+    }
+
+    function prepayFilesPayload(poId) {
+      return attachPayload("prepay:" + poId);
+    }
+
+    /** 一个附件条目：名字可点开，可选大小和移除按钮。 */
+    function attachmentChip(name, href, size, onRemove, download) {
+      const chip = document.createElement("span");
+      chip.className = "attach-chip";
+      const link = document.createElement("a");
+      link.textContent = name || "附件";
+      link.title = name || "附件";
+      link.href = href;
+      if (download) {
+        link.download = name || "附件";
+      } else {
         link.target = "_blank";
         link.rel = "noopener";
-        chip.append(link);
-        const size = prepayFileSize(file.byteLength);
-        if (size) {
-          const span = document.createElement("span");
-          span.className = "hint";
-          span.textContent = size;
-          chip.append(span);
+      }
+      chip.append(link);
+      if (size) {
+        const span = document.createElement("span");
+        span.className = "hint";
+        span.textContent = size;
+        chip.append(span);
+      }
+      if (typeof onRemove === "function") {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "ghost";
+        remove.textContent = "移除";
+        remove.addEventListener("click", onRemove);
+        chip.append(remove);
+      }
+      return chip;
+    }
+
+    /** 单据上的票据附件：只读展示，按类型分组，已有的按 id 打开。 */
+    function appendDocFiles(parent, files, label, role) {
+      const rows = Array.isArray(files) ? files.filter((file) => file && file.id) : [];
+      if (!rows.length) return false;
+      const groups = new Map();
+      for (const file of rows) {
+        const kind = file.kind || "";
+        if (!groups.has(kind)) groups.set(kind, []);
+        groups.get(kind).push(file);
+      }
+      for (const [kind, group] of groups) {
+        const row = document.createElement("div");
+        row.className = "attach-files";
+        row.dataset.role = role || "doc-files";
+        const name = document.createElement("span");
+        name.className = "hint";
+        name.textContent = DOC_KIND_LABEL[kind] || label || "附件";
+        row.append(name);
+        for (const file of group) {
+          row.append(attachmentChip(
+            file.name || file.id,
+            PREFIX + "/api/attachments/" + encodeURIComponent(file.id),
+            docFileSize(file.byteLength),
+          ));
         }
-        if (canRemove) {
-          const remove = document.createElement("button");
-          remove.type = "button";
-          remove.className = "ghost";
-          remove.textContent = "移除";
-          remove.addEventListener("click", () => {
-            if (onChange) onChange(index);
-          });
-          chip.append(remove);
-        }
-        row.append(chip);
-      });
-      parent.append(row);
+        parent.append(row);
+      }
       return true;
+    }
+
+    /** 预付、付款、报销详情里的附件。 */
+    function appendPrepayFiles(parent, doc, canRemove, onChange) {
+      return appendDocFiles(parent, doc && doc.files, "合同附件", "prepay-files");
     }
 
     /** ASSET 单据卡片：待办和单据区共用这一份，办完一起刷新。 */
@@ -2658,7 +2723,15 @@
         bank.value = "PREPAY-BANK";
         bank.dataset.field = "prepay-bank";
         bank.dataset.id = prepay.id;
-        actions.append(bank, button("付预付款", "prepay-pay", prepay.id));
+        const receipt = document.createElement("div");
+        receipt.className = "attach-box";
+        renderAttach(
+          "prepaypay:" + prepay.id,
+          receipt,
+          "银行回单（可选）",
+          "付款凭证 PDF 或截图，单个 5MB，最多 3 个。",
+        );
+        actions.append(bank, receipt, button("付预付款", "prepay-pay", prepay.id));
         actions.append(button("出纳退回", "prepay-pay-reject", prepay.id, "danger"));
       }
       if (prepay.status === "paid" && hasRole("finance")) {
@@ -2798,7 +2871,15 @@
         bank.value = "BANK-001";
         bank.dataset.field = "bank";
         bank.dataset.id = pay.id;
-        actions.append(bank, button(isTail ? "出纳付尾款" : "出纳付款", "pay", pay.id));
+        const receipt = document.createElement("div");
+        receipt.className = "attach-box";
+        renderAttach(
+          "pay:" + pay.id,
+          receipt,
+          "银行回单（可选）",
+          "付款凭证 PDF 或截图，单个 5MB，最多 3 个。",
+        );
+        actions.append(bank, receipt, button(isTail ? "出纳付尾款" : "出纳付款", "pay", pay.id));
         actions.append(button("出纳退回", "pay-cashier-reject", pay.id, "danger"));
       }
       block.append(title, meta);
@@ -2898,7 +2979,15 @@
         bank.value = "EXP-BANK";
         bank.dataset.field = "exp-bank";
         bank.dataset.id = expense.id;
-        actions.append(bank, button("打款给员工", "exp-pay", expense.id));
+        const receipt = document.createElement("div");
+        receipt.className = "attach-box";
+        renderAttach(
+          "exp:" + expense.id,
+          receipt,
+          "银行回单（可选）",
+          "转账凭证 PDF 或截图，单个 5MB，最多 3 个。",
+        );
+        actions.append(bank, receipt, button("打款给员工", "exp-pay", expense.id));
         actions.append(button("出纳退回", "exp-pay-reject", expense.id, "danger"));
       }
       block.append(title, meta);
@@ -3574,9 +3663,14 @@
       const row = document.createElement("div");
       row.className = "thumbs";
       for (const image of shots) {
+        const label = typeof image.name === "string" && image.name ? image.name : fallback;
+        if (image.mime === "application/pdf" || /\.pdf$/i.test(label)) {
+          row.append(attachmentChip(label, PREFIX + "/api/attachments/" + encodeURIComponent(image.id)));
+          continue;
+        }
         const img = document.createElement("img");
         img.className = "thumb";
-        img.alt = typeof image.name === "string" && image.name ? image.name : fallback;
+        img.alt = label;
         img.src = PREFIX + "/api/attachments/" + encodeURIComponent(image.id);
         row.append(img);
       }
@@ -3695,6 +3789,7 @@
       }
       if (invoice) {
         item("③", "进项发票", invoice.invoiceNo + " · " + moneyText(invoice.amount, po.currency) + " · 正式发票", true);
+        appendDocFiles(list, invoice.files, "发票附件", "invoice-files");
       } else {
         item("③", "进项发票", "还没有正式进项发票（形式发票不算，需财务先「登记正式发票」）", false);
       }
@@ -3930,6 +4025,12 @@
       }
       if (bits.length) appendMetaLine(parent, bits.join(" · "), "prepay");
       const hasFiles = appendPrepayFiles(parent, doc, false, null);
+      const proforma = doc && doc.proformaInvoiceId
+        ? (workspace.invoices || []).find((row) => row.id === doc.proformaInvoiceId)
+        : null;
+      const hasProforma = proforma
+        ? appendDocFiles(parent, proforma.files, "形式发票附件", "proforma-files")
+        : false;
       const lines = po && Array.isArray(po.lines) ? po.lines : [];
       if (lines.length) {
         appendMetaLine(parent, "采购单项次", "po-lines");
@@ -3937,7 +4038,7 @@
           appendPurchaseLine(parent, lines[i], i, (po && po.currency) || (doc && doc.currency) || "");
         }
       }
-      return bits.length > 0 || lines.length > 0 || hasFiles;
+      return bits.length > 0 || lines.length > 0 || hasFiles || hasProforma;
     }
 
     function fillDocLines(parent, kind, doc, linked) {
@@ -3952,6 +4053,7 @@
       if (kind === "PAY") {
         const bits = [];
         if (doc.amount) bits.push((doc.sourceType === "prepay_tail" ? "尾款金额 " : "金额 ") + (doc.currency ? moneyText(doc.amount, doc.currency) : money(doc.amount)));
+        appendDocFiles(parent, doc.files, "银行回单", "pay-files");
         if (linked && linked.docNo) bits.push("采购单 " + linked.docNo);
         if (bits.length) appendMetaLine(parent, bits.join(" · "), "pay");
         const calc = tailCalcText(doc);
@@ -3997,6 +4099,7 @@
 
     function appendExpenseDetail(parent, doc, notes) {
       appendRichDetail(parent, notes, function (box) {
+        appendDocFiles(box, doc && doc.files, "银行回单", "exp-files");
         box.dataset.detail = "expense";
         return fillDocLines(box, "EXP", doc, null);
       });
@@ -4221,6 +4324,8 @@
     const PR_IMAGE_LIMIT = 4;
     const PR_IMAGE_BYTES = 2 * 1024 * 1024;
     const PR_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+    const INVOICE_FILE_TYPES = ["application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"];
+    const INVOICE_FILE_BYTES = 5 * 1024 * 1024;
 
     function renderPrImages() {
       const box = document.querySelector("#pr-image-preview");
@@ -4461,6 +4566,19 @@
       const label = altLabel || "发票附件";
       box.replaceChildren();
       for (const item of line.images || []) {
+        const isPdf = item.mime === "application/pdf"
+          || /^data:application\/pdf/.test(item.dataUrl || "")
+          || /\.pdf$/i.test(item.name || "");
+        if (isPdf) {
+          box.append(attachmentChip(
+            item.name || label,
+            item.objectUrl,
+            "",
+            () => onRemove(item),
+            !item.remote,
+          ));
+          continue;
+        }
         const fig = document.createElement("figure");
         const img = document.createElement("img");
         img.alt = item.name || label;
@@ -4511,19 +4629,22 @@
     }
 
     function takeInvoiceFiles(line, fileList, hooks) {
-      takeBucketFiles(line, "images", "pending", fileList, hooks, "发票附件");
+      takeBucketFiles(line, "images", "pending", fileList, hooks, "发票附件", INVOICE_FILE_TYPES, INVOICE_FILE_BYTES);
     }
 
-    function takeBucketFiles(line, key, pendingKey, fileList, hooks, kindLabel) {
+    function takeBucketFiles(line, key, pendingKey, fileList, hooks, kindLabel, types, bytes) {
       if (!Array.isArray(line[key])) line[key] = [];
+      const allowTypes = types || PR_IMAGE_TYPES;
+      const maxBytes = bytes || PR_IMAGE_BYTES;
+      const allowPdf = allowTypes.includes("application/pdf");
       const files = Array.from(fileList || []);
       for (const file of files) {
-        if (!PR_IMAGE_TYPES.includes(file.type)) {
-          notice("error", kindLabel + "仅支持 png、jpeg、gif、webp");
+        if (!allowTypes.includes(file.type)) {
+          notice("error", kindLabel + (allowPdf ? "仅支持 PDF、png、jpeg、gif、webp" : "仅支持 png、jpeg、gif、webp"));
           continue;
         }
-        if (file.size > PR_IMAGE_BYTES) {
-          notice("error", "单张" + kindLabel + "不能超过 2MB");
+        if (file.size > maxBytes) {
+          notice("error", "单个" + kindLabel + "不能超过 " + (allowPdf ? "5MB" : "2MB"));
           continue;
         }
         const pending = line[pendingKey] || 0;
@@ -4544,12 +4665,18 @@
             URL.revokeObjectURL(objectUrl);
             return;
           }
-          if (!dataUrl.startsWith("data:image/")) {
+          if (!/^data:(image\/|application\/pdf)/.test(dataUrl)) {
             URL.revokeObjectURL(objectUrl);
             notice("error", kindLabel + "读取失败");
             return;
           }
-          line[key].push({ name: file.name || kindLabel, dataUrl: dataUrl, objectUrl: objectUrl, remote: false });
+          line[key].push({
+            name: file.name || kindLabel,
+            dataUrl: dataUrl,
+            objectUrl: objectUrl,
+            remote: false,
+            mime: file.type,
+          });
           hooks.changed(line);
         };
         reader.onerror = () => {
@@ -4840,10 +4967,10 @@
         const zone = document.createElement("div");
         zone.className = "dropzone";
         zone.tabIndex = 0;
-        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。最多 4 张，每张 2MB，png / jpeg / gif / webp。";
+        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。发票 PDF 或扫描件，最多 4 个，每个 5MB。";
         const file = document.createElement("input");
         file.type = "file";
-        file.accept = "image/png,image/jpeg,image/gif,image/webp";
+        file.accept = ".pdf,image/png,image/jpeg,image/gif,image/webp";
         file.multiple = true;
         file.hidden = true;
         const preview = document.createElement("div");
@@ -4956,7 +5083,13 @@
       }
       if (editState && editState.entity === "PREPAY") {
         const doc = findEditable("PREPAY", editState.id);
-        if (doc && doc.poId) seedPrepayDraft(doc.poId, doc.files || []);
+        if (doc && doc.poId) {
+          seedPrepayDraft(doc.poId, (doc.files || []).filter((file) => !file.kind || file.kind === "contract"));
+          const invoice = doc.proformaInvoiceId
+            ? (workspace.invoices || []).find((row) => row.id === doc.proformaInvoiceId)
+            : null;
+          seedAttach("proforma:" + doc.poId, invoice ? invoice.files || [] : []);
+        }
       }
       editLines = [];
       expLines = [];
@@ -5198,6 +5331,7 @@
         images.push({
           id: image.id,
           name: image.name || fallbackName,
+          mime: image.mime || "",
           remote: true,
           objectUrl: PREFIX + "/api/attachments/" + encodeURIComponent(image.id),
         });
@@ -5289,10 +5423,10 @@
         const zone = document.createElement("div");
         zone.className = "dropzone";
         zone.tabIndex = 0;
-        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。最多 4 张，每张 2MB，png / jpeg / gif / webp。";
+        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。发票 PDF 或扫描件，最多 4 个，每个 5MB。";
         const file = document.createElement("input");
         file.type = "file";
-        file.accept = "image/png,image/jpeg,image/gif,image/webp";
+        file.accept = ".pdf,image/png,image/jpeg,image/gif,image/webp";
         file.multiple = true;
         file.hidden = true;
         const preview = document.createElement("div");
@@ -5427,11 +5561,23 @@
         appendField(fields, "预付金额", textControl(doc.amount, { field: "amount", required: true, money: true }));
         appendField(fields, "合同号", textControl(doc.contractNo || "", { field: "contract", max: 200, placeholder: "可空" }));
         appendField(fields, "形式发票号", textControl(proformaNo, { field: "proforma", max: 200, placeholder: "可空" }));
-        seedPrepayDraft(doc.poId, doc.files || []);
+        seedPrepayDraft(doc.poId, (doc.files || []).filter((file) => !file.kind || file.kind === "contract"));
         const attach = document.createElement("div");
         attach.className = "attach-box";
         renderPrepayAttach(doc.poId, attach, "合同附件（可选）");
-        fields.append(attach);
+        const proformaDoc = doc.proformaInvoiceId
+          ? (workspace.invoices || []).find((row) => row.id === doc.proformaInvoiceId)
+          : null;
+        seedAttach("proforma:" + doc.poId, proformaDoc ? proformaDoc.files || [] : []);
+        const proformaAttach = document.createElement("div");
+        proformaAttach.className = "attach-box";
+        renderAttach(
+          "proforma:" + doc.poId,
+          proformaAttach,
+          "形式发票附件（可选）",
+          "PDF / PNG / JPEG，单个 5MB，最多 3 个。",
+        );
+        fields.append(attach, proformaAttach);
       }
       const linesHost = document.createElement("div");
       linesHost.id = "edit-lines";
@@ -5562,7 +5708,14 @@
             body: JSON.stringify({
               amount: amount,
               contractNo: editValue("contract").trim(),
-              proforma: proformaNo ? { invoiceNo: proformaNo, amount: amount, tax: "0.00" } : null,
+              proforma: proformaNo
+                ? {
+                    invoiceNo: proformaNo,
+                    amount: amount,
+                    tax: "0.00",
+                    files: attachPayload("proforma:" + prepayPoId),
+                  }
+                : null,
               files: prepayFilesPayload(prepayPoId),
             }),
           });
@@ -5842,17 +5995,30 @@
         if (act === "invoice") {
           const po = workspace.pos.find((row) => row.id === id);
           const typed = fieldValue("invoice-amount", id);
+          const files = attachPayload("invoice:" + id);
           await api("/api/invoices", {
             method: "POST",
-            body: JSON.stringify({ poId: id, invoiceNo: "INV-" + id, invoiceType: "special", amount: typed || po.amount, tax: "0.00" }),
+            body: JSON.stringify({
+              poId: id,
+              invoiceNo: "INV-" + id,
+              invoiceType: "special",
+              amount: typed || po.amount,
+              tax: "0.00",
+              files,
+            }),
           });
+          attachDrafts.delete("invoice:" + id);
         }
         if (act === "prepay-create") {
           const contractNo = fieldValue("prepay-contract", id).trim();
           const files = prepayFilesPayload(id);
-          const proformaNo = fieldValue("prepay-proforma", id).trim();
+          const proformaFiles = attachPayload("proforma:" + id);
+          let proformaNo = fieldValue("prepay-proforma", id).trim();
           const amount = fieldValue("prepay-amount", id).trim();
           const sourcePo = (workspace.pos || []).find((row) => row.id === id);
+          if (!proformaNo && proformaFiles.length) {
+            proformaNo = "PF-" + String((sourcePo && sourcePo.docNo) || id);
+          }
           if (!amount) {
             notice("error", "先填预付金额");
             return;
@@ -5875,11 +6041,14 @@
               poId: id,
               amount,
               contractNo,
-              proforma: proformaNo ? { invoiceNo: proformaNo, amount, tax: "0.00" } : null,
+              proforma: proformaNo
+                ? { invoiceNo: proformaNo, amount, tax: "0.00", files: proformaFiles }
+                : null,
               files,
             }),
           });
-          prepayDrafts.delete(id);
+          attachDrafts.delete("prepay:" + id);
+          attachDrafts.delete("proforma:" + id);
           await api("/api/prepay/" + created.id + "/submit", { method: "POST", body: "{}" });
         }
         if (act === "prepay-submit") await api("/api/prepay/" + id + "/submit", { method: "POST", body: "{}" });
@@ -5889,7 +6058,14 @@
         if (act === "prepay-ceo") await api("/api/prepay/" + id + "/ceo-approve", { method: "POST", body: "{}" });
         if (act === "prepay-pay-approve") await api("/api/prepay/" + id + "/payment-approve", { method: "POST", body: "{}" });
         if (act === "prepay-pay") {
-          await api("/api/prepay/" + id + "/pay", { method: "POST", body: JSON.stringify({ bankRef: fieldValue("prepay-bank", id) }) });
+          await api("/api/prepay/" + id + "/pay", {
+            method: "POST",
+            body: JSON.stringify({
+              bankRef: fieldValue("prepay-bank", id),
+              files: attachPayload("prepaypay:" + id),
+            }),
+          });
+          attachDrafts.delete("prepaypay:" + id);
         }
         if (act === "prepay-accrue") {
           await api("/api/prepay/" + id + "/accrue", { method: "POST", body: JSON.stringify({ voucherRef: fieldValue("prepay-voucher", id) }) });
@@ -5916,8 +6092,12 @@
         if (act === "pay") {
           await api("/api/payments/" + id + "/pay", {
             method: "POST",
-            body: JSON.stringify({ bankRef: fieldValue("bank", id) }),
+            body: JSON.stringify({
+              bankRef: fieldValue("bank", id),
+              files: attachPayload("pay:" + id),
+            }),
           });
+          attachDrafts.delete("pay:" + id);
         }
         if (act === "overdue-scan") {
           let report;
@@ -6010,8 +6190,12 @@
         if (act === "exp-pay") {
           await api("/api/exp/" + id + "/pay", {
             method: "POST",
-            body: JSON.stringify({ bankRef: fieldValue("exp-bank", id) }),
+            body: JSON.stringify({
+              bankRef: fieldValue("exp-bank", id),
+              files: attachPayload("exp:" + id),
+            }),
           });
+          attachDrafts.delete("exp:" + id);
         }
         notice("ok", "已完成");
         await refresh();

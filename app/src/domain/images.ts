@@ -8,7 +8,7 @@ export const IMAGE_MIMES = ["image/png", "image/jpeg", "image/gif", "image/webp"
 export type ImageMime = (typeof IMAGE_MIMES)[number];
 
 export interface DecodedLineImage {
-  mime: ImageMime;
+  mime: ImageMime | "application/pdf";
   name: string;
   bytes: Buffer;
 }
@@ -16,14 +16,17 @@ export interface DecodedLineImage {
 const MIME_SET = new Set<string>(IMAGE_MIMES);
 const DATA_PREFIX = "data:";
 const BASE64_MARK = ";base64,";
+const MAX_PDF_BYTES = 5 * 1024 * 1024;
 const MAX_DATA_URL_CHARS =
   "data:image/webp;base64,".length + 4 * Math.ceil(MAX_IMAGE_BYTES / 3);
+const MAX_PDF_EXTRA_CHARS = 4 * Math.ceil(MAX_PDF_BYTES / 3);
 
 /**
  * 把请购行上的 data URL 贴图解成字节。
- * 只接受 png / jpeg / gif / webp，并核对文件头。拒绝 SVG 与 HTML。
+ * 默认只接受 png / jpeg / gif / webp；发票附件多给一个 allowPdf。
+ * 都核对文件头，拒绝 SVG 与 HTML。
  */
-export function decodeLineImages(raw: unknown): DecodedLineImage[] {
+export function decodeLineImages(raw: unknown, options?: { allowPdf?: boolean }): DecodedLineImage[] {
   if (raw == null) return [];
   if (!Array.isArray(raw)) {
     throw new DomainError("INVALID_INPUT", "贴图格式不正确");
@@ -31,17 +34,19 @@ export function decodeLineImages(raw: unknown): DecodedLineImage[] {
   if (raw.length > MAX_LINE_IMAGES) {
     throw new DomainError("INVALID_INPUT", `每行最多 ${MAX_LINE_IMAGES} 张贴图`);
   }
-  return raw.map((item) => decodeOne(item));
+  const allowPdf = Boolean(options && options.allowPdf);
+  return raw.map((item) => decodeOne(item, allowPdf));
 }
 
-export function imageExtension(mime: ImageMime): string {
+export function imageExtension(mime: ImageMime | "application/pdf"): string {
+  if (mime === "application/pdf") return "pdf";
   if (mime === "image/jpeg") return "jpg";
   if (mime === "image/gif") return "gif";
   if (mime === "image/webp") return "webp";
   return "png";
 }
 
-function decodeOne(item: unknown): DecodedLineImage {
+function decodeOne(item: unknown, allowPdf: boolean): DecodedLineImage {
   if (!item || typeof item !== "object" || Array.isArray(item)) {
     throw new DomainError("INVALID_INPUT", "贴图格式不正确");
   }
@@ -50,36 +55,38 @@ function decodeOne(item: unknown): DecodedLineImage {
     throw new DomainError("INVALID_INPUT", "贴图需要 data URL");
   }
   const dataUrl = record.dataUrl.trim();
-  if (dataUrl.length > MAX_DATA_URL_CHARS) {
-    throw new DomainError("INVALID_INPUT", "单张贴图不能超过 2MB");
+  const limit = allowPdf ? MAX_PDF_BYTES : MAX_IMAGE_BYTES;
+  if (dataUrl.length > MAX_DATA_URL_CHARS + (allowPdf ? MAX_PDF_EXTRA_CHARS : 0)) {
+    throw new DomainError("INVALID_INPUT", allowPdf ? "单个附件不能超过 5MB" : "单张贴图不能超过 2MB");
   }
+  const kindText = allowPdf ? "附件仅支持 PDF、png、jpeg、gif、webp" : "贴图仅支持 png、jpeg、gif、webp";
   if (!dataUrl.startsWith(DATA_PREFIX)) {
-    throw new DomainError("INVALID_INPUT", "贴图仅支持 png、jpeg、gif、webp 的 data URL");
+    throw new DomainError("INVALID_INPUT", kindText + " 的 data URL");
   }
   const markAt = dataUrl.indexOf(BASE64_MARK);
   if (markAt <= DATA_PREFIX.length || markAt > 64) {
-    throw new DomainError("INVALID_INPUT", "贴图仅支持 png、jpeg、gif、webp 的 data URL");
+    throw new DomainError("INVALID_INPUT", kindText + " 的 data URL");
   }
   const mime = dataUrl.slice(DATA_PREFIX.length, markAt);
-  if (!MIME_SET.has(mime)) {
-    throw new DomainError("INVALID_INPUT", "贴图仅支持 png、jpeg、gif、webp 的 data URL");
+  if (!MIME_SET.has(mime) && !(allowPdf && mime === "application/pdf")) {
+    throw new DomainError("INVALID_INPUT", kindText + " 的 data URL");
   }
   const payload = dataUrl.slice(markAt + BASE64_MARK.length).replace(/[\r\n\t ]/g, "");
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) {
     throw new DomainError("INVALID_INPUT", "贴图 data URL 不是合法的 base64");
   }
-  if (payload.length > 4 * Math.ceil(MAX_IMAGE_BYTES / 3)) {
-    throw new DomainError("INVALID_INPUT", "单张贴图不能超过 2MB");
+  if (payload.length > 4 * Math.ceil(limit / 3)) {
+    throw new DomainError("INVALID_INPUT", allowPdf ? "单个附件不能超过 5MB" : "单张贴图不能超过 2MB");
   }
   const bytes = Buffer.from(payload, "base64");
-  if (bytes.length < 8 || bytes.length > MAX_IMAGE_BYTES) {
-    throw new DomainError("INVALID_INPUT", "单张贴图不能超过 2MB");
+  if (bytes.length < 8 || bytes.length > limit) {
+    throw new DomainError("INVALID_INPUT", allowPdf ? "单个附件不能超过 5MB" : "单张贴图不能超过 2MB");
   }
-  const imageMime = mime as ImageMime;
-  if (!matchesMagic(imageMime, bytes)) {
-    throw new DomainError("INVALID_INPUT", "贴图内容与类型不符");
+  const fileMime = mime as ImageMime | "application/pdf";
+  if (!matchesMagic(fileMime, bytes)) {
+    throw new DomainError("INVALID_INPUT", allowPdf ? "附件内容与类型不符" : "贴图内容与类型不符");
   }
-  return { mime: imageMime, name: cleanImageName(record.name), bytes };
+  return { mime: fileMime, name: cleanImageName(record.name), bytes };
 }
 
 function cleanImageName(raw: unknown): string {
@@ -92,7 +99,16 @@ function cleanImageName(raw: unknown): string {
   return cleaned || "image";
 }
 
-function matchesMagic(mime: ImageMime, bytes: Buffer): boolean {
+function matchesMagic(mime: ImageMime | "application/pdf", bytes: Buffer): boolean {
+  if (mime === "application/pdf") {
+    return (
+      bytes[0] === 0x25 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x44 &&
+      bytes[3] === 0x46 &&
+      bytes[4] === 0x2d
+    );
+  }
   if (mime === "image/png") {
     return (
       bytes[0] === 0x89 &&

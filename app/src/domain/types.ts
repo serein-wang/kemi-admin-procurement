@@ -1,4 +1,5 @@
 import type { AdminCategory } from "./categories.js";
+import type { ImageMime } from "./images.js";
 import type { Role } from "./roles.js";
 import type { CurrencyCode } from "./thresholds.js";
 
@@ -126,7 +127,8 @@ export interface PublicUser {
 /** 请购行贴图。字节在仓储里，接口只带元数据，页面用附件路由取图。 */
 export interface PrLineImage {
   id: string;
-  mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  /** 报销的发票附件允许 PDF；请购和事前贴图只收图片。 */
+  mime: ImageMime | "application/pdf";
   name: string;
   byteLength: number;
 }
@@ -323,6 +325,8 @@ export interface InvoiceRegister {
   cancelReason: string | null;
   createdBy: string;
   createdAt: string;
+  /** 发票附件：电子发票 PDF、扫描件或照片。 */
+  files: DocFile[];
 }
 
 export interface MatchSheet {
@@ -365,6 +369,8 @@ export interface Payment {
   createdAt: string;
   updatedAt: string;
   createdBy: string;
+  /** 银行回单：出纳付款时上传的凭证。 */
+  files: DocFile[];
 }
 
 /**
@@ -424,13 +430,18 @@ export interface PrepayAttachment {
   ref: string;
 }
 
-/** 合同附件：上传的 PDF / 图片，存字节，界面上按 id 下载。 */
-export interface PrepayFile {
+/** 票据附件：合同、发票、形式发票、银行回单。只存元数据，字节在仓储里。 */
+export interface DocFile {
   id: string;
   mime: string;
   name: string;
   byteLength: number;
+  /** 这份附件属于哪个环节，界面按它分组显示。 */
+  kind: "contract" | "invoice" | "proforma" | "receipt";
 }
+
+/** 旧名保留：预付上的合同附件就是通用票据附件。 */
+export type PrepayFile = DocFile;
 
 export interface PrepayRequest {
   id: string;
@@ -462,7 +473,7 @@ export interface PrepayRequest {
   /** Q10：金额等于 PO 且允许全额时为 true，D-P1 强制高额档。 */
   fullPrepay: boolean;
   attachments: PrepayAttachment[];
-  /** 合同附件（上传的扫描件 / PDF）。合同号只是文字，附件才是凭证。 */
+  /** 合同附件、银行回单等（上传的扫描件 / PDF）。合同号只是文字，附件才是凭证。 */
   files: PrepayFile[];
   contractNo: string | null;
   proformaInvoiceId: string | null;
@@ -620,6 +631,8 @@ export interface ExpenseClaim {
   createdAt: string;
   updatedAt: string;
   createdBy: string;
+  /** 打款回单：出纳转账给员工后的凭证。 */
+  files: DocFile[];
 }
 
 export interface AuditLog {

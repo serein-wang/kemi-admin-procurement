@@ -265,14 +265,14 @@ test("报销发票附件拒绝非图片、类型不符、超张数、超大小�
     assert.equal(tooMany.status, 400);
     assert.match(tooMany.body.message, /4 张/);
 
-    const big = Buffer.alloc(MAX_IMAGE_BYTES + 1);
+    const big = Buffer.alloc(5 * 1024 * 1024 + 1);
     PNG_1X1.copy(big);
     const tooBig = await call(app, people.applicant, "POST", "/api/exp", {
       ...base,
       lines: [{ ...line, images: [{ dataUrl: dataUrl("image/png", big) }] }],
     });
     assert.equal(tooBig.status, 400);
-    assert.match(tooBig.body.message, /2MB/);
+    assert.match(tooBig.body.message, /5MB/);
     assert.equal(handle.store.images.size, 0);
 
     const four = await call(app, people.applicant, "POST", "/api/exp", {

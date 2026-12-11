@@ -127,7 +127,7 @@ test("预付页有合同附件上传入口，附件在单据里可点开", async
     const page = await app.inject({ method: "GET", url: "/" });
     const html = String(page.body);
     assert.match(html, /renderPrepayAttach\(po\.id, attach, "合同附件（可选）"\)/);
-    assert.match(html, /＋ 上传合同附件/);
+    assert.match(html, /＋ 上传附件/);
     assert.match(html, /accept = "\.pdf,\.png,\.jpg,\.jpeg"/);
     assert.match(html, /PDF \/ PNG \/ JPEG，单个 5MB，最多 3 个/);
     assert.match(html, /const files = prepayFilesPayload\(id\);/);

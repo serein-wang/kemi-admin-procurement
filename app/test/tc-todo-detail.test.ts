@@ -96,8 +96,10 @@ function loadView(html: string): View {
     "appendPurchaseLine",
     "appendExpenseLine",
     "expenseDetailLines",
+    "docFileSize",
+    "attachmentChip",
+    "appendDocFiles",
     "appendPrepayFiles",
-    "prepayFileSize",
     "appendPrepayFacts",
     "liveFormalInvoice",
     "tailCalcText",
@@ -116,6 +118,7 @@ function loadView(html: string): View {
     let me = { id: "dept-user" };
     let workspace = null;
     const DOC_RENDERERS = { PR: () => null, PO: () => null, PREPAY: () => null, PAY: () => null, PRE: () => null, EXP: () => null };
+    const DOC_KIND_LABEL = { contract: "合同附件", invoice: "发票附件", proforma: "形式发票附件", receipt: "银行回单" };
     ${source}
     return {
       renderTodoCard,
