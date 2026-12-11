@@ -1,4 +1,3 @@
-import type { ImageMime } from "../domain/images.js";
 import type { Role } from "../domain/roles.js";
 import type {
   AssetCard,
@@ -49,7 +48,8 @@ export class MemoryStore {
   readonly quotes = new Map<string, QuoteCompare>();
   readonly warehouses = new Map<string, Warehouse>();
   /** 请购行贴图字节。单据上只保存 id 与元数据。 */
-  readonly images = new Map<string, { mime: ImageMime; bytes: Buffer; name: string }>();
+  /** 贴图与合同附件共用字节仓库：IMG- 是贴图，ATT- 是合同附件。 */
+  readonly images = new Map<string, { mime: string; bytes: Buffer; name: string }>();
   readonly audits: AuditLog[] = [];
   roleAssignments: RoleAssignment[] = [];
   private seq = 0;

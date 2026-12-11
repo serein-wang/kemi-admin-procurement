@@ -618,6 +618,7 @@ export async function registerRoutes(
             tax: text(proformaBody.tax) || "0.00",
           }
         : null,
+      files: input.files,
     });
   });
 
@@ -643,6 +644,7 @@ export async function registerRoutes(
             tax: text(proformaBody.tax) || "0.00",
           }
         : null,
+      files: input.files,
     });
   });
 

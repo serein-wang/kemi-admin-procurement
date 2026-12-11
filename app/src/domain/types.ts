@@ -424,6 +424,14 @@ export interface PrepayAttachment {
   ref: string;
 }
 
+/** 合同附件：上传的 PDF / 图片，存字节，界面上按 id 下载。 */
+export interface PrepayFile {
+  id: string;
+  mime: string;
+  name: string;
+  byteLength: number;
+}
+
 export interface PrepayRequest {
   id: string;
   docNo: string;
@@ -454,6 +462,8 @@ export interface PrepayRequest {
   /** Q10：金额等于 PO 且允许全额时为 true，D-P1 强制高额档。 */
   fullPrepay: boolean;
   attachments: PrepayAttachment[];
+  /** 合同附件（上传的扫描件 / PDF）。合同号只是文字，附件才是凭证。 */
+  files: PrepayFile[];
   contractNo: string | null;
   proformaInvoiceId: string | null;
   /** 最近一次驳回理由。重新提交或取消后清空；已取消及其他终态不再展示。 */

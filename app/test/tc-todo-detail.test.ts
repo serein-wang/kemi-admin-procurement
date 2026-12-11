@@ -96,6 +96,8 @@ function loadView(html: string): View {
     "appendPurchaseLine",
     "appendExpenseLine",
     "expenseDetailLines",
+    "appendPrepayFiles",
+    "prepayFileSize",
     "appendPrepayFacts",
     "liveFormalInvoice",
     "tailCalcText",
