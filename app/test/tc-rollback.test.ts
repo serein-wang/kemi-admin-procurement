@@ -51,7 +51,7 @@ async function toMatched(app: FastifyInstance, people: People, invoiceNo: string
   return { po, invoice: invoice.body as { id: string; invoiceNo: string } };
 }
 
-test("①-7 验收不合格要填原因，①-6 采购单可退回后重新下单", async () => {
+test("①-7 验收不合格要填原因，并停在待处理，不进建卡/费用化", async () => {
   const { app, handle } = await boot();
   try {
     const people = await loginActors(app);
@@ -69,18 +69,32 @@ test("①-7 验收不合格要填原因，①-6 采购单可退回后重新下�
     assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
     assert.equal(rejected.body.result, "rejected");
     assert.equal(rejected.body.status, "rejected");
-    assert.equal(handle.store.pos.get(po.id)?.status, "awaiting_receipt");
+    assert.equal(handle.store.pos.get(po.id)?.status, "receipt_rejected");
+    assert.equal(handle.store.pos.get(po.id)?.receiptIssueReason, "外壳划伤，整批退回供应商");
+    assert.equal(handle.store.pos.get(po.id)?.dispositionDone, false);
+    assert.equal(handle.store.pos.get(po.id)?.disposition, "unset");
+  } finally {
+    await app.close();
+  }
+});
+
+test("①-6 尚未收货的采购单可退回后重新下单", async () => {
+  const { app, handle } = await boot();
+  try {
+    const people = await loginActors(app);
+    const po = await issueTermsPo(app, people, { unitPrice: "100.00", paymentTerms: "after_delivery" });
+    assert.equal(po.status, "awaiting_receipt");
 
     const returned = await call(app, people.admin, "POST", `/api/po/${po.id}/return`, {});
     assert.equal(returned.status, 400, JSON.stringify(returned.body));
     assert.equal(returned.body.error, "REJECT_REASON_REQUIRED");
 
     const ok = await call(app, people.admin, "POST", `/api/po/${po.id}/return`, {
-      reason: "验收不合格，换供应商重新下单",
+      reason: "供应商交期来不及，换一家重新下单",
     });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     assert.equal(ok.body.status, "cancelled");
-    assert.equal(ok.body.rejectReason, "验收不合格，换供应商重新下单");
+    assert.equal(ok.body.rejectReason, "供应商交期来不及，换一家重新下单");
 
     const pr = handle.store.pos.get(po.id)?.prId;
     assert.ok(pr);
@@ -93,10 +107,6 @@ test("①-7 验收不合格要填原因，①-6 采购单可退回后重新下�
     });
     assert.equal(reissued.status, 200, JSON.stringify(reissued.body));
     assert.equal(reissued.body.status, "awaiting_receipt");
-
-    const withReason = auditsOf(handle, "GRN", rejected.body.id).find((row) => row.comment.includes("验收不合格"));
-    assert.ok(withReason);
-    assert.match(withReason.comment, /外壳划伤/);
   } finally {
     await app.close();
   }

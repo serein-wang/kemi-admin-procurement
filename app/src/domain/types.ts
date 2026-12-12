@@ -26,6 +26,8 @@ export type PoStatus =
   | "awaiting_prepay"
   | "awaiting_receipt"
   | "partially_received"
+  | "receipt_rejected"
+  | "after_sales"
   | "fully_received"
   | "matched"
   | "payment_pending"
@@ -238,6 +240,10 @@ export interface PurchaseOrder {
   reserveStatus: ReserveStatus;
   /** 最近一次退回理由。取消或退回后展示；重新下单不继承。 */
   rejectReason: string | null;
+  /** 验收不合格的原因，行政据此决定退回供应商还是转售后。 */
+  receiptIssueReason: string | null;
+  /** 售后跟进说明：维修 / 换货进展或结论。 */
+  afterSalesNote: string | null;
   createdAt: string;
   updatedAt: string;
   createdBy: string;

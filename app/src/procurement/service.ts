@@ -1116,6 +1116,8 @@ export class ProcurementService {
       erpInboundRefs: [],
       reserveStatus: "hard",
       rejectReason: null,
+      receiptIssueReason: null,
+      afterSalesNote: null,
       createdAt: now,
       updatedAt: now,
       createdBy: actor.id,
@@ -1267,10 +1269,11 @@ export class ProcurementService {
     const qty = this.qtyOrRemaining(po, input.qtyReceived);
     const result = this.receiptResult(input.result);
     if (result !== "rejected") this.readThreshold(po.currency, "capex");
+    const issueReason = result === "rejected" ? this.rejectReasonText(input.comment) : null;
     const note = result === "rejected"
-      ? this.note("验收不合格", this.rejectReasonText(input.comment))
+      ? this.note("验收不合格", issueReason ?? undefined)
       : this.note(result === "concession" ? "让步接收" : "验收合格", input.comment);
-    return this.confirmNewGrn(actor, po, qty, result, null, note);
+    return this.confirmNewGrn(actor, po, qty, result, null, note, issueReason);
   }
 
   /** Q7。低值易耗一次收完未收数量。仍是①-7，不是第三条路径。 */
@@ -1291,10 +1294,127 @@ export class ProcurementService {
     const result = this.receiptResult(input.result);
     if (result !== "rejected") this.readThreshold(po.currency, "capex");
     const qty = this.qtyOrRemaining(po, undefined);
+    const issueReason = result === "rejected" ? this.rejectReasonText(input.comment) : null;
     const note = result === "rejected"
-      ? this.note("低值批量收货不合格", this.rejectReasonText(input.comment))
+      ? this.note("低值批量收货不合格", issueReason ?? undefined)
       : this.note(result === "concession" ? "低值批量收货让步接收" : "低值批量收货合格", input.comment);
-    return this.confirmNewGrn(actor, po, qty, result, null, note);
+    return this.confirmNewGrn(actor, po, qty, result, null, note, issueReason);
+  }
+
+  /**
+   * 验收不合格后的一条路：取消申购，把货退回供应商。
+   * 采购单与请购单一并取消，释放硬占用；不再生成资产卡或费用化。
+   */
+  returnVendorForReject(actorId: string, poId: string, comment?: string): PurchaseOrder {
+    const actor = this.requireUser(actorId);
+    const po = this.po(poId);
+    this.requireRole(actor, "admin");
+    if (po.status !== "receipt_rejected" && po.status !== "after_sales") {
+      this.fail("INVALID_STATE", "只有验收不合格待处理的采购单才能退回供应商", 409);
+    }
+    const reason = this.rejectReasonText(comment ?? po.receiptIssueReason ?? "");
+    const livePrepay = this.livePrepay(po.id);
+    if (livePrepay && livePrepay.status !== "rejected" && livePrepay.status !== "cancelled") {
+      this.fail("PREPAY_OPEN", "这张采购单还有预付在流程中，先处理预付（核销或追索）再退回供应商", 409);
+    }
+    const from = po.status;
+    this.releaseHard(actor, po, "po_returned");
+    po.status = "cancelled";
+    po.rejectReason = reason;
+    po.updatedAt = this.now();
+    this.audit({
+      entity: "PO",
+      entityId: po.id,
+      fromStatus: from,
+      toStatus: "cancelled",
+      actorId: actor.id,
+      comment: this.note("验收不合格，取消申购并退回供应商", reason),
+      skipped: false,
+    });
+    const pr = this.pr(po.prId);
+    if (pr.status === "closed_converted") {
+      const prFrom = pr.status;
+      pr.status = "cancelled";
+      pr.rejectReason = reason;
+      pr.updatedAt = po.updatedAt;
+      this.audit({
+        entity: "PR",
+        entityId: pr.id,
+        fromStatus: prFrom,
+        toStatus: "cancelled",
+        actorId: actor.id,
+        comment: this.note("采购单验收不合格退回供应商，请购一并取消", reason),
+        skipped: false,
+      });
+    }
+    return clone(po);
+  }
+
+  /** 验收不合格后的另一条路：转行政跟进售后维修或换货。 */
+  startAfterSales(actorId: string, poId: string, input: { note?: string } = {}): PurchaseOrder {
+    const actor = this.requireUser(actorId);
+    const po = this.po(poId);
+    this.requireRole(actor, "admin");
+    this.assertStatus(po.status, "receipt_rejected", "采购单");
+    const note = this.optionalText(input.note, "售后说明");
+    const from = po.status;
+    po.status = "after_sales";
+    po.afterSalesNote = note;
+    po.updatedAt = this.now();
+    this.audit({
+      entity: "PO",
+      entityId: po.id,
+      fromStatus: from,
+      toStatus: "after_sales",
+      actorId: actor.id,
+      comment: note ? `验收不合格，转售后跟进：${note}` : "验收不合格，转售后跟进维修或换货",
+      skipped: false,
+    });
+    return clone(po);
+  }
+
+  /** 售后完成（已修复或已换货），回到待验收继续走后面的流程。 */
+  resolveAfterSales(actorId: string, poId: string, input: { note?: string } = {}): PurchaseOrder {
+    const actor = this.requireUser(actorId);
+    const po = this.po(poId);
+    this.requireRole(actor, "admin");
+    this.assertStatus(po.status, "after_sales", "采购单");
+    const note = (input.note ?? "").trim();
+    if (note.length > 200) this.fail("INVALID_INPUT", "售后说明过长");
+    const ordered = po.lines.reduce((sum, line) => sum + line.qty, 0);
+    const received = this.confirmedGrns(po).reduce((sum, row) => sum + row.qtyReceived, 0);
+    if (received >= ordered) this.fail("INVALID_STATE", "采购数量已收齐，无需再验收", 409);
+    const from = po.status;
+    po.status = received > 0 ? "partially_received" : "awaiting_receipt";
+    po.afterSalesNote = note || "售后完成";
+    po.updatedAt = this.now();
+    this.audit({
+      entity: "PO",
+      entityId: po.id,
+      fromStatus: from,
+      toStatus: po.status,
+      actorId: actor.id,
+      comment: (note ? `售后完成：${note}` : "售后完成")
+        + "；回到待验收，继续按正常验收流程办理",
+      skipped: false,
+    });
+    return clone(po);
+  }
+
+  private markReceiptRejected(po: PurchaseOrder, actor: User, reason: string): void {
+    const from = po.status;
+    po.status = "receipt_rejected";
+    po.receiptIssueReason = reason;
+    po.updatedAt = this.now();
+    this.audit({
+      entity: "PO",
+      entityId: po.id,
+      fromStatus: from,
+      toStatus: "receipt_rejected",
+      actorId: actor.id,
+      comment: `验收不合格：${reason}；待行政选择退回供应商或转售后`,
+      skipped: false,
+    });
   }
 
   openProxyReceipt(actorId: string, poId: string, input: { qtyReceived?: number }): Grn {
@@ -1364,6 +1484,7 @@ export class ProcurementService {
         comment: "验收拒收",
         skipped: false,
       });
+      this.markReceiptRejected(po, actor, "代收确认时验收拒收");
       return clone(grn);
     }
     grn.status = "confirmed";
@@ -4464,6 +4585,10 @@ export class ProcurementService {
         items.push(this.todoItem("PO", po, poTitle, "applicant", "收货验收"));
       } else if (po.status === "partially_received" && isApplicant(po)) {
         items.push(this.todoItem("PO", po, poTitle, "applicant", "继续收货验收"));
+      } else if (po.status === "receipt_rejected" && roles.has("admin")) {
+        items.push(this.todoItem("PO", po, poTitle, "admin", "验收不合格：退回供应商或转售后"));
+      } else if (po.status === "after_sales" && roles.has("admin")) {
+        items.push(this.todoItem("PO", po, poTitle, "admin", "售后跟进：维修或换货"));
       } else if (po.status === "fully_received" && !po.dispositionDone && roles.has("admin")) {
         items.push(this.todoItem("PO", po, poTitle, "admin", "建卡 / 费用化 / 低值入库"));
       } else if (po.status === "fully_received" && po.dispositionDone && roles.has("finance") && !this.hasFormalInvoice(po.id)) {
@@ -5243,6 +5368,7 @@ export class ProcurementService {
     result: "accepted" | "concession" | "rejected",
     proxyReceiverId: string | null,
     comment?: string,
+    issueReason?: string | null,
   ): Grn {
     const now = this.now();
     const id = this.store.nextId("GRN");
@@ -5271,6 +5397,7 @@ export class ProcurementService {
       skipped: false,
     });
     if (grn.status === "confirmed") this.applyReceipt(po, actor);
+    if (grn.status === "rejected") this.markReceiptRejected(po, actor, issueReason ?? "验收不合格");
     return clone(grn);
   }
 

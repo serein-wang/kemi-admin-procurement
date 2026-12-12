@@ -1252,6 +1252,8 @@
         awaiting_prepay: "待预付",
         awaiting_receipt: "待验收",
         partially_received: "部分验收",
+        receipt_rejected: "验收不合格待处理",
+        after_sales: "售后处理中",
         fully_received: "已验收",
         matched: "已匹配",
         payment_pending: "待付款",
@@ -2074,6 +2076,8 @@
         if (po.dispositionMode === "expense") poDetail.push("已费用化（不入库存）");
         if (po.dispositionMode === "inventory") poDetail.push("已低值入库（见台账）");
         if (po.erpInboundRefs.length) poDetail.push("入库 " + po.erpInboundRefs.join(","));
+        if (po.receiptIssueReason) poDetail.push("验收不合格：" + po.receiptIssueReason);
+        if (po.afterSalesNote) poDetail.push("售后：" + po.afterSalesNote);
       }
       for (const note of invoiceNotes(po.id)) poDetail.push(note);
       if (tailPay) {
@@ -2086,15 +2090,38 @@
       appendPurchaseDetail(block, po, poDetail);
       const actions = document.createElement("div");
       actions.className = "row";
+      if (po.status === "receipt_rejected" && hasRole("admin")) {
+        const reason = document.createElement("input");
+        reason.value = po.receiptIssueReason || "";
+        reason.placeholder = "退回供应商的原因";
+        reason.dataset.field = "po-return-vendor-reason";
+        reason.dataset.id = po.id;
+        actions.append(
+          reason,
+          button("取消申购，退回供应商", "po-return-vendor", po.id, "danger"),
+          button("转售后维修 / 换货", "po-after-sales", po.id),
+        );
+      }
+      if (po.status === "after_sales" && hasRole("admin")) {
+        const note = document.createElement("input");
+        note.placeholder = "售后结果，如 已换货 / 已修复";
+        note.dataset.field = "po-after-sales-note";
+        note.dataset.id = po.id;
+        actions.append(note, button("售后完成，继续验收", "po-after-sales-resolve", po.id));
+      }
       if ((po.status === "awaiting_receipt" || po.status === "partially_received") && me && me.id === po.applicantId) {
         const result = document.createElement("select");
         result.dataset.field = "receive-result";
         result.dataset.id = po.id;
         result.innerHTML = "<option value='accepted'>验收合格</option><option value='concession'>让步接收</option><option value='rejected'>验收不合格</option>";
         const note = document.createElement("input");
-        note.placeholder = "验收备注（不合格必填）";
+        note.placeholder = "验收备注（选验收不合格时必填）";
         note.dataset.field = "receive-note";
         note.dataset.id = po.id;
+        result.addEventListener("change", () => {
+          note.required = result.value === "rejected";
+          note.placeholder = result.value === "rejected" ? "验收不合格原因（必填）" : "验收备注（选验收不合格时必填）";
+        });
         actions.append(result, note, button("提交验收", "receive", po.id));
         const source = workspace.prs.find((row) => row.id === po.prId);
         if (source && source.docType === "low_value") {
@@ -2103,9 +2130,13 @@
           batchResult.dataset.id = po.id;
           batchResult.innerHTML = "<option value='accepted'>批量收货合格</option><option value='concession'>批量让步接收</option><option value='rejected'>批量验收不合格</option>";
           const batchNote = document.createElement("input");
-          batchNote.placeholder = "批量收货备注（不合格必填）";
+          batchNote.placeholder = "批量收货备注（选不合格时必填）";
           batchNote.dataset.field = "receive-batch-note";
           batchNote.dataset.id = po.id;
+          batchResult.addEventListener("change", () => {
+            batchNote.required = batchResult.value === "rejected";
+            batchNote.placeholder = batchResult.value === "rejected" ? "批量验收不合格原因（必填）" : "批量收货备注（选不合格时必填）";
+          });
           actions.append(batchResult, batchNote, button("低值批量收货", "receive-batch", po.id));
         }
       }
@@ -5918,19 +5949,41 @@
         }
         if (act === "receive") {
           const result = fieldValue("receive-result", id) || "accepted";
-          const note = fieldValue("receive-note", id);
+          const note = fieldValue("receive-note", id).trim();
+          if (result === "rejected" && !note) {
+            notice("error", "验收不合格要写清原因，后面才能退货或转售后");
+            return;
+          }
           await api("/api/po/" + id + "/receive", {
             method: "POST",
             body: JSON.stringify({ result, comment: note }),
           });
         }
         if (act === "receive-batch") {
+          const result = fieldValue("receive-batch-result", id) || "accepted";
+          const note = fieldValue("receive-batch-note", id).trim();
+          if (result === "rejected" && !note) {
+            notice("error", "批量验收不合格要写清原因");
+            return;
+          }
           await api("/api/po/" + id + "/receive-batch", {
             method: "POST",
-            body: JSON.stringify({
-              result: fieldValue("receive-batch-result", id) || "accepted",
-              comment: fieldValue("receive-batch-note", id),
-            }),
+            body: JSON.stringify({ result, comment: note }),
+          });
+        }
+        if (act === "po-return-vendor") {
+          await api("/api/po/" + id + "/return-vendor", {
+            method: "POST",
+            body: JSON.stringify({ reason: fieldValue("po-return-vendor-reason", id) }),
+          });
+        }
+        if (act === "po-after-sales") {
+          await api("/api/po/" + id + "/after-sales", { method: "POST", body: "{}" });
+        }
+        if (act === "po-after-sales-resolve") {
+          await api("/api/po/" + id + "/after-sales-resolve", {
+            method: "POST",
+            body: JSON.stringify({ note: fieldValue("po-after-sales-note", id) }),
           });
         }
         if (act === "pr-cancel") await api("/api/pr/" + id + "/cancel", { method: "POST", body: "{}" });

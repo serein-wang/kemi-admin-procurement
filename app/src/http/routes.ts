@@ -447,6 +447,32 @@ export async function registerRoutes(
     });
   });
 
+  app.post("/api/po/:id/return-vendor", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    return handle.service.returnVendorForReject(
+      session.userId,
+      (request.params as { id: string }).id,
+      typeof input.reason === "string" ? input.reason : (typeof input.comment === "string" ? input.comment : undefined),
+    );
+  });
+
+  app.post("/api/po/:id/after-sales", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    return handle.service.startAfterSales(session.userId, (request.params as { id: string }).id, {
+      note: typeof input.note === "string" ? input.note : undefined,
+    });
+  });
+
+  app.post("/api/po/:id/after-sales-resolve", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    return handle.service.resolveAfterSales(session.userId, (request.params as { id: string }).id, {
+      note: typeof input.note === "string" ? input.note : undefined,
+    });
+  });
+
   app.post("/api/po/:id/proxy-receipt", async (request) => {
     const session = requireSession(request);
     const input = body(request);
