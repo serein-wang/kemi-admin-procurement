@@ -962,6 +962,7 @@ export async function registerRoutes(
       invoiceNos: input.invoiceNos,
       lines: Object.hasOwn(input, "lines") ? input.lines : undefined,
       employeeAccount: text(input.employeeAccount),
+      proofFiles: input.proofFiles,
     });
   });
 
@@ -979,6 +980,7 @@ export async function registerRoutes(
       invoiceNos: input.invoiceNos,
       lines: Object.hasOwn(input, "lines") ? input.lines : undefined,
       employeeAccount: text(input.employeeAccount),
+      proofFiles: input.proofFiles,
     });
   });
 

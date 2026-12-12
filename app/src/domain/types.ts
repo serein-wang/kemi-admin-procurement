@@ -443,7 +443,7 @@ export interface DocFile {
   name: string;
   byteLength: number;
   /** 这份附件属于哪个环节，界面按它分组显示。 */
-  kind: "contract" | "invoice" | "proforma" | "receipt";
+  kind: "contract" | "invoice" | "proforma" | "receipt" | "proof";
 }
 
 /** 旧名保留：预付上的合同附件就是通用票据附件。 */
@@ -639,6 +639,8 @@ export interface ExpenseClaim {
   createdBy: string;
   /** 打款回单：出纳转账给员工后的凭证。 */
   files: DocFile[];
+  /** 证明材料：付款记录、订单截图、聊天记录等申请人提交的补充凭证。 */
+  proofFiles: DocFile[];
 }
 
 export interface AuditLog {

@@ -3927,6 +3927,8 @@ export class ProcurementService {
       /** 有则按栏保存发票号码、发票附件和品项。无则沿用 invoiceNos。 */
       lines?: unknown;
       employeeAccount: string;
+      /** 证明材料：付款记录、订单截图、聊天记录等。 */
+      proofFiles?: unknown;
     },
   ): ExpenseClaim {
     const actor = this.requireUser(actorId);
@@ -3947,6 +3949,7 @@ export class ProcurementService {
     const amount = parsed.itemized
       ? this.sumLineAmounts(lines)
       : this.positiveAmount(input.amount, "报销金额必须大于 0");
+    const proofFiles = this.resolveDocFiles(input.proofFiles, new Map(), new Set(), "proof");
     const now = this.now();
     const id = this.store.nextId("EXP");
     const expense: ExpenseClaim = {
@@ -3977,6 +3980,7 @@ export class ProcurementService {
       updatedAt: now,
       createdBy: actor.id,
       files: [],
+      proofFiles,
     };
     this.store.expenses.set(expense.id, expense);
     this.audit({
@@ -3985,7 +3989,8 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "draft",
       actorId: actor.id,
-      comment: `创建报销草稿，关联 ${pre.docNo}`,
+      comment: `创建报销草稿，关联 ${pre.docNo}`
+        + (proofFiles.length ? `；附证明材料 ${proofFiles.length} 个` : ""),
       skipped: false,
     });
     return clone(expense);
@@ -4002,6 +4007,7 @@ export class ProcurementService {
       invoiceNos: unknown;
       lines?: unknown;
       employeeAccount: string;
+      proofFiles?: unknown;
     },
   ): ExpenseClaim {
     const actor = this.requireUser(actorId);
@@ -4020,11 +4026,16 @@ export class ProcurementService {
     const amount = parsed.itemized
       ? this.sumLineAmounts(lines)
       : this.positiveAmount(input.amount, "报销金额必须大于 0");
+    const previousProof = expense.proofFiles || [];
+    const retainProof = new Map(previousProof.map((file) => [file.id, file]));
+    const proofFiles = this.resolveDocFiles(input.proofFiles, retainProof, new Set(), "proof");
+    const removedProof = previousProof.filter((file) => !proofFiles.some((kept) => kept.id === file.id));
     expense.purpose = purpose;
     expense.amount = amount;
     expense.invoiceNos = parsed.invoiceNos;
     expense.lines = lines;
     expense.employeeAccount = employeeAccount;
+    expense.proofFiles = proofFiles;
     expense.deptApproverId = null;
     expense.ticketCheckerId = null;
     expense.financeCosignerId = null;
@@ -4033,13 +4044,15 @@ export class ProcurementService {
     expense.ceoGate = "pending";
     expense.updatedAt = this.now();
     this.forgetImages(previousIds);
+    this.forgetDocFiles(removedProof.map((file) => file.id));
     this.audit({
       entity: "EXP",
       entityId: expense.id,
       fromStatus: expense.status,
       toStatus: expense.status,
       actorId: actor.id,
-      comment: expense.status === "rejected" ? "按驳回意见修改报销，尚未重新提交" : "修改报销草稿",
+      comment: (expense.status === "rejected" ? "按驳回意见修改报销，尚未重新提交" : "修改报销草稿")
+        + (proofFiles.length ? `；附证明材料 ${proofFiles.length} 个` : ""),
       skipped: false,
     });
     return clone(expense);
@@ -6079,6 +6092,7 @@ export class ProcurementService {
     }
     for (const expense of this.store.expenses.values()) {
       for (const file of expense.files || []) used.add(file.id);
+      for (const file of expense.proofFiles || []) used.add(file.id);
     }
     for (const id of candidates) {
       if (!used.has(id)) this.store.images.delete(id);

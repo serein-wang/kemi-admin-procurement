@@ -2373,7 +2373,7 @@
     const DOC_FILE_LIMIT = 3;
     const DOC_FILE_BYTES = 5 * 1024 * 1024;
     const DOC_FILE_TYPES = ["application/pdf", "image/png", "image/jpeg"];
-    const DOC_KIND_LABEL = { contract: "合同附件", invoice: "发票附件", proforma: "形式发票附件", receipt: "银行回单" };
+    const DOC_KIND_LABEL = { contract: "合同附件", invoice: "发票附件", proforma: "形式发票附件", receipt: "银行回单", proof: "证明材料" };
     /** 票据附件草稿：key → 文件列表。已存过的带 id，新上传的带 dataUrl。 */
     const attachDrafts = new Map();
 
@@ -3025,6 +3025,7 @@
       if (expense.status !== "cancelled" && expense.status !== "rejected" && (expense.invoiceNos || []).length) {
         expenseBits.push("发票 " + expense.invoiceNos.join(","));
       }
+      if ((expense.proofFiles || []).length) expenseBits.push("证明材料 " + expense.proofFiles.length + " 个");
       meta.textContent = expenseBits.join(" · ");
       const actions = document.createElement("div");
       actions.className = "row";
@@ -4177,6 +4178,7 @@
 
     function appendExpenseDetail(parent, doc, notes) {
       appendRichDetail(parent, notes, function (box) {
+        appendDocFiles(box, doc && doc.proofFiles, "证明材料", "exp-proof-files");
         appendDocFiles(box, doc && doc.files, "银行回单", "exp-files");
         box.dataset.detail = "expense";
         return fillDocLines(box, "EXP", doc, null);
@@ -5113,7 +5115,15 @@
       const row = document.createElement("div");
       row.className = "row";
       row.append(invoiceAddButton(() => addExpCreateLine(pre.id)));
-      box.append(hint, linesHost, row);
+      const proof = document.createElement("div");
+      proof.className = "attach-box";
+      renderAttach(
+        "exp-proof:" + pre.id,
+        proof,
+        "证明材料与附件（可选）",
+        "付款记录、订单截图、聊天记录等 PDF / PNG / JPEG，单个 5MB，最多 3 个。发票仍贴在每一栏里。",
+      );
+      box.append(hint, linesHost, row, proof);
       parent.append(box);
       renderExpCreateLines(pre.id, box);
     }
@@ -5625,6 +5635,16 @@
         currencyHint.textContent = "币种固定为 CNY。金额按各栏数量 × 预估单价合计。";
         fields.append(currencyHint);
         appendField(fields, "员工收款账户", textControl(doc.employeeAccount, { field: "account", required: true, max: 64 }));
+        seedAttach("exp-proof:" + doc.id, doc.proofFiles || []);
+        const proofAttach = document.createElement("div");
+        proofAttach.className = "attach-box";
+        renderAttach(
+          "exp-proof:" + doc.id,
+          proofAttach,
+          "证明材料与附件（可选）",
+          "付款记录、订单截图、聊天记录等 PDF / PNG / JPEG，单个 5MB，最多 3 个。",
+        );
+        fields.append(proofAttach);
         expLines = expenseLinesFromDoc(doc);
       } else if (entity === "PREPAY") {
         let proformaNo = "";
@@ -5763,6 +5783,7 @@
             body: JSON.stringify({
               purpose: editValue("purpose"),
               employeeAccount: editValue("account"),
+              proofFiles: attachPayload("exp-proof:" + id),
               lines: expLines.map((line) => ({
                 invoiceNo: String(line.invoiceNo || "").trim(),
                 images: invoicePayload(line.images),
@@ -6296,6 +6317,7 @@
               preApprovalId: id,
               purpose: pre ? pre.purpose : "报销",
               employeeAccount: fieldValue("exp-account", id),
+              proofFiles: attachPayload("exp-proof:" + id),
               lines: state.lines.map((line) => ({
                 invoiceNo: String(line.invoiceNo || "").trim(),
                 images: invoicePayload(line.images),
@@ -6310,6 +6332,7 @@
             }),
           });
           clearExpCreate(id);
+          seedAttach("exp-proof:" + id, []);
         }
         if (act === "exp-submit") await api("/api/exp/" + id + "/submit", { method: "POST", body: "{}" });
         if (act === "exp-cancel") await api("/api/exp/" + id + "/cancel", { method: "POST", body: "{}" });
