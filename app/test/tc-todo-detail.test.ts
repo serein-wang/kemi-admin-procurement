@@ -540,6 +540,7 @@ test("事前通过后申请人的待办只给摘要，点提报销才展开表�
         currency: "CNY",
         purpose: "垫付办公耗材",
         consumedByExpenseId: null,
+        lines: [{ itemName: "打印纸", qty: 2, estUnitPrice: "50.00", category: "consumable" }],
       }],
     });
     const card = view.renderTodoCard({
@@ -562,8 +563,12 @@ test("事前通过后申请人的待办只给摘要，点提报销才展开表�
     assert.match(text, /垫付办公耗材/);
     assert.match(text, /待办 · 提报销（事前已批准）/);
     assert.match(text, /提报销/);
-    // 一进来不铺表格：报销表格挂在默认隐藏的容器里，点按钮才展开
-    assert.equal(text.includes("品名"), false);
+    // 收起时仍能点「详情」看概要
+    const details = tagged(card, "details");
+    assert.equal(details.length, 1);
+    assert.match(texts(details[0]), /详情/);
+    // 一进来不铺报销表格：表格挂在默认隐藏的容器里，点按钮才展开
+    assert.equal(text.includes("发票号码"), false);
     const host = tagged(card, "div").find((el) => el.dataset.expCreateHost === "PRE-0100");
     assert.ok(host, "缺少提报销的可展开容器");
     assert.equal((host as unknown as { hidden?: boolean }).hidden, true);

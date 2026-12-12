@@ -2998,13 +2998,18 @@
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = "事前已批准 · 提报销时按发票填金额，提交后这张事前单转为已用";
+      block.append(stepLine, title, meta);
+      // 收起时也能点「详情」看概要：金额、审批人和明细，不用展开整张报销表。
+      const facts = ["金额 " + moneyText(pre.amount, pre.currency)];
+      if (pre.deptApproverId) facts.push("部门审批 " + userName(pre.deptApproverId));
+      appendPurchaseDetail(block, pre, facts);
       const actions = document.createElement("div");
       actions.className = "row";
       const form = document.createElement("div");
       form.dataset.expCreateHost = pre.id;
       form.hidden = true;
       actions.append(button("提报销", "exp-create-toggle", pre.id), button("取消申请", "pre-cancel", pre.id, "danger"));
-      block.append(stepLine, title, meta, actions, form);
+      block.append(actions, form);
       return block;
     }
 
