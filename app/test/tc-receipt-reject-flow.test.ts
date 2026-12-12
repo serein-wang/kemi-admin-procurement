@@ -185,9 +185,23 @@ test("售后处理中的卡片同时给出「售后完成」和「退回供应�
     const html = page.body;
     const start = html.indexOf('po.status === "after_sales"');
     assert.ok(start > 0, "缺少售后处理中的按钮块");
-    const block = html.slice(start, start + 1600);
+    const next = html.indexOf('if ((po.status === "awaiting_receipt"', start);
+    assert.ok(next > start, "售后块后面应接验收块");
+    const block = html.slice(start, next);
     assert.match(block, /售后完成，继续验收/);
     assert.match(block, /button\("取消申购，退回供应商", "po-return-vendor", po\.id, "danger"\)/);
+    // 一个填写框带两个选项，不要再摆两个输入框
+    assert.equal((block.match(/po-reject-note/g) || []).length, 1);
+    assert.equal((block.match(/document\.createElement\("input"\)/g) || []).length, 1);
+
+    // 验收不合格待处理同样是「一个填写框 + 两个选项」
+    const rejectedStart = html.indexOf('po.status === "receipt_rejected"');
+    assert.ok(rejectedStart > 0);
+    const rejectedBlock = html.slice(rejectedStart, html.indexOf('po.status === "after_sales"', rejectedStart));
+    assert.equal((rejectedBlock.match(/po-reject-note/g) || []).length, 1);
+    assert.equal((rejectedBlock.match(/document\.createElement\("input"\)/g) || []).length, 1);
+    assert.match(rejectedBlock, /button\("取消申购，退回供应商", "po-return-vendor", po\.id, "danger"\)/);
+    assert.match(rejectedBlock, /button\("转售后维修 \/ 换货", "po-after-sales", po\.id\)/);
   } finally {
     await app.close();
   }

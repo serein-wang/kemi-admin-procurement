@@ -1312,7 +1312,7 @@ export class ProcurementService {
     if (po.status !== "receipt_rejected" && po.status !== "after_sales") {
       this.fail("INVALID_STATE", "只有验收不合格待处理的采购单才能退回供应商", 409);
     }
-    const reason = this.rejectReasonText(comment ?? po.receiptIssueReason ?? "");
+    const reason = this.rejectReasonText((comment ?? "").trim() || po.receiptIssueReason || "");
     const livePrepay = this.livePrepay(po.id);
     if (livePrepay && livePrepay.status !== "rejected" && livePrepay.status !== "cancelled") {
       this.fail("PREPAY_OPEN", "这张采购单还有预付在流程中，先处理预付（核销或追索）再退回供应商", 409);

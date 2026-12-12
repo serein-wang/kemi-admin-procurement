@@ -2090,30 +2090,30 @@
       appendPurchaseDetail(block, po, poDetail);
       const actions = document.createElement("div");
       actions.className = "row";
+      // 验收不合格 / 售后处理中都是「一个填写框 + 两个选项」，退货原因与售后说明共用这一条。
       if (po.status === "receipt_rejected" && hasRole("admin")) {
-        const reason = document.createElement("input");
-        reason.value = po.receiptIssueReason || "";
-        reason.placeholder = "退回供应商的原因";
-        reason.dataset.field = "po-return-vendor-reason";
-        reason.dataset.id = po.id;
+        const note = document.createElement("input");
+        note.value = po.receiptIssueReason || "";
+        note.placeholder = "退货原因，或转售后要说明的情况";
+        note.dataset.field = "po-reject-note";
+        note.dataset.id = po.id;
         actions.append(
-          reason,
+          note,
           button("取消申购，退回供应商", "po-return-vendor", po.id, "danger"),
           button("转售后维修 / 换货", "po-after-sales", po.id),
         );
       }
       if (po.status === "after_sales" && hasRole("admin")) {
         const note = document.createElement("input");
-        note.placeholder = "售后结果，如 已换货 / 已修复";
-        note.dataset.field = "po-after-sales-note";
+        note.placeholder = "售后结果或退货原因";
+        note.dataset.field = "po-reject-note";
         note.dataset.id = po.id;
-        actions.append(note, button("售后完成，继续验收", "po-after-sales-resolve", po.id));
-        // 售后也可能修不好或换不了货：同样要能取消申购、把货退回供应商。
-        const reason = document.createElement("input");
-        reason.placeholder = "要退货就填退货原因";
-        reason.dataset.field = "po-return-vendor-reason";
-        reason.dataset.id = po.id;
-        actions.append(reason, button("取消申购，退回供应商", "po-return-vendor", po.id, "danger"));
+        // 售后也可能修不好或换不了货：同一个填写框，另一个选项是取消申购、退回供应商。
+        actions.append(
+          note,
+          button("售后完成，继续验收", "po-after-sales-resolve", po.id),
+          button("取消申购，退回供应商", "po-return-vendor", po.id, "danger"),
+        );
       }
       if ((po.status === "awaiting_receipt" || po.status === "partially_received") && me && me.id === po.applicantId) {
         const result = document.createElement("select");
@@ -5980,16 +5980,19 @@
         if (act === "po-return-vendor") {
           await api("/api/po/" + id + "/return-vendor", {
             method: "POST",
-            body: JSON.stringify({ reason: fieldValue("po-return-vendor-reason", id) }),
+            body: JSON.stringify({ reason: fieldValue("po-reject-note", id) }),
           });
         }
         if (act === "po-after-sales") {
-          await api("/api/po/" + id + "/after-sales", { method: "POST", body: "{}" });
+          await api("/api/po/" + id + "/after-sales", {
+            method: "POST",
+            body: JSON.stringify({ note: fieldValue("po-reject-note", id) }),
+          });
         }
         if (act === "po-after-sales-resolve") {
           await api("/api/po/" + id + "/after-sales-resolve", {
             method: "POST",
-            body: JSON.stringify({ note: fieldValue("po-after-sales-note", id) }),
+            body: JSON.stringify({ note: fieldValue("po-reject-note", id) }),
           });
         }
         if (act === "pr-cancel") await api("/api/pr/" + id + "/cancel", { method: "POST", body: "{}" });
