@@ -3939,6 +3939,7 @@ export class ProcurementService {
     }
     const pre = this.store.pres.get(preApprovalId);
     if (!pre) this.fail("PRE_REQUIRED", "事前申请不存在，不可提报销", 422);
+    // 报销的发票由员工本人上传：申请人只能报自己的事前单，财务 / 行政 / 出纳都不能代建代改。
     if (pre.applicantId !== actor.id) this.fail("FORBIDDEN_ROLE", "只能报销自己的事前申请", 403);
     this.assertPreOpenForExpense(pre);
     const purpose = this.requiredText(input.purpose, "事由");
@@ -3996,7 +3997,10 @@ export class ProcurementService {
     return clone(expense);
   }
 
-  /** 申请人修改草稿或已驳回报销。金额变更后财务关卡回到创建时的 pending。 */
+  /**
+   * 申请人修改草稿或已驳回报销。金额变更后财务关卡回到创建时的 pending。
+   * 发票与证明材料随本方法上传，非申请人一律 403：财务只审票，不代传发票。
+   */
   updateExpense(
     actorId: string,
     expenseId: string,

@@ -1559,6 +1559,14 @@
         + (row.queue === "applicant" ? " · 待你处理" : "");
       block.append(title, meta);
       appendRejectReason(block, row);
+      // 财务审票这一步只核对，不给上传入口：发票与证明材料都由申请人上传。
+      if (row.entity === "EXP" && row.action === "exp-ticket") {
+        const hint = document.createElement("p");
+        hint.className = "hint";
+        hint.dataset.role = "exp-ticket-hint";
+        hint.textContent = "审票只核对申请人上传的发票与证明材料；发票由申请人上传，财务不代传。";
+        block.append(hint);
+      }
       appendTodoDetail(block, row);
       const actions = document.createElement("div");
       actions.className = "row";
@@ -3026,6 +3034,11 @@
         expenseBits.push("发票 " + expense.invoiceNos.join(","));
       }
       if ((expense.proofFiles || []).length) expenseBits.push("证明材料 " + expense.proofFiles.length + " 个");
+      const invoiceAttachCount = (expense.lines || []).reduce(
+        (sum, line) => sum + (line && Array.isArray(line.images) ? line.images.length : 0),
+        0,
+      );
+      if (invoiceAttachCount) expenseBits.push("发票附件 " + invoiceAttachCount + " 个（申请人上传）");
       meta.textContent = expenseBits.join(" · ");
       const actions = document.createElement("div");
       actions.className = "row";
@@ -3041,6 +3054,7 @@
         actions.append(button("驳回", "exp-dept-reject", expense.id, "danger"));
       }
       if (expense.status === "dept_approved" && hasRole("finance")) {
+        // 审票只核对，没有上传入口：发票由申请人上传，财务不代传。
         actions.append(button("审票", "exp-ticket", expense.id));
         actions.append(button("审票退回", "exp-ticket-reject", expense.id, "danger"));
       }
@@ -5047,7 +5061,7 @@
         const zone = document.createElement("div");
         zone.className = "dropzone";
         zone.tabIndex = 0;
-        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。发票 PDF 或扫描件，最多 4 个，每个 5MB。";
+        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。发票 PDF 或扫描件，最多 4 个，每个 5MB。仅申请人上传，财务不代传。";
         const file = document.createElement("input");
         file.type = "file";
         file.accept = ".pdf,image/png,image/jpeg,image/gif,image/webp";
@@ -5111,7 +5125,7 @@
       linesHost.dataset.expCreateLines = pre.id;
       const hint = document.createElement("p");
       hint.className = "hint";
-      hint.textContent = "金额按各栏数量 × 预估单价合计。每一栏仍要填发票号码，可以贴发票附件。";
+      hint.textContent = "金额按各栏数量 × 预估单价合计。每一栏的发票号与发票附件都由申请人本人填好上传，财务只审票，不代传。";
       const row = document.createElement("div");
       row.className = "row";
       row.append(invoiceAddButton(() => addExpCreateLine(pre.id)));
@@ -5511,7 +5525,7 @@
         const zone = document.createElement("div");
         zone.className = "dropzone";
         zone.tabIndex = 0;
-        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。发票 PDF 或扫描件，最多 4 个，每个 5MB。";
+        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。发票 PDF 或扫描件，最多 4 个，每个 5MB。仅申请人上传，财务不代传。";
         const file = document.createElement("input");
         file.type = "file";
         file.accept = ".pdf,image/png,image/jpeg,image/gif,image/webp";
