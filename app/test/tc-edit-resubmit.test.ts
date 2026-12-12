@@ -37,9 +37,9 @@ test("走查页给草稿和已驳回单据编辑入口，提交按钮仍在", as
     assert.match(html, /id="edit-form"/);
     assert.match(html, /button\("编辑", "edit", row\.id, "ghost", row\.entity\)/);
     assert.match(html, /button\("取消申请", "pr-cancel", row\.id, "danger"\)/);
-    assert.match(html, /button\("取消申请", "prepay-cancel", row\.id, "ghost"\)/);
-    assert.match(html, /button\("取消申请", "pre-cancel", row\.id, "ghost"\)/);
-    assert.match(html, /button\("取消申请", "exp-cancel", row\.id, "ghost"\)/);
+    assert.match(html, /button\("取消申请", "prepay-cancel", row\.id, "danger"\)/);
+    assert.match(html, /button\("取消申请", "pre-cancel", row\.id, "danger"\)/);
+    assert.match(html, /button\("取消申请", "exp-cancel", row\.id, "danger"\)/);
     assert.match(html, /card\.scrollIntoView\(\{ block: "start" \}\)/);
     assert.match(html, /button\("编辑", "edit", pr\.id, "ghost", "PR"\)/);
     assert.match(html, /button\("编辑", "edit", prepay\.id, "ghost", "PREPAY"\)/);

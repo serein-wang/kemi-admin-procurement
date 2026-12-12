@@ -1561,15 +1561,15 @@
         }
         if (row.entity === "PREPAY") {
           actions.append(button(again ? "重新提交申请" : "提交申请", "prepay-submit", row.id));
-          actions.append(button("取消申请", "prepay-cancel", row.id, "ghost"));
+          actions.append(button("取消申请", "prepay-cancel", row.id, "danger"));
         }
         if (row.entity === "PRE") {
           actions.append(button(again ? "重新提交申请" : "提交申请", "pre-submit", row.id));
-          actions.append(button("取消申请", "pre-cancel", row.id, "ghost"));
+          actions.append(button("取消申请", "pre-cancel", row.id, "danger"));
         }
         if (row.entity === "EXP") {
           actions.append(button(again ? "重新提交申请" : "提交申请", "exp-submit", row.id));
-          actions.append(button("取消申请", "exp-cancel", row.id, "ghost"));
+          actions.append(button("取消申请", "exp-cancel", row.id, "danger"));
         }
       }
       if (row.action) {
@@ -2727,7 +2727,7 @@
       if ((prepay.status === "draft" || prepay.status === "rejected") && me && me.id === prepay.applicantId) {
         actions.append(button("编辑", "edit", prepay.id, "ghost", "PREPAY"));
         actions.append(button(prepay.status === "rejected" ? "重新提交申请" : "提交申请", "prepay-submit", prepay.id));
-        actions.append(button("取消申请", "prepay-cancel", prepay.id, "ghost"));
+        actions.append(button("取消申请", "prepay-cancel", prepay.id, "danger"));
       }
       if (prepay.status === "submitted" && hasRole("dept")) {
         actions.append(button("部门通过", "prepay-dept", prepay.id));
@@ -2947,7 +2947,7 @@
         actions.append(button("驳回", "pre-dept-reject", pre.id, "danger"));
       }
       if ((pre.status === "draft" || pre.status === "submitted" || pre.status === "approved" || pre.status === "rejected") && me && me.id === pre.applicantId && !pre.consumedByExpenseId) {
-        actions.append(button("取消申请", "pre-cancel", pre.id, "ghost"));
+        actions.append(button("取消申请", "pre-cancel", pre.id, "danger"));
       }
       if (pre.status === "approved" && me && me.id === pre.applicantId) {
         const account = document.createElement("input");
@@ -2986,7 +2986,7 @@
         actions.append(button(expense.status === "rejected" ? "重新提交申请" : "提交申请", "exp-submit", expense.id));
       }
       if ((expense.status === "draft" || expense.status === "submitted" || expense.status === "rejected") && me && me.id === expense.applicantId) {
-        actions.append(button("取消申请", "exp-cancel", expense.id, "ghost"));
+        actions.append(button("取消申请", "exp-cancel", expense.id, "danger"));
       }
       if (expense.status === "submitted" && hasRole("dept")) {
         actions.append(button("部门通过", "exp-dept", expense.id));
