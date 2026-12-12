@@ -1520,6 +1520,16 @@
       const kindName = { PR: "请购", PREPAY: "预付", PRE: "事前", EXP: "报销", PO: "采购单", PAY: "付款" };
       const doc = workspaceDoc(row.entity, row.id);
       const renderer = DOC_RENDERERS[row.entity];
+      // 事前审批通过后轮到申请人提报销：这里只给一行摘要和「提报销」，
+      // 点开再展开报销表格，避免一进待办就是一整张表。
+      if (row.entity === "PRE" && doc && doc.status === "approved" && row.queue === "applicant" && me && me.id === doc.applicantId) {
+        const compact = renderPreExpenseTodo(row, doc);
+        if (compact) {
+          compact.dataset.todo = row.id;
+          compact.dataset.inline = "todo";
+          return compact;
+        }
+      }
       // 办理类（比价、下单、收货、出纳付款、记账、打款、提报销）：把单据卡片直接放进待办，
       // 表单和按钮就在待办里，办完 refresh() 后待办与单据一起更新，不需要来回跳。
       if (!row.action && doc && renderer) {
@@ -2969,6 +2979,32 @@
       if (pre.status === "approved" && me && me.id === pre.applicantId) mountExpCreate(block, pre);
       block.append(actions);
     
+      return block;
+    }
+
+    /**
+     * 事前通过后的待办：默认只显示单号、金额、事由和两个按钮。
+     * 点「提报销」才在卡片里展开填报销的表格，收起时不留一整张表。
+     */
+    function renderPreExpenseTodo(row, pre) {
+      const block = document.createElement("div");
+      block.className = "doc";
+      const stepLine = document.createElement("div");
+      stepLine.className = "meta";
+      stepLine.dataset.step = "label";
+      stepLine.textContent = "待办 · " + (row.step || "提报销（事前已批准）");
+      const title = document.createElement("strong");
+      title.textContent = pre.docNo + " · 事前 " + moneyText(pre.amount, pre.currency) + " · " + pre.purpose;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = "事前已批准 · 提报销时按发票填金额，提交后这张事前单转为已用";
+      const actions = document.createElement("div");
+      actions.className = "row";
+      const form = document.createElement("div");
+      form.dataset.expCreateHost = pre.id;
+      form.hidden = true;
+      actions.append(button("提报销", "exp-create-toggle", pre.id), button("取消申请", "pre-cancel", pre.id, "danger"));
+      block.append(stepLine, title, meta, actions, form);
       return block;
     }
 
@@ -6216,6 +6252,33 @@
         if (act === "pre-submit") await api("/api/pre/" + id + "/submit", { method: "POST", body: "{}" });
         if (act === "pre-dept") await api("/api/pre/" + id + "/dept-approve", { method: "POST", body: "{}" });
         if (act === "pre-cancel") await api("/api/pre/" + id + "/cancel", { method: "POST", body: "{}" });
+        if (act === "exp-create-toggle") {
+          const host = document.querySelector("[data-exp-create-host='" + id + "']");
+          const trigger = document.querySelector("button[data-act='exp-create-toggle'][data-id='" + id + "']");
+          if (host) {
+            if (!host.hidden) {
+              host.hidden = true;
+              if (trigger) trigger.textContent = "提报销";
+              return;
+            }
+            if (host.dataset.mounted !== "1") {
+              const bar = document.createElement("div");
+              bar.className = "row";
+              const account = document.createElement("input");
+              account.placeholder = "员工收款账户";
+              account.value = "62220001";
+              account.dataset.field = "exp-account";
+              account.dataset.id = id;
+              bar.append(account, button("创建报销草稿", "exp-create", id));
+              host.append(bar);
+              mountExpCreate(host, workspaceDoc("PRE", id));
+              host.dataset.mounted = "1";
+            }
+            host.hidden = false;
+            if (trigger) trigger.textContent = "收起报销表格";
+            return;
+          }
+        }
         if (act === "exp-create") {
           syncExpCreateFromDom(id);
           const state = expCreateState.get(id);

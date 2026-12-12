@@ -110,6 +110,7 @@ function loadView(html: string): View {
     "appendPrepayDetail",
     "appendPayDetail",
     "appendTodoDetail",
+    "renderPreExpenseTodo",
     "renderTodoCard",
   ];
   const source = names.map((name) => extractFn(html, name)).join("\n");
@@ -516,6 +517,56 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     view.appendExpenseDetail(legacy, { currency: "CNY", invoiceNos: ["INV-PLAIN"], lines: [] });
     assert.match(texts(legacy), /发票号码 INV-PLAIN/);
     assert.match(texts(legacy), /品名 —/);
+  } finally {
+    restore();
+    await app.close();
+  }
+});
+
+test("事前通过后申请人的待办只给摘要，点提报销才展开表格", async () => {
+  const { app } = await boot();
+  const restore = installDocument();
+  try {
+    const page = await app.inject({ method: "GET", url: "/" });
+    const view = loadView(page.body);
+    view.setMe({ id: "applicant-1" });
+    view.setWorkspace({
+      pres: [{
+        id: "PRE-0100",
+        docNo: "PRE-0100",
+        status: "approved",
+        applicantId: "applicant-1",
+        amount: "800.00",
+        currency: "CNY",
+        purpose: "垫付办公耗材",
+        consumedByExpenseId: null,
+      }],
+    });
+    const card = view.renderTodoCard({
+      entity: "PRE",
+      id: "PRE-0100",
+      docNo: "PRE-0100",
+      title: "垫付办公耗材",
+      amount: "800.00",
+      currency: "CNY",
+      status: "approved",
+      applicantId: "applicant-1",
+      rejectReason: null,
+      queue: "applicant",
+      step: "提报销（事前已批准）",
+    });
+    assert.deepEqual(acts(card), ["exp-create-toggle", "pre-cancel"]);
+    const text = texts(card);
+    assert.match(text, /PRE-0100/);
+    assert.match(text, /800 CNY/);
+    assert.match(text, /垫付办公耗材/);
+    assert.match(text, /待办 · 提报销（事前已批准）/);
+    assert.match(text, /提报销/);
+    // 一进来不铺表格：报销表格挂在默认隐藏的容器里，点按钮才展开
+    assert.equal(text.includes("品名"), false);
+    const host = tagged(card, "div").find((el) => el.dataset.expCreateHost === "PRE-0100");
+    assert.ok(host, "缺少提报销的可展开容器");
+    assert.equal((host as unknown as { hidden?: boolean }).hidden, true);
   } finally {
     restore();
     await app.close();

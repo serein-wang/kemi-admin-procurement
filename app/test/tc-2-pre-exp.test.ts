@@ -291,3 +291,31 @@ test("TC-②-D5 报销限额未配置时审票不改状态", async () => {
     await app.close();
   }
 });
+
+test("事前通过后先提示提报销；草稿一建就不再重复提示，取消草稿后回来", async () => {
+  const { app } = await boot();
+  try {
+    const people = await loginActors(app);
+    const pre = await approvedPre(app, people, "80.00");
+    const preTodos = async () => {
+      const body = (await call(app, people.applicant, "GET", "/api/todos")).body.todos as Array<{ id: string; entity: string }>;
+      return body.filter((row) => row.entity === "PRE" && row.id === pre.id);
+    };
+    assert.equal((await preTodos()).length, 1);
+
+    const draft = await call(app, people.applicant, "POST", "/api/exp", {
+      preApprovalId: pre.id,
+      purpose: "打印纸",
+      amount: "80.00",
+      invoiceNos: ["EXP-TODO-1"],
+      employeeAccount: "62220001",
+    });
+    assert.equal(draft.status, 200, JSON.stringify(draft.body));
+    assert.equal((await preTodos()).length, 0, "已有报销草稿时不再重复提示提报销");
+
+    assert.equal((await call(app, people.applicant, "POST", `/api/exp/${draft.body.id}/cancel`)).status, 200);
+    assert.equal((await preTodos()).length, 1, "草稿取消后回到提报销待办");
+  } finally {
+    await app.close();
+  }
+});

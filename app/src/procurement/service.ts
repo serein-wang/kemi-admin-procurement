@@ -4626,7 +4626,7 @@ export class ProcurementService {
         items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", pre.status === "rejected" ? "被驳回，改完重新提交" : "事前申请草稿待提交"));
       } else if (roles.has("dept") && pre.status === "submitted" && !isApplicant(pre)) {
         items.push(this.todoItem("PRE", pre, pre.purpose, "dept", "部门审批", { action: "pre-dept", actionLabel: "通过", rejectAction: "pre-dept-reject" }));
-      } else if (isApplicant(pre) && pre.status === "approved" && !pre.consumedByExpenseId) {
+      } else if (isApplicant(pre) && pre.status === "approved" && !pre.consumedByExpenseId && !this.liveExpenseOfPre(pre.id)) {
         items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", "提报销（事前已批准）"));
       }
     }
@@ -4869,6 +4869,14 @@ export class ProcurementService {
       this.fail("INVALID_DATE", `${label}不是有效日期`);
     }
     return text;
+  }
+
+  /** 事前单是否已经有未取消的报销单：有就办那张报销，不再重复提示提报销。 */
+  private liveExpenseOfPre(preId: string): ExpenseClaim | null {
+    for (const expense of this.store.expenses.values()) {
+      if (expense.preApprovalId === preId && expense.status !== "cancelled") return expense;
+    }
+    return null;
   }
 
   private assertPreOpenForExpense(pre: PreApproval): void {
