@@ -36,10 +36,10 @@ test("走查页给草稿和已驳回单据编辑入口，提交按钮仍在", as
     assert.match(html, /id="edit-card"/);
     assert.match(html, /id="edit-form"/);
     assert.match(html, /button\("编辑", "edit", row\.id, "ghost", row\.entity\)/);
-    assert.match(html, /button\("取消请购", "pr-cancel", row\.id, "danger"\)/);
-    assert.match(html, /button\("取消预付", "prepay-cancel", row\.id, "ghost"\)/);
-    assert.match(html, /button\("取消事前", "pre-cancel", row\.id, "ghost"\)/);
-    assert.match(html, /button\("取消报销", "exp-cancel", row\.id, "ghost"\)/);
+    assert.match(html, /button\("取消申请", "pr-cancel", row\.id, "danger"\)/);
+    assert.match(html, /button\("取消申请", "prepay-cancel", row\.id, "ghost"\)/);
+    assert.match(html, /button\("取消申请", "pre-cancel", row\.id, "ghost"\)/);
+    assert.match(html, /button\("取消申请", "exp-cancel", row\.id, "ghost"\)/);
     assert.match(html, /card\.scrollIntoView\(\{ block: "start" \}\)/);
     assert.match(html, /button\("编辑", "edit", pr\.id, "ghost", "PR"\)/);
     assert.match(html, /button\("编辑", "edit", prepay\.id, "ghost", "PREPAY"\)/);
@@ -50,7 +50,7 @@ test("走查页给草稿和已驳回单据编辑入口，提交按钮仍在", as
     assert.match(html, /\/api\/exp\/" \+ id \+ "\/update"/);
     assert.match(html, /\/api\/prepay\/" \+ id \+ "\/update"/);
     assert.match(html, /act === "edit"/);
-    assert.match(html, /重新提交/);
+    assert.match(html, /重新提交申请/);
     const forms = html.match(/<form id="(?:pr|pre)-form">[\s\S]*?<\/form>/g) ?? [];
     assert.equal(forms.length, 2);
     assert.equal((html.match(/currency:\s*"CNY"/g) ?? []).length, 2);

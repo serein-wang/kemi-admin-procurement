@@ -73,7 +73,7 @@ test("走查页不缓存；待办按 queue 给出通过和驳回，驳回先打�
     assert.match(card[0], /button\("驳回", row\.rejectAction, row\.id, "danger"\)/);
     assert.match(card[0], /button\("去单据里处理", "goto-doc", row\.id, "ghost"\)/);
     assert.match(card[0], /button\("编辑", "edit", row\.id, "ghost", row\.entity\)/);
-    assert.match(card[0], /重新提交/);
+    assert.match(card[0], /重新提交申请/);
     assert.match(card[0], /appendRejectReason\(block, row\)/);
     assert.equal(card[0].includes("financeGate"), false);
     assert.equal(card[0].includes("ceoGate"), false);

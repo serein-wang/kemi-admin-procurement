@@ -471,10 +471,10 @@ test("走查页保留不缓存，并为取消、预付驳回和审票退回提�
     assert.match(html, /\/api\/pr\/" \+ id \+ "\/update"/);
     assert.match(html, /"ready_for_po", "rejected"\]\.includes\(pr\.status\)/);
     assert.match(html, /pre\.status === "approved" \|\| pre\.status === "rejected"/);
-    assert.match(html, /button\("取消预付", "prepay-cancel"/);
+    assert.match(html, /button\("取消申请", "prepay-cancel"/);
     assert.match(html, /button\("财务驳回", "prepay-finance-reject"/);
     assert.match(html, /button\("总经理驳回", "prepay-ceo-reject"/);
-    assert.match(html, /button\("取消报销", "exp-cancel"/);
+    assert.match(html, /button\("取消申请", "exp-cancel"/);
     assert.match(html, /button\("审票退回", "exp-ticket-reject"/);
     assert.match(html, /"prepay-finance-reject": \(id\) => "\/api\/prepay\/" \+ id \+ "\/finance-reject"/);
     assert.match(html, /"prepay-ceo-reject": \(id\) => "\/api\/prepay\/" \+ id \+ "\/ceo-reject"/);

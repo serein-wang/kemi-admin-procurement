@@ -112,8 +112,8 @@ test("待办里已有的单据在单据区只留摘要，驳回条和按钮留�
     assert.ok(todoCard, "renderTodoCard missing");
     assert.match(todoCard[0], /appendRejectReason\(block, row\)/);
     assert.match(todoCard[0], /button\("编辑", "edit", row\.id, "ghost", row\.entity\)/);
-    assert.match(todoCard[0], /重新提交/);
-    assert.match(todoCard[0], /button\("取消请购", "pr-cancel", row\.id, "danger"\)/);
+    assert.match(todoCard[0], /重新提交申请/);
+    assert.match(todoCard[0], /button\("取消申请", "pr-cancel", row\.id, "danger"\)/);
     assert.match(todoCard[0], /button\(row\.actionLabel \|\| "通过", row\.action, row\.id\)/);
     assert.match(todoCard[0], /button\("驳回", row\.rejectAction, row\.id, "danger"\)/);
     assert.equal(todoCard[0].includes("renderCompactDoc"), false);
