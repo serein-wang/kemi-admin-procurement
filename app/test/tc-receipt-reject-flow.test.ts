@@ -158,3 +158,37 @@ test("部分收货后不合格：只把不合格批次挂起，售后完成可�
     await app.close();
   }
 });
+
+test("售后处理中也能取消申购、退回供应商", async () => {
+  const { app, handle, people, po } = await toReceiptRejected();
+  try {
+    await call(app, people.admin, "POST", `/api/po/${po.id}/after-sales`, { note: "先送修看看" });
+    const returned = await call(app, people.admin, "POST", `/api/po/${po.id}/return-vendor`, {
+      reason: "厂家无法修复，取消申购退回",
+    });
+    assert.equal(returned.status, 200, JSON.stringify(returned.body));
+    assert.equal(returned.body.status, "cancelled");
+    assert.equal(handle.store.pos.get(po.id)?.reserveStatus, "released");
+    assert.equal(handle.store.prs.get(handle.store.pos.get(po.id)!.prId)?.status, "cancelled");
+
+    const todos = await call(app, people.admin, "GET", "/api/todos");
+    assert.ok(!(todos.body.todos as Array<{ id: string }>).some((row) => row.id === po.id));
+  } finally {
+    await app.close();
+  }
+});
+
+test("售后处理中的卡片同时给出「售后完成」和「退回供应商」两个出口", async () => {
+  const { app } = await boot();
+  try {
+    const page = await app.inject({ method: "GET", url: "/" });
+    const html = page.body;
+    const start = html.indexOf('po.status === "after_sales"');
+    assert.ok(start > 0, "缺少售后处理中的按钮块");
+    const block = html.slice(start, start + 1600);
+    assert.match(block, /售后完成，继续验收/);
+    assert.match(block, /button\("取消申购，退回供应商", "po-return-vendor", po\.id, "danger"\)/);
+  } finally {
+    await app.close();
+  }
+});

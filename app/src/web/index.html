@@ -2108,6 +2108,12 @@
         note.dataset.field = "po-after-sales-note";
         note.dataset.id = po.id;
         actions.append(note, button("售后完成，继续验收", "po-after-sales-resolve", po.id));
+        // 售后也可能修不好或换不了货：同样要能取消申购、把货退回供应商。
+        const reason = document.createElement("input");
+        reason.placeholder = "要退货就填退货原因";
+        reason.dataset.field = "po-return-vendor-reason";
+        reason.dataset.id = po.id;
+        actions.append(reason, button("取消申购，退回供应商", "po-return-vendor", po.id, "danger"));
       }
       if ((po.status === "awaiting_receipt" || po.status === "partially_received") && me && me.id === po.applicantId) {
         const result = document.createElement("select");

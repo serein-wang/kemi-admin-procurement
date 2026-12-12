@@ -4588,7 +4588,7 @@ export class ProcurementService {
       } else if (po.status === "receipt_rejected" && roles.has("admin")) {
         items.push(this.todoItem("PO", po, poTitle, "admin", "验收不合格：退回供应商或转售后"));
       } else if (po.status === "after_sales" && roles.has("admin")) {
-        items.push(this.todoItem("PO", po, poTitle, "admin", "售后跟进：维修或换货"));
+        items.push(this.todoItem("PO", po, poTitle, "admin", "售后跟进：维修或换货；修不好或换不了货可取消申购、退回供应商"));
       } else if (po.status === "fully_received" && !po.dispositionDone && roles.has("admin")) {
         items.push(this.todoItem("PO", po, poTitle, "admin", "建卡 / 费用化 / 低值入库"));
       } else if (po.status === "fully_received" && po.dispositionDone && roles.has("finance") && !this.hasFormalInvoice(po.id)) {
