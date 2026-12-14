@@ -93,3 +93,26 @@ test("报销只带发票和证明材料也能建单：金额按发票合计，�
     await app.close();
   }
 });
+
+test("提报销校验失败只提示、不刷新：表单、发票号码、已传附件都留着", async () => {
+  const { app } = await boot();
+  try {
+    const page = await app.inject({ method: "GET", url: "/" });
+    assert.equal(page.statusCode, 200);
+    const html = page.body;
+
+    // 失败只弹右上角提示，不再整页 refresh 把正在填的表和附件清空
+    assert.match(html, /失败时只提示，不刷新/);
+    // 缺发票附件时留在表单里说，不抛到外层
+    assert.match(html, /refuse\("提报销要上传发票附件：每张发票的 PDF 或照片都要传上来"\);/);
+    assert.match(html, /refuse\("每张发票都要填发票号码"\);/);
+    assert.match(html, /function showExpCreateError\(/);
+    assert.match(html, /box\.dataset\.expCreateError = "1";/);
+    // 发票附件有明确的按钮，不靠「点一下这片灰字」
+    assert.match(html, /pick\.textContent = "＋ 上传发票附件";/);
+    assert.match(html, /还没有发票附件/);
+    assert.match(html, /empty\.dataset\.invoiceEmpty = "1";/);
+  } finally {
+    await app.close();
+  }
+});

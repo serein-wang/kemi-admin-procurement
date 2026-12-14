@@ -5089,6 +5089,8 @@
           paintExpCreateLine(preId, line);
         });
       }
+      const emptyLabel = block.querySelector("[data-invoice-empty]");
+      if (emptyLabel) emptyLabel.textContent = (line.images || []).length ? "" : "还没有发票附件";
       const itemPreview = block.querySelector("[data-item-preview]");
       if (itemPreview) {
         fillInvoiceThumbs(itemPreview, { images: line.itemImages || [] }, (item) => {
@@ -5134,7 +5136,7 @@
         const zone = document.createElement("div");
         zone.className = "dropzone";
         zone.tabIndex = 0;
-        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。发票 PDF 或扫描件，最多 4 个，每个 5MB。仅申请人上传，财务不代传。";
+        zone.textContent = "把发票拖到这里，或在发票号码框里直接粘贴也行。";
         const file = document.createElement("input");
         file.type = "file";
         file.accept = ".pdf,image/png,image/jpeg,image/gif,image/webp";
@@ -5153,7 +5155,24 @@
         const onPaste = bindInvoiceDrop(zone, file, onFiles);
         input.addEventListener("paste", onPaste);
         appendField(block, "发票附件", zone);
-        block.append(file, preview);
+        const pickRow = document.createElement("div");
+        pickRow.className = "row";
+        const pick = document.createElement("button");
+        pick.type = "button";
+        pick.className = "ghost";
+        pick.textContent = "＋ 上传发票附件";
+        pick.dataset.invoicePick = String(index);
+        pick.addEventListener("click", () => file.click());
+        const empty = document.createElement("span");
+        empty.className = "hint";
+        empty.dataset.invoiceEmpty = "1";
+        empty.textContent = Array.isArray(line.images) && line.images.length ? "" : "还没有发票附件";
+        pickRow.append(pick, empty);
+        const attachNote = document.createElement("div");
+        attachNote.className = "hint";
+        attachNote.dataset.invoiceNote = String(index);
+        attachNote.textContent = "发票 PDF 或扫描件，最多 4 个，每个 5MB。仅申请人上传，财务不代传。";
+        block.append(pickRow, file, preview, attachNote);
         if (state.lines.length > 1) {
           const remove = document.createElement("button");
           remove.type = "button";
@@ -5191,6 +5210,33 @@
       renderExpCreateLines(preId);
     }
 
+    /** 提报销表单内的错误条：留在表单里，不刷新、不丢已填内容。 */
+    function showExpCreateError(preId, message) {
+      const host = document.querySelector('[data-exp-create-host="' + preId + '"]');
+      if (!host) {
+        notice("error", message);
+        return;
+      }
+      let box = host.querySelector("[data-exp-create-error]");
+      if (!box) {
+        box = document.createElement("p");
+        box.className = "banner error";
+        box.dataset.expCreateError = "1";
+        box.style.margin = "10px 0 0";
+        const first = host.firstElementChild;
+        if (first) first.after(box);
+        else host.append(box);
+      }
+      box.textContent = message;
+      box.scrollIntoView({ block: "nearest" });
+    }
+
+    function hideExpCreateError(preId) {
+      const host = document.querySelector('[data-exp-create-host="' + preId + '"]');
+      const box = host && host.querySelector("[data-exp-create-error]");
+      if (box) box.remove();
+    }
+
     function mountExpCreate(parent, pre) {
       ensureExpCreate(pre.id);
       const box = document.createElement("div");
@@ -5226,6 +5272,7 @@
       );
       box.append(summary, hint, invoiceTitle, linesHost, row, proof);
       parent.append(box);
+      hideExpCreateError(pre.id);
       renderExpCreateLines(pre.id, box);
     }
 
@@ -5572,6 +5619,8 @@
           paintExpEditLine(line);
         });
       }
+      const emptyLabel = block.querySelector("[data-invoice-empty]");
+      if (emptyLabel) emptyLabel.textContent = (line.images || []).length ? "" : "还没有发票附件";
       const itemPreview = block.querySelector("[data-item-preview]");
       if (itemPreview) {
         fillInvoiceThumbs(itemPreview, { images: line.itemImages || [] }, (item) => {
@@ -5615,7 +5664,7 @@
         const zone = document.createElement("div");
         zone.className = "dropzone";
         zone.tabIndex = 0;
-        zone.textContent = "点击选择、拖入，或在此与发票号码框内粘贴发票附件。发票 PDF 或扫描件，最多 4 个，每个 5MB。仅申请人上传，财务不代传。";
+        zone.textContent = "把发票拖到这里，或在发票号码框里直接粘贴也行。";
         const file = document.createElement("input");
         file.type = "file";
         file.accept = ".pdf,image/png,image/jpeg,image/gif,image/webp";
@@ -5634,7 +5683,24 @@
         const onPaste = bindInvoiceDrop(zone, file, onFiles);
         input.addEventListener("paste", onPaste);
         appendField(block, "发票附件", zone);
-        block.append(file, preview);
+        const pickRow = document.createElement("div");
+        pickRow.className = "row";
+        const pick = document.createElement("button");
+        pick.type = "button";
+        pick.className = "ghost";
+        pick.textContent = "＋ 上传发票附件";
+        pick.dataset.invoicePick = String(index);
+        pick.addEventListener("click", () => file.click());
+        const empty = document.createElement("span");
+        empty.className = "hint";
+        empty.dataset.invoiceEmpty = "1";
+        empty.textContent = Array.isArray(line.images) && line.images.length ? "" : "还没有发票附件";
+        pickRow.append(pick, empty);
+        const attachNote = document.createElement("div");
+        attachNote.className = "hint";
+        attachNote.dataset.invoiceNote = String(index);
+        attachNote.textContent = "发票 PDF 或扫描件，最多 4 个，每个 5MB。仅申请人上传，财务不代传。";
+        block.append(pickRow, file, preview, attachNote);
         if (expLines.length > 1) {
           const remove = document.createElement("button");
           remove.type = "button";
@@ -6415,10 +6481,25 @@
         if (act === "exp-create") {
           syncExpCreateFromDom(id);
           const state = expCreateState.get(id);
-          if (!state) throw new Error("请先填写发票号码");
-          if (state.reads > 0) throw new Error("图片还在读取，请稍后再创建");
+          const refuse = (message) => {
+            notice("error", message);
+            showExpCreateError(id, message);
+          };
+          if (!state) {
+            refuse("请先填写发票号码");
+            return;
+          }
+          if (state.reads > 0) {
+            refuse("图片还在读取，请稍后再创建");
+            return;
+          }
+          if (state.lines.some((line) => !String(line.invoiceNo || "").trim())) {
+            refuse("每张发票都要填发票号码");
+            return;
+          }
           if (state.lines.some((line) => !(line.images || []).length)) {
-            throw new Error("提报销要上传发票附件：每张发票的 PDF 或照片都要传上来");
+            refuse("提报销要上传发票附件：每张发票的 PDF 或照片都要传上来");
+            return;
           }
           const pre = (workspace.pres || []).find((row) => row.id === id);
           await api("/api/exp", {
@@ -6463,8 +6544,8 @@
         notice("ok", "已完成");
         await refresh();
       } catch (error) {
+        // 失败时只提示，不刷新：刷新会把正在填的表单和已上传的附件一起清掉，人就没法接着改。
         notice("error", error.message);
-        await refresh();
       }
     });
 
