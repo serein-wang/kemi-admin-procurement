@@ -541,6 +541,13 @@
     .rfq-zone { width: 100%; flex: 1 1 100%; min-width: 0; }
     .rfq-zone input { width: 100%; max-width: none; min-width: 0; flex: none; }
     .rfq-add { margin-top: 2px; }
+    .rfq-attach { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .rfq-attach .attach-files { gap: 4px; }
+    .rfq-attach .attach-chip { max-width: 100%; font-size: 11px; padding: 2px 6px; }
+    .rfq-attach .attach-chip a { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rfq-attach .attach-chip .hint { display: none; }
+    .rfq-attach .attach-chip button { height: 20px; font-size: 11px; }
+    .rfq-attach .attach-pick { height: 26px; margin: 0; padding: 0 8px; font-size: 12px; }
     .rfq-reason {
       width: 100%;
       margin: 0 0 10px;
@@ -1744,6 +1751,7 @@
         const makeVendor = (index) => {
           const factor = seedFactors[index] || 1;
           return {
+            uid: nextRfqUid(),
             name: seedNames[index] || "供应商" + (index + 1),
             days: seedDays[index] || "7",
             qty: pr.lines.map((line) => String(line.qty)),
@@ -1751,6 +1759,7 @@
           };
         };
         const draft = { vendors: [0, 1, 2].map((index) => makeVendor(index)), picked: 1, reason: "" };
+        rfqDrafts.set(pr.id, draft);
 
         const zone = document.createElement("div");
         zone.className = "rfq-zone";
@@ -1783,7 +1792,7 @@
           const head = document.createElement("div");
           head.className = "rfq-matrix-head";
           head.textContent = "登记供应商报价 · 数量按申请数量（合计 " + totalQty
-            + " 件），单价自填，小计自动算；不足 3 家要写明原因，在下方选定 1 家后下采购单。";
+            + " 件），单价自填，小计自动算；报价单 / 邮件截图可挂在每家下面；不足 3 家要写明原因，在下方选定 1 家后下采购单。";
           panel.append(head);
 
           const corner = document.createElement("div");
@@ -1803,6 +1812,7 @@
               del.textContent = "移除";
               del.title = "移除这一家报价";
               del.addEventListener("click", () => {
+                attachDrafts.delete(rfqFileKey(pr.id, vendor.uid));
                 vendors.splice(index, 1);
                 if (draft.picked >= vendors.length) draft.picked = 0;
                 draw();
@@ -1832,6 +1842,24 @@
             el.className = "rfq-days";
             el.addEventListener("input", () => { vendor.days = el.value; });
             panel.append(el);
+          });
+
+          const fileLabel = document.createElement("div");
+          fileLabel.className = "rfq-rowlabel";
+          fileLabel.textContent = "报价单附件";
+          panel.append(fileLabel);
+          vendors.forEach((vendor) => {
+            const cell = document.createElement("div");
+            cell.className = "rfq-attach";
+            cell.dataset.role = "rfq-files-" + vendor.uid;
+            renderAttach(
+              rfqFileKey(pr.id, vendor.uid),
+              cell,
+              "报价单附件",
+              "报价单 / 截图 / 邮件",
+              { compact: true },
+            );
+            panel.append(cell);
           });
 
           const divider = document.createElement("div");
@@ -2060,6 +2088,25 @@
           const row = document.createElement("div");
           row.className = item.picked ? "rfq-view picked" : "rfq-view";
           row.textContent = (item.picked ? "✔ " : "") + item.text + (item.picked ? " · 选定" : "");
+          box.append(row);
+        }
+        for (const vendor of quote.quotes || []) {
+          const files = Array.isArray(vendor.files) ? vendor.files.filter((file) => file && file.id) : [];
+          if (!files.length) continue;
+          const row = document.createElement("div");
+          row.className = "attach-files";
+          row.dataset.role = "rfq-files";
+          const label = document.createElement("span");
+          label.className = "hint";
+          label.textContent = vendor.vendorName + " 报价单附件";
+          row.append(label);
+          for (const file of files) {
+            row.append(attachmentChip(
+              file.name || file.id,
+              PREFIX + "/api/attachments/" + encodeURIComponent(file.id),
+              docFileSize(file.byteLength),
+            ));
+          }
           box.append(row);
         }
         block.append(box);
@@ -2381,9 +2428,19 @@
     const DOC_FILE_LIMIT = 3;
     const DOC_FILE_BYTES = 5 * 1024 * 1024;
     const DOC_FILE_TYPES = ["application/pdf", "image/png", "image/jpeg"];
-    const DOC_KIND_LABEL = { contract: "合同附件", invoice: "发票附件", proforma: "形式发票附件", receipt: "银行回单", proof: "证明材料" };
+    const DOC_KIND_LABEL = { contract: "合同附件", invoice: "发票附件", proforma: "形式发票附件", receipt: "银行回单", proof: "证明材料", quote: "报价单附件" };
     /** 票据附件草稿：key → 文件列表。已存过的带 id，新上传的带 dataUrl。 */
     const attachDrafts = new Map();
+    /** 正在填的比价草稿：prId → draft，提交时按它取每家的附件。 */
+    const rfqDrafts = new Map();
+    let rfqUidSeed = 1;
+    function nextRfqUid() {
+      rfqUidSeed += 1;
+      return rfqUidSeed;
+    }
+    function rfqFileKey(prId, uid) {
+      return "rfq:" + prId + ":" + uid;
+    }
 
     function seedAttach(key, seed) {
       attachDrafts.set(key, (seed || []).map((file) => ({
@@ -2419,7 +2476,9 @@
     }
 
     /** 上传区：列出已选文件，能移除，能继续加。heading 写这是哪类附件。 */
-    function renderAttach(key, host, heading, hint) {
+    function renderAttach(key, host, heading, hint, opts) {
+      const options = opts || {};
+      const compact = Boolean(options.compact);
       host.replaceChildren();
       const files = attachDraft(key);
       const title = document.createElement("div");
@@ -2458,10 +2517,11 @@
       if (!files.length) {
         const empty = document.createElement("span");
         empty.className = "hint";
-        empty.textContent = "还没有附件";
+        empty.textContent = compact ? "未上传" : "还没有附件";
         list.append(empty);
       }
-      host.append(title, list);
+      if (compact) host.append(list);
+      else host.append(title, list);
       if (files.length < DOC_FILE_LIMIT) {
         const pick = document.createElement("button");
         pick.type = "button";
@@ -2474,18 +2534,19 @@
         input.hidden = true;
         pick.addEventListener("click", () => input.click());
         input.addEventListener("change", () => {
-          takeAttachFiles(key, host, heading, hint, input.files);
+          takeAttachFiles(key, host, heading, hint, input.files, options);
           input.value = "";
         });
         host.append(pick, input);
       }
+      if (compact) return;
       const note = document.createElement("div");
       note.className = "hint";
       note.textContent = hint || "PDF / PNG / JPEG，单个 5MB，最多 3 个。";
       host.append(note);
     }
 
-    function takeAttachFiles(key, host, heading, hint, fileList) {
+    function takeAttachFiles(key, host, heading, hint, fileList, opts) {
       const files = attachDraft(key);
       for (const file of Array.from(fileList || [])) {
         if (!DOC_FILE_TYPES.includes(file.type)) {
@@ -2508,7 +2569,7 @@
             return;
           }
           files.push({ name: file.name || "附件", byteLength: file.size, dataUrl: dataUrl });
-          renderAttach(key, host, heading, hint);
+          renderAttach(key, host, heading, hint, opts);
         };
         reader.onerror = () => notice("error", heading + "读取失败");
         reader.readAsDataURL(file);
@@ -5984,10 +6045,13 @@
           const indexes = [...document.querySelectorAll("[data-field^='rfq-name-'][data-id='" + id + "']")]
             .map((el) => Number(el.dataset.field.split("-").pop()))
             .sort((a, b) => a - b);
+          const draft = rfqDrafts.get(id);
           for (const index of indexes) {
             const vendorName = fieldValue("rfq-name-" + index, id).trim();
             const days = fieldValue("rfq-days-" + index, id).trim();
             const selected = fieldValue("rfq-selected-" + index, id) === "1";
+            const vendorDraft = draft && draft.vendors ? draft.vendors[index] : null;
+            const files = vendorDraft ? attachPayload(rfqFileKey(id, vendorDraft.uid)) : [];
             const lines = prLines.map((prLine, lineIndex) => ({
               qty: fieldValue("rfq-qty-" + index + "-" + lineIndex, id),
               unitPrice: fieldValue("rfq-price-" + index + "-" + lineIndex, id).trim(),
@@ -6021,7 +6085,7 @@
                 return;
               }
             }
-            quotes.push({ vendorName, leadTimeDays, selected, lines });
+            quotes.push({ vendorName, leadTimeDays, selected, lines, files });
           }
           if (!quotes.length) {
             notice("error", "至少要登记 1 家报价");

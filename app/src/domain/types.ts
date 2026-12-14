@@ -201,6 +201,8 @@ export interface VendorQuote {
   amount: string;
   leadTimeDays: number;
   selected: boolean;
+  /** 报价单 / 报价邮件 / 截图等佐证，按家挂。 */
+  files: DocFile[];
   lines: QuoteLine[];
 }
 
@@ -443,7 +445,7 @@ export interface DocFile {
   name: string;
   byteLength: number;
   /** 这份附件属于哪个环节，界面按它分组显示。 */
-  kind: "contract" | "invoice" | "proforma" | "receipt" | "proof";
+  kind: "contract" | "invoice" | "proforma" | "receipt" | "proof" | "quote";
 }
 
 /** 旧名保留：预付上的合同附件就是通用票据附件。 */
@@ -728,4 +730,6 @@ export interface QuoteInput {
   selected: boolean;
   /** 逐行报价数量与单价，行数必须与请购行一致。 */
   lines: Array<{ qty: number; unitPrice: string }>;
+  /** 报价单附件：报价单 PDF、报价邮件截图、聊天记录等，最多 3 个。 */
+  files?: unknown;
 }

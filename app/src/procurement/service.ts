@@ -898,6 +898,8 @@ export class ProcurementService {
     let selected = 0;
     let selectedName = "";
     let selectedQuote: VendorQuote | null = null;
+    const seenFiles = new Set<string>();
+    let fileCount = 0;
     const normalized = quotes.map((quote, quoteIndex) => {
       const vendorName = this.requiredText(quote.vendorName, "供应商");
       if (names.has(vendorName)) this.fail("RFQ_QUOTES", "供应商名称重复", 422);
@@ -928,6 +930,9 @@ export class ProcurementService {
         return { itemName: line.itemName, qty, unitPrice, amount };
       });
       const amount = formatAmount(lines.reduce((sum, line) => sum + parseAmount(line.amount), 0n));
+      // 报价佐证按家挂：报价单 PDF、邮件截图、聊天记录都收，最多 3 个。
+      const files = this.resolveDocFiles(quote.files, new Map(), seenFiles, "quote");
+      fileCount += files.length;
       if (quote.selected) {
         selected += 1;
         selectedName = vendorName;
@@ -936,6 +941,7 @@ export class ProcurementService {
           amount,
           leadTimeDays: quote.leadTimeDays,
           selected: true,
+          files,
           lines,
         };
       }
@@ -944,6 +950,7 @@ export class ProcurementService {
         amount,
         leadTimeDays: quote.leadTimeDays,
         selected: Boolean(quote.selected),
+        files,
         lines,
       };
     });
@@ -989,9 +996,10 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "ready_for_po",
       actorId: actor.id,
-      comment: quotes.length < 3
+      comment: (quotes.length < 3
         ? `${quotes.length} 家比价（不足 3 家：${shortReason}），选定 ${selectedName}`
-        : `${quotes.length} 家比价，选定 ${selectedName}`,
+        : `${quotes.length} 家比价，选定 ${selectedName}`)
+        + (fileCount ? `；附报价单附件 ${fileCount} 个` : ""),
       skipped: false,
     });
     return clone(pr);
@@ -6097,6 +6105,11 @@ export class ProcurementService {
     for (const expense of this.store.expenses.values()) {
       for (const file of expense.files || []) used.add(file.id);
       for (const file of expense.proofFiles || []) used.add(file.id);
+    }
+    for (const quote of this.store.quotes.values()) {
+      for (const vendor of quote.quotes || []) {
+        for (const file of vendor.files || []) used.add(file.id);
+      }
     }
     for (const id of candidates) {
       if (!used.has(id)) this.store.images.delete(id);
