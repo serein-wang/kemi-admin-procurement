@@ -3055,6 +3055,22 @@
      * 事前通过后的待办：默认只显示单号、金额、事由和两个按钮。
      * 点「提报销」才在卡片里展开填报销的表格，收起时不留一整张表。
      */
+    /** 提报销的三个按钮：收起态「提报销 / 取消申请」，展开后落到表格最底下。 */
+    function preExpenseActions(preId, expanded) {
+      const actions = document.createElement("div");
+      actions.className = "row";
+      actions.dataset.expActions = preId;
+      if (expanded) {
+        actions.append(button("收起报销表格", "exp-create-toggle", preId, "ghost"));
+        actions.append(button("取消申请", "pre-cancel", preId, "danger"));
+        actions.append(button("创建报销草稿", "exp-create", preId));
+      } else {
+        actions.append(button("提报销", "exp-create-toggle", preId));
+        actions.append(button("取消申请", "pre-cancel", preId, "danger"));
+      }
+      return actions;
+    }
+
     function renderPreExpenseTodo(row, pre) {
       const block = document.createElement("div");
       block.className = "doc";
@@ -3072,13 +3088,10 @@
       const facts = ["金额 " + moneyText(pre.amount, pre.currency)];
       if (pre.deptApproverId) facts.push("部门审批 " + userName(pre.deptApproverId));
       appendPurchaseDetail(block, pre, facts);
-      const actions = document.createElement("div");
-      actions.className = "row";
       const form = document.createElement("div");
       form.dataset.expCreateHost = pre.id;
       form.hidden = true;
-      actions.append(button("提报销", "exp-create-toggle", pre.id), button("取消申请", "pre-cancel", pre.id, "danger"));
-      block.append(actions, form);
+      block.append(form, preExpenseActions(pre.id, false));
       return block;
     }
 
@@ -5270,7 +5283,15 @@
         "其它凭据与证明材料",
         "付款记录、订单截图、聊天记录等 PDF / PNG / JPEG，单个 5MB，最多 3 个。有就一并上传。",
       );
-      box.append(summary, hint, invoiceTitle, linesHost, row, proof);
+      const account = document.createElement("input");
+      account.placeholder = "如 62220001";
+      account.value = "62220001";
+      account.dataset.field = "exp-account";
+      account.dataset.id = pre.id;
+      const accountField = document.createElement("div");
+      accountField.className = "field";
+      appendField(accountField, "员工收款账户", account);
+      box.append(summary, hint, invoiceTitle, linesHost, row, proof, accountField);
       parent.append(box);
       hideExpCreateError(pre.id);
       renderExpCreateLines(pre.id, box);
@@ -6453,28 +6474,24 @@
         if (act === "pre-cancel") await api("/api/pre/" + id + "/cancel", { method: "POST", body: "{}" });
         if (act === "exp-create-toggle") {
           const host = document.querySelector("[data-exp-create-host='" + id + "']");
-          const trigger = document.querySelector("button[data-act='exp-create-toggle'][data-id='" + id + "']");
           if (host) {
             if (!host.hidden) {
+              // 收起：按钮回到卡片里，表格藏起来
               host.hidden = true;
-              if (trigger) trigger.textContent = "提报销";
+              const footer = host.querySelector("[data-exp-actions='" + id + "']");
+              if (footer) footer.remove();
+              host.after(preExpenseActions(id, false));
               return;
             }
             if (host.dataset.mounted !== "1") {
-              const bar = document.createElement("div");
-              bar.className = "row";
-              const account = document.createElement("input");
-              account.placeholder = "员工收款账户";
-              account.value = "62220001";
-              account.dataset.field = "exp-account";
-              account.dataset.id = id;
-              bar.append(account, button("创建报销草稿", "exp-create", id));
-              host.append(bar);
               mountExpCreate(host, workspaceDoc("PRE", id));
               host.dataset.mounted = "1";
             }
             host.hidden = false;
-            if (trigger) trigger.textContent = "收起报销表格";
+            // 展开：收起 / 取消 / 创建三个按钮放到表格最下面，顶部那一行收掉
+            const top = host.parentElement && host.parentElement.querySelector("[data-exp-actions='" + id + "']");
+            if (top) top.remove();
+            host.append(preExpenseActions(id, true));
             return;
           }
         }

@@ -116,3 +116,36 @@ test("提报销校验失败只提示、不刷新：表单、发票号码、已�
     await app.close();
   }
 });
+
+test("提报销的三个按钮排在表格最下面：收起 / 取消申请 / 创建报销草稿", async () => {
+  const { app } = await boot();
+  try {
+    const page = await app.inject({ method: "GET", url: "/" });
+    assert.equal(page.statusCode, 200);
+    const html = page.body;
+
+    // 收起态只有「提报销 / 取消申请」，按钮在卡片里
+    assert.match(html, /actions\.append\(button\("提报销", "exp-create-toggle", preId\)\);/);
+    assert.match(html, /actions\.append\(button\("取消申请", "pre-cancel", preId, "danger"\)\);/);
+    // 展开后三个按钮按「收起报销表格 / 取消申请 / 创建报销草稿」排在一起
+    const footer = html.match(/if \(expanded\) \{[\s\S]{0,400}?\}\s*else\s*\{/);
+    assert.ok(footer, "缺少展开态的按钮组");
+    const block = footer![0];
+    assert.match(block, /button\("收起报销表格", "exp-create-toggle", preId, "ghost"\)/);
+    assert.match(block, /button\("取消申请", "pre-cancel", preId, "danger"\)/);
+    assert.match(block, /button\("创建报销草稿", "exp-create", preId\)\);/);
+    assert.ok(
+      block.indexOf("收起报销表格") < block.indexOf("取消申请")
+        && block.indexOf("取消申请") < block.indexOf("创建报销草稿"),
+      "按钮顺序应为 收起报销表格 → 取消申请 → 创建报销草稿",
+    );
+    // 表单先挂、按钮后挂；展开后按钮追加到表格末尾，顶部那一行收掉
+    assert.match(html, /block\.append\(form, preExpenseActions\(pre\.id, false\)\);/);
+    assert.match(html, /host\.append\(preExpenseActions\(id, true\)\);/);
+    assert.match(html, /const top = host\.parentElement && host\.parentElement\.querySelector\(/);
+    // 员工收款账户变成表单里的字段，不再和按钮挤在一行
+    assert.match(html, /appendField\(accountField, "员工收款账户", account\);/);
+  } finally {
+    await app.close();
+  }
+});

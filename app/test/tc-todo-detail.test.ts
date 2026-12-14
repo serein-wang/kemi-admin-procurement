@@ -110,6 +110,7 @@ function loadView(html: string): View {
     "appendPrepayDetail",
     "appendPayDetail",
     "appendTodoDetail",
+    "preExpenseActions",
     "renderPreExpenseTodo",
     "renderTodoCard",
   ];
