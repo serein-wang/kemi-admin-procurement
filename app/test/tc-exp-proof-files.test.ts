@@ -142,7 +142,8 @@ test("报销页面能上传证明材料，详情里能看到", async () => {
   try {
     const page = await app.inject({ method: "GET", url: "/" });
     const html = page.body;
-    assert.match(html, /证明材料与附件（可选）/);
+    assert.match(html, /renderAttach\(\s*"exp-proof:" \+ pre\.id,\s*proof,\s*"证明材料"/);
+    assert.match(html, /renderAttach\(\s*"exp-proof:" \+ doc\.id,\s*proofAttach,\s*"证明材料"/);
     assert.match(html, /renderAttach\(\s*"exp-proof:" \+ pre\.id/);
     assert.match(html, /renderAttach\(\s*"exp-proof:" \+ doc\.id/);
     assert.match(html, /proofFiles: attachPayload\("exp-proof:" \+ id\)/);

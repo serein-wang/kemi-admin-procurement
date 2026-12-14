@@ -41,11 +41,11 @@ test("预估单价等金额输入框按千分位显示，聚焦回到纯数字",
     assert.match(html, /<input name="estUnitPrice" value="1,500" inputmode="decimal" data-money="1" required \/>/);
     assert.match(html, /estUnitPrice: plainMoney\(form\.get\("estUnitPrice"\)\)/);
 
-    // 编辑、事前、报销的每一栏预估单价都走 money 输入框
+    // 请购/事前的预估单价、报销新建与编辑的发票金额都走 money 输入框
     assert.equal(
       (html.match(/textControl\(line\.estUnitPrice[^\n]*money: true/g) || []).length,
-      2,
-      "两处预估单价输入框都要 money: true",
+      4,
+      "请购/事前单价与报销发票金额共 4 处都要 money: true",
     );
     assert.match(html, /appendField\(fields, "预付金额", textControl\(doc\.amount, \{ field: "amount", required: true, money: true \}\)\);/);
 
