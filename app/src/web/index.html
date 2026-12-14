@@ -3005,7 +3005,7 @@
       title.textContent = pre.docNo + " · 事前 " + moneyText(pre.amount, pre.currency) + " · " + pre.purpose;
       const meta = document.createElement("div");
       meta.className = "meta";
-      meta.textContent = "事前已批准 · 提报销时按发票填金额，提交后这张事前单转为已用";
+      meta.textContent = "事前已批准 · 在这里上传发票（号码 / 金额 / 附件）和其它凭据，提交后这张事前单转为已用";
       block.append(stepLine, title, meta);
       // 收起时也能点「详情」看概要：金额、审批人和明细，不用展开整张报销表。
       const facts = ["金额 " + moneyText(pre.amount, pre.currency)];
@@ -5148,7 +5148,7 @@
       summary.textContent = bits.join(" · ");
       const hint = document.createElement("p");
       hint.className = "hint";
-      hint.textContent = "其他信息取自事前申请，只作摘要。你只需要填发票（号码 / 金额 / 附件）和证明材料；发票附件仅申请人上传，财务不代传。";
+      hint.textContent = "其他信息取自事前申请，只作摘要。你只需要上传发票（号码 / 金额 / 附件）和其它凭据（付款记录、订单截图等）；发票附件仅申请人上传，财务不代传。";
       const invoiceTitle = document.createElement("div");
       invoiceTitle.className = "asset-form-title";
       invoiceTitle.textContent = "发票";
@@ -5160,8 +5160,8 @@
       renderAttach(
         "exp-proof:" + pre.id,
         proof,
-        "证明材料",
-        "付款记录、订单截图、聊天记录等 PDF / PNG / JPEG，单个 5MB，最多 3 个。",
+        "其它凭据与证明材料",
+        "付款记录、订单截图、聊天记录等 PDF / PNG / JPEG，单个 5MB，最多 3 个。有就一并上传。",
       );
       box.append(summary, hint, invoiceTitle, linesHost, row, proof);
       parent.append(box);
@@ -6353,6 +6353,9 @@
           const state = expCreateState.get(id);
           if (!state) throw new Error("请先填写发票号码");
           if (state.reads > 0) throw new Error("图片还在读取，请稍后再创建");
+          if (state.lines.some((line) => !(line.images || []).length)) {
+            throw new Error("提报销要上传发票附件：每张发票的 PDF 或照片都要传上来");
+          }
           const pre = (workspace.pres || []).find((row) => row.id === id);
           await api("/api/exp", {
             method: "POST",

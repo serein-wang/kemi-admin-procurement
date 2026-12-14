@@ -132,7 +132,7 @@ test("页面写明发票由申请人上传，财务只审票", async () => {
     const page = await app.inject({ method: "GET", url: "/" });
     const html = page.body;
     assert.match(html, /仅申请人上传，财务不代传/);
-    assert.match(html, /其他信息取自事前申请，只作摘要。你只需要填发票/);
+    assert.match(html, /其他信息取自事前申请，只作摘要。你只需要上传发票/);
     assert.match(html, /审票只核对申请人上传的发票与证明材料/);
     assert.match(html, /发票附件 \" \+ invoiceAttachCount \+ \" 个（申请人上传）/);
   } finally {

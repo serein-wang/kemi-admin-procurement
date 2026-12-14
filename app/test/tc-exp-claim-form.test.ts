@@ -12,14 +12,14 @@ test("提报销表单只剩发票和证明材料：其他信息取事前申请�
     // 摘要来自事前申请：单号、事由、金额、项次
     assert.match(html, /summary\.dataset\.expCreateSummary = pre\.id;/);
     assert.match(html, /bits\.push\("项次 " \+ items\.map/);
-    assert.match(html, /其他信息取自事前申请，只作摘要。你只需要填发票（号码 \/ 金额 \/ 附件）和证明材料/);
+    assert.match(html, /其他信息取自事前申请，只作摘要。你只需要上传发票（号码 \/ 金额 \/ 附件）和其它凭据/);
 
     // 两个区：发票（号码 / 金额 / 附件）、证明材料
     assert.match(html, /invoiceTitle\.textContent = "发票";/);
     assert.match(html, /appendField\(block, "发票号码", input\);/);
     assert.match(html, /appendField\(block, "发票金额", amount\);/);
     assert.match(html, /heading\.textContent = "发票 " \+ \(index \+ 1\);/);
-    assert.match(html, /"exp-proof:" \+ pre\.id[\s\S]{0,200}"证明材料"/);
+    assert.match(html, /"exp-proof:" \+ pre\.id[\s\S]{0,200}"其它凭据与证明材料"/);
 
     // 报销的新建和编辑都不再铺品名 / 品类 / 规格 / 贴图 / 链接 / 数量 / 单价
     assert.equal(
@@ -36,6 +36,13 @@ test("提报销表单只剩发票和证明材料：其他信息取事前申请�
 
     // 编辑报销：一行就是一张发票，数量固定 1，金额按发票总额
     assert.match(html, /qty: "1",\s*estUnitPrice: total,/);
+
+    // 提报销必须传发票附件，不传不让建草稿
+    assert.match(html, /提报销要上传发票附件：每张发票的 PDF 或照片都要传上来/);
+    // 其它凭据与证明材料同区上传
+    assert.match(html, /"其它凭据与证明材料"/);
+    // 待办卡片上说明这一步要传什么
+    assert.match(html, /在这里上传发票（号码 \/ 金额 \/ 附件）和其它凭据/);
   } finally {
     await app.close();
   }
