@@ -252,6 +252,29 @@ test("TC-②-8 固资品类与达资本化档都建卡，S4 拒绝建卡人兼�
   }
 });
 
+test("TC-②-8 页面有收货后处理入口：付款口径、建卡表单、费用化 / 低值入库二选一", async () => {
+  const { app } = await boot();
+  try {
+    const page = await app.inject({ method: "GET", url: "/" });
+    assert.equal(page.statusCode, 200);
+    const html = page.body;
+    assert.match(html, /付款口径 员工预付/);
+    assert.match(html, /员工退回差额/);
+    assert.match(html, /公司补付差额/);
+    assert.match(html, /"exp-disposition"/);
+    assert.match(html, /"exp-asset"/);
+    assert.match(html, /exp-asset-custodian/);
+    assert.match(html, /exp-inventory-warehouse/);
+    assert.match(html, /撤销去向/);
+    assert.match(html, /"exp-undo-disposition": \(id\) => "\/api\/exp\/" \+ id \+ "\/undo-disposition"/);
+    // 报销打款后去向未办完时仍留在进行中，办完才归档。
+    assert.match(html, /expense\.status === "paid" && expense\.dispositionDone \? "paid_done"/);
+    assert.match(html, /EXP: \["cancelled", "paid_done"\]/);
+  } finally {
+    await app.close();
+  }
+});
+
 test("TC-②-8 差额按员工预付 − 报销记：报销超预付时公司补付差额", async () => {
   const { app, handle } = await boot();
   try {
