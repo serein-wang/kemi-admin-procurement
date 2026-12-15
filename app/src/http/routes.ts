@@ -1082,6 +1082,44 @@ export async function registerRoutes(
     );
   });
 
+  // 员工垫付的收货后处理：与公司采购一致，打款后建固资卡 / 费用化 / 低值入库。
+  app.post("/api/exp/:id/asset-card", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    return handle.service.createReimbursementAssetCard(session.userId, (request.params as { id: string }).id, {
+      custodianId: text(input.custodianId),
+      location: text(input.location),
+      name: text(input.name),
+      spec: text(input.spec),
+      deptId: text(input.deptId),
+      purchaseDate: text(input.purchaseDate),
+      assetNo: text(input.assetNo),
+    });
+  });
+
+  app.post("/api/exp/:id/expense", async (request) => {
+    const session = requireSession(request);
+    return handle.service.postReimbursementExpense(session.userId, (request.params as { id: string }).id);
+  });
+
+  app.post("/api/exp/:id/inventory", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    return handle.service.postReimbursementInventory(session.userId, (request.params as { id: string }).id, {
+      warehouseId: typeof input.warehouseId === "string" ? input.warehouseId : undefined,
+      location: typeof input.location === "string" ? input.location : undefined,
+    });
+  });
+
+  app.post("/api/exp/:id/undo-disposition", async (request) => {
+    const session = requireSession(request);
+    return handle.service.undoReimbursementDisposition(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
   app.post("/api/payments", async (request) => {
     const session = requireSession(request);
     return handle.service.requestPayment(session.userId, text(body(request).poId));

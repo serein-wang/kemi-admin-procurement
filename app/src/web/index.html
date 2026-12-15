@@ -976,6 +976,7 @@
       "prepay-reclaim-reject": (id) => "/api/prepay/" + id + "/reclaim/reject",
       "exp-cosign-reject": (id) => "/api/exp/" + id + "/cosign-reject",
       "exp-pay-reject": (id) => "/api/exp/" + id + "/pay-reject",
+      "exp-undo-disposition": (id) => "/api/exp/" + id + "/undo-disposition",
     };
     function rememberPath(path) {
       selectedPath = path;
@@ -1402,7 +1403,8 @@
         PREPAY: ["cancelled", "settled_equal", "settled_with_balance", "settled_with_refund", "reclaimed"],
         PAY: ["paid", "rejected"],
         PRE: ["cancelled", "expired", "consumed_by_expense"],
-        EXP: ["cancelled", "paid"],
+        // 已打款但去向未办完的报销仍在进行中，办完才归档。
+        EXP: ["cancelled", "paid_done"],
         ASSET: ["retired"],
       };
       const list = ended[kind];
@@ -2679,6 +2681,11 @@
       assetBits.push("保管 " + userName(card.custodianId));
       assetBits.push("存放 " + card.location);
       if (card.purchaseDate) assetBits.push("购入 " + card.purchaseDate);
+      if (card.expenseId) {
+        assetBits.push("报销 " + ((workspaceDoc("EXP", card.expenseId) || {}).docNo || card.expenseId));
+      } else if (card.poId) {
+        assetBits.push("采购单 " + ((workspaceDoc("PO", card.poId) || {}).docNo || card.poId));
+      }
       meta.textContent = assetBits.join(" · ");
       const actions = document.createElement("div");
       actions.className = "row";
@@ -2720,6 +2727,9 @@
       title.textContent = item.docNo + " · " + item.itemName + " × " + item.qty + " · " + inventoryStatusLabel(item.status);
       const meta = document.createElement("div");
       meta.className = "meta";
+      const inventorySource = item.expenseId
+        ? "报销 " + ((workspaceDoc("EXP", item.expenseId) || {}).docNo || item.expenseId)
+        : item.poId ? "采购单 " + ((workspaceDoc("PO", item.poId) || {}).docNo || item.poId) : "";
       meta.textContent = [
         "低值台账",
         item.spec || "无规格",
@@ -2727,6 +2737,7 @@
         "仓库 " + warehouseName(item.warehouseId) + (item.location ? " · 货架 " + item.location : ""),
         "保管 " + userName(item.keeperId),
         "已领用 " + item.issuedQty + "/" + item.qty,
+        inventorySource,
       ].join(" · ");
       block.append(title, meta);
       appendRejectReason(block, item);
@@ -3113,6 +3124,24 @@
         0,
       );
       if (invoiceAttachCount) expenseBits.push("发票附件 " + invoiceAttachCount + " 个（申请人上传）");
+      const sourcePre = expense.preApprovalId
+        ? (workspace && Array.isArray(workspace.pres) ? workspace.pres : []).find((row) => row.id === expense.preApprovalId)
+        : null;
+      const advanceAmount = expense.advanceAmount || (sourcePre ? sourcePre.amount : "");
+      if (advanceAmount) {
+        const delta = expense.advanceDiff || moneyDelta(advanceAmount, expense.amount);
+        const direction = !delta || delta === "0.00"
+          ? "无差额"
+          : delta.charAt(0) === "-" ? "公司补付差额" : "员工退回差额";
+        expenseBits.push(
+          "付款口径 员工预付 " + money(advanceAmount) + " − 报销 " + money(expense.amount)
+            + " = 差额 " + (delta ? money(delta) : "—") + " " + (expense.currency || "") + "（" + direction + "）",
+        );
+      }
+      if (expense.status === "paid") {
+        const modeLabel = { asset: "固定资产建卡", expense: "费用化", inventory: "低值入库" }[expense.dispositionMode] || "";
+        expenseBits.push(expense.dispositionDone ? "去向 " + (modeLabel || "已办理") : "待建卡 / 费用化 / 低值入库");
+      }
       meta.textContent = expenseBits.join(" · ");
       const actions = document.createElement("div");
       actions.className = "row";
@@ -3156,6 +3185,131 @@
         );
         actions.append(bank, receipt, button("打款给员工", "exp-pay", expense.id));
         actions.append(button("出纳退回", "exp-pay-reject", expense.id, "danger"));
+      }
+      // 打款后的收货后处理与公司采购一致：固资建卡、费用化或低值入库。
+      if (expense.status === "paid" && !expense.dispositionDone && canManageWarehouse()) {
+        if (expense.disposition === "asset") {
+          const line = (expense.lines || [])[0] || (sourcePre && sourcePre.lines ? sourcePre.lines[0] : null) || {};
+          const makeField = (field, placeholder, value) => {
+            const el = document.createElement("input");
+            el.placeholder = placeholder;
+            el.value = value == null ? "" : String(value);
+            el.dataset.field = field;
+            el.dataset.id = expense.id;
+            return el;
+          };
+          const assetNo = makeField("exp-asset-no", "留空自动生成", "");
+          const name = makeField("exp-asset-name", "如 笔记本", line.itemName);
+          const spec = makeField("exp-asset-spec", "如 ThinkPad T14 / 14 寸 16G", line.spec);
+          const dept = makeField("exp-asset-dept", "如 D-ADMIN", expense.deptId || (sourcePre ? sourcePre.deptId : ""));
+          const purchaseDate = makeField("exp-asset-purchase-date", "", String(expense.paidAt || new Date().toISOString()).slice(0, 10));
+          purchaseDate.type = "date";
+          const location = makeField("exp-asset-location", "如 前台 / 三楼机房", "前台");
+          const custodian = document.createElement("select");
+          custodian.dataset.field = "exp-asset-custodian";
+          custodian.dataset.id = expense.id;
+          for (const user of workspace.users) {
+            if (me && user.id === me.id) continue;
+            const option = document.createElement("option");
+            option.value = user.id;
+            option.textContent = user.displayName;
+            custodian.append(option);
+          }
+          if (expense.applicantId) custodian.value = expense.applicantId;
+          const form = document.createElement("div");
+          form.className = "asset-form";
+          const formTitle = document.createElement("div");
+          formTitle.className = "asset-form-title";
+          formTitle.textContent = "固定资产建卡：资产编号、资产名称、规格名称、保管部门、保管人、购入日期、存放位置";
+          form.append(
+            formTitle,
+            labeled("资产编号", assetNo),
+            labeled("资产名称", name),
+            labeled("规格名称", spec),
+            labeled("保管部门", dept),
+            labeled("保管人（使用人）", custodian),
+            labeled("购入日期", purchaseDate),
+            labeled("存放位置", location),
+            button("固定资产建卡", "exp-asset", expense.id),
+          );
+          actions.append(form);
+        } else {
+          const choice = document.createElement("div");
+          choice.className = "disposition-choice";
+          const legend = document.createElement("div");
+          legend.className = "choice-title";
+          legend.textContent = "处理选项（二选一）";
+          const options = document.createElement("div");
+          options.className = "disposition-options";
+          const radios = [];
+          for (const option of [
+            { value: "expense", title: "费用化", desc: "直接进当期费用，不入库存、不跟踪实物" },
+            { value: "inventory", title: "低值入库", desc: "进低值易耗品台账，领用时摊销，管实物" },
+          ]) {
+            const label = document.createElement("label");
+            label.className = "disposition-option";
+            const radio = document.createElement("input");
+            radio.type = "radio";
+            radio.name = "exp-disp-" + expense.id;
+            radio.value = option.value;
+            radio.checked = option.value === "expense";
+            radio.dataset.field = "exp-disp-" + expense.id;
+            radio.dataset.id = expense.id;
+            const copy = document.createElement("span");
+            const bold = document.createElement("b");
+            bold.textContent = option.title;
+            const small = document.createElement("small");
+            small.textContent = option.desc;
+            copy.append(bold, small);
+            label.append(radio, copy);
+            options.append(label);
+            radios.push(radio);
+          }
+          const warehouseLabel = document.createElement("label");
+          warehouseLabel.textContent = "入库仓库";
+          const warehouse = document.createElement("select");
+          warehouse.dataset.field = "exp-inventory-warehouse";
+          warehouse.dataset.id = expense.id;
+          const warehouses = (workspace.warehouses || [])
+            .slice()
+            .sort((left, right) => Number(right.companyCode === expense.companyCode) - Number(left.companyCode === expense.companyCode));
+          for (const row of warehouses) {
+            const option = document.createElement("option");
+            option.value = row.id;
+            option.textContent = row.name + " · " + row.location;
+            warehouse.append(option);
+          }
+          if (!warehouses.length) {
+            const option = document.createElement("option");
+            option.value = "";
+            option.textContent = "没有可用仓库";
+            warehouse.append(option);
+          }
+          warehouseLabel.append(warehouse);
+          const shelfLabel = document.createElement("label");
+          shelfLabel.textContent = "货架位（选填）";
+          const shelf = document.createElement("input");
+          shelf.placeholder = "如 A 架 2 层";
+          shelf.dataset.field = "exp-inventory-shelf";
+          shelf.dataset.id = expense.id;
+          shelfLabel.append(shelf);
+          const fields = document.createElement("div");
+          fields.className = "disposition-fields";
+          fields.append(warehouseLabel, shelfLabel, button("确认去向", "exp-disposition", expense.id));
+          const syncFields = () => {
+            const picked = radios.find((row) => row.checked);
+            const isInventory = picked && picked.value === "inventory";
+            warehouse.disabled = !isInventory;
+            shelf.disabled = !isInventory;
+          };
+          for (const radio of radios) radio.addEventListener("change", syncFields);
+          syncFields();
+          choice.append(legend, options, fields);
+          actions.append(choice);
+        }
+      }
+      if (expense.status === "paid" && expense.dispositionDone && canManageWarehouse()) {
+        actions.append(button("撤销去向", "exp-undo-disposition", expense.id, "ghost"));
       }
       block.append(title, meta);
       appendRejectReason(block, expense);
@@ -3252,13 +3406,14 @@
         mountDoc("PRE", pre.status, renderPreDoc(pre), pre.id);
       }
       for (const expense of workspace.expenses || []) {
+        const expenseStatus = expense.status === "paid" && expense.dispositionDone ? "paid_done" : expense.status;
         if (docListedInTodos(todos, expense.id)) {
           const compact = renderCompactDoc("EXP", expense);
           appendExpenseDetail(compact, expense);
-          mountDoc("EXP", expense.status, compact, expense.id);
+          mountDoc("EXP", expenseStatus, compact, expense.id);
           continue;
         }
-        mountDoc("EXP", expense.status, renderExpenseDoc(expense), expense.id);
+        mountDoc("EXP", expenseStatus, renderExpenseDoc(expense), expense.id);
       }
       const endedCount = endedWrap.childElementCount;
       if (!liveCount && !endedCount && !wrap.childElementCount) {
@@ -4094,6 +4249,23 @@
       return String(value == null ? "" : value).replace(/[,，\s]/g, "");
     }
 
+    /** 带符号金额差（左 − 右），按分计算，避免浮点；负数表示公司补付。 */
+    function moneyDelta(left, right) {
+      const cents = (value) => {
+        const text = plainMoney(value);
+        if (!/^\d+(\.\d{1,2})?$/.test(text)) return null;
+        const parts = text.split(".");
+        const frac = ((parts[1] || "") + "00").slice(0, 2);
+        return BigInt(parts[0]) * 100n + BigInt(frac);
+      };
+      const a = cents(left);
+      const b = cents(right);
+      if (a == null || b == null) return null;
+      const diff = a - b;
+      const abs = diff < 0n ? -diff : diff;
+      return (diff < 0n ? "-" : "") + (abs / 100n).toString() + "." + (abs % 100n).toString().padStart(2, "0");
+    }
+
     /**
      * 金额输入框：显示按千分位（12,800），聚焦编辑时回到纯数字（12800）。
      * 只改显示——读值一律走 plainMoney，逗号不进接口也不进库。
@@ -4278,6 +4450,24 @@
               .map((line) => line.itemName + " " + (line.qty || 0) + " × " + moneyText(line.estUnitPrice || "0", pre.currency))
               .join("；"),
             "exp-pre-lines",
+          );
+        }
+        const advance = doc && (doc.advanceAmount || (pre ? pre.amount : ""));
+        if (advance) {
+          const delta = doc.advanceDiff || moneyDelta(advance, doc.amount);
+          appendMetaLine(
+            box,
+            "付款口径 员工预付 " + money(advance) + " − 报销 " + money(doc.amount)
+              + " = 差额 " + (delta ? money(delta) : "—") + " " + (doc.currency || ""),
+            "exp-advance",
+          );
+        }
+        if (doc && doc.status === "paid") {
+          const mode = { asset: "固定资产建卡", expense: "费用化", inventory: "低值入库" }[doc.dispositionMode] || "";
+          appendMetaLine(
+            box,
+            "收货后处理 " + (doc.dispositionDone ? (mode || "已办理") : "待建卡 / 费用化 / 低值入库"),
+            "exp-disposition",
           );
         }
         appendDocFiles(box, doc && doc.proofFiles, "证明材料", "exp-proof-files");
@@ -6275,6 +6465,36 @@
           } else {
             await api("/api/po/" + id + "/expense", { method: "POST", body: "{}" });
           }
+        }
+        // 员工垫付的去向：费用化 / 低值入库二选一，或建固资卡。
+        if (act === "exp-disposition") {
+          const pickup = document.querySelector("input[name='exp-disp-" + id + "']:checked");
+          const mode = pickup ? pickup.value : "expense";
+          if (mode === "inventory") {
+            await api("/api/exp/" + id + "/inventory", {
+              method: "POST",
+              body: JSON.stringify({
+                warehouseId: fieldValue("exp-inventory-warehouse", id),
+                location: fieldValue("exp-inventory-shelf", id),
+              }),
+            });
+          } else {
+            await api("/api/exp/" + id + "/expense", { method: "POST", body: "{}" });
+          }
+        }
+        if (act === "exp-asset") {
+          await api("/api/exp/" + id + "/asset-card", {
+            method: "POST",
+            body: JSON.stringify({
+              custodianId: fieldValue("exp-asset-custodian", id),
+              location: fieldValue("exp-asset-location", id),
+              assetNo: fieldValue("exp-asset-no", id).trim(),
+              name: fieldValue("exp-asset-name", id).trim(),
+              spec: fieldValue("exp-asset-spec", id).trim(),
+              deptId: fieldValue("exp-asset-dept", id).trim(),
+              purchaseDate: fieldValue("exp-asset-purchase-date", id),
+            }),
+          });
         }
         if (act === "inventory-issue") {
           const qtyText = fieldValue("inventory-qty", id);

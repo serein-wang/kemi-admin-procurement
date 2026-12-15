@@ -293,7 +293,10 @@ export interface InventoryIssue {
 export interface InventoryItem {
   id: string;
   docNo: string;
-  poId: string;
+  /** 公司采购来源采购单；员工垫付来源报销单时为 null。 */
+  poId: string | null;
+  /** 员工垫付来源报销单；公司采购时为 null。 */
+  expenseId: string | null;
   grnId: string | null;
   companyCode: CompanyCode;
   currency: CurrencyCode;
@@ -404,10 +407,13 @@ export interface AssetCard {
   spec: string;
   /** 保管部门。 */
   deptId: string;
-  /** 购入日期 YYYY-MM-DD，默认取收货日期。 */
+  /** 购入日期 YYYY-MM-DD，默认取收货日期（员工垫付取打款日）。 */
   purchaseDate: string;
-  poId: string;
-  grnId: string;
+  /** 公司采购来源采购单；员工垫付来源报销单时为 null。 */
+  poId: string | null;
+  /** 员工垫付来源报销单；公司采购时为 null。 */
+  expenseId: string | null;
+  grnId: string | null;
   custodianId: string;
   location: string;
   /** S4 建卡人，必须与保管人分离。 */
@@ -643,6 +649,19 @@ export interface ExpenseClaim {
   files: DocFile[];
   /** 证明材料：付款记录、订单截图、聊天记录等申请人提交的补充凭证。 */
   proofFiles: DocFile[];
+  /**
+   * 员工预付：事前批准的垫付金额。付款口径按「员工预付 − 报销」记，
+   * 差额为正表示员工垫得多、需退回；为负表示报销超预付、公司补付。
+   */
+  advanceAmount: string;
+  /** 打款时算出的差额（员工预付 − 报销），带负号表示公司补付。 */
+  advanceDiff: string;
+  /** 收货后处理与公司采购一致：unset 未判定；asset 需建卡；expense 费用化或低值入库二选一。 */
+  disposition: "unset" | "asset" | "expense";
+  dispositionMode: "asset" | "expense" | "inventory" | null;
+  dispositionDone: boolean;
+  /** 低值入库 stub 回执。无真实 erp-pro 调用。 */
+  erpInboundRefs: string[];
 }
 
 export interface AuditLog {

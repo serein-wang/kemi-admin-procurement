@@ -1572,6 +1572,7 @@ export class ProcurementService {
         id,
         docNo: id,
         poId: po.id,
+        expenseId: null,
         grnId: grn?.id ?? null,
         companyCode: po.companyCode,
         currency: po.currency,
@@ -1814,6 +1815,7 @@ export class ProcurementService {
       deptId,
       purchaseDate,
       poId: po.id,
+      expenseId: null,
       grnId: grn.id,
       custodianId: custodian.id,
       location,
@@ -3990,6 +3992,12 @@ export class ProcurementService {
       createdBy: actor.id,
       files: [],
       proofFiles,
+      advanceAmount: pre.amount,
+      advanceDiff: "",
+      disposition: "unset",
+      dispositionMode: null,
+      dispositionDone: false,
+      erpInboundRefs: [],
     };
     this.store.expenses.set(expense.id, expense);
     this.audit({
@@ -4419,13 +4427,329 @@ export class ProcurementService {
     expense.paidAt = this.now();
     expense.status = "paid";
     expense.updatedAt = expense.paidAt;
+    // 付款口径与公司采购不同：公司不付供应商，只按「员工预付 − 报销」和员工结清。
+    const advance = this.expenseAdvanceAmount(expense);
+    expense.advanceAmount = advance;
+    expense.advanceDiff = this.signedDelta(advance, expense.amount);
+    expense.disposition = this.decideExpenseDisposition(expense);
     this.audit({
       entity: "EXP",
       entityId: expense.id,
       fromStatus: "payment_approved",
       toStatus: "paid",
       actorId: actor.id,
-      comment: `出纳打款至员工账户 ${expense.employeeAccount}`,
+      comment: `出纳打款至员工账户 ${expense.employeeAccount}；付款口径 员工预付 ${advance} − 报销 ${expense.amount} = 差额 ${expense.advanceDiff}`
+        + (compareAmount(advance, expense.amount) > 0
+          ? "（员工退回差额）"
+          : compareAmount(advance, expense.amount) < 0 ? "（公司补付差额）" : "（无差额）"),
+      skipped: false,
+    });
+    return clone(expense);
+  }
+
+  /** 员工预付口径：优先用报销单记录的垫付金额，旧单回退到事前批准金额。 */
+  private expenseAdvanceAmount(expense: ExpenseClaim): string {
+    if (expense.advanceAmount) return expense.advanceAmount;
+    const pre = this.store.pres.get(expense.preApprovalId);
+    return pre?.amount ?? expense.amount;
+  }
+
+  /** 带符号的金额差（左 − 右），负数为公司补付。 */
+  private signedDelta(left: string, right: string): string {
+    const delta = parseAmount(left) - parseAmount(right);
+    const abs = delta < 0n ? -delta : delta;
+    return (delta < 0n ? "-" : "") + formatAmount(abs);
+  }
+
+  /** 报销收货后处理与采购单同一套判定：固资品类或达资本化档建卡，否则费用化/低值入库二选一。 */
+  private decideExpenseDisposition(expense: ExpenseClaim): "asset" | "expense" {
+    const pre = this.store.pres.get(expense.preApprovalId);
+    const lines = expense.lines.length ? expense.lines : pre?.lines ?? [];
+    if (lines.some((line) => line.category === "fixed_asset")) return "asset";
+    const capex = this.readThreshold(expense.currency, "capex");
+    if (compareAmount(expense.amount, capex) >= 0) return "asset";
+    return "expense";
+  }
+
+  /** 员工垫付的费用化：进当期费用，不入库存。与公司采购费用化同一口径。 */
+  postReimbursementExpense(actorId: string, expenseId: string): ExpenseClaim {
+    const actor = this.requireUser(actorId);
+    const expense = this.expense(expenseId);
+    this.requireWarehouseManager(actor);
+    if (expense.status !== "paid") this.fail("INVALID_STATE", "须出纳打款后才能费用化", 409);
+    if (expense.disposition !== "expense") this.fail("NEED_ASSET_CARD", "去向为固定资产，请建卡", 409);
+    if (expense.dispositionDone) this.fail("INVALID_STATE", "去向已办理", 409);
+    expense.dispositionMode = "expense";
+    expense.dispositionDone = true;
+    expense.updatedAt = this.now();
+    this.audit({
+      entity: "EXP",
+      entityId: expense.id,
+      fromStatus: expense.status,
+      toStatus: expense.status,
+      actorId: actor.id,
+      comment: `费用化：按报销金额 ${expense.amount} 直接进当期费用，不入库存、不做实物台账；付款口径 员工预付 ${this.expenseAdvanceAmount(expense)} − 报销 ${expense.amount}`,
+      skipped: false,
+    });
+    return clone(expense);
+  }
+
+  /** 报销行项：费用化分录用报销自己的行；旧单没有行时回退事前项次，再没有就按事由建一行。 */
+  private expenseInboundLines(expense: ExpenseClaim): PrLine[] {
+    if (expense.lines.length) {
+      return expense.lines.map((line) => ({
+        itemName: line.itemName || expense.purpose,
+        spec: line.spec,
+        purchaseUrl: line.purchaseUrl,
+        qty: line.qty > 0 ? line.qty : 1,
+        estUnitPrice: line.estUnitPrice,
+        estAmount: line.estAmount || expense.amount,
+        category: line.category,
+        images: line.itemImages ?? [],
+      }));
+    }
+    const pre = this.store.pres.get(expense.preApprovalId);
+    if (pre && pre.lines.length) return pre.lines;
+    return [{
+      itemName: expense.purpose,
+      spec: "",
+      purchaseUrl: "",
+      qty: 1,
+      estUnitPrice: expense.amount,
+      estAmount: expense.amount,
+      category: "consumable",
+      images: [],
+    }];
+  }
+
+  /** 员工垫付的低值入库：与公司采购低值入库同一套台账，领用/归还共用。 */
+  async postReimbursementInventory(
+    actorId: string,
+    expenseId: string,
+    input: { warehouseId?: string; location?: string } = {},
+  ): Promise<{ expense: ExpenseClaim; items: InventoryItem[] }> {
+    const actor = this.requireUser(actorId);
+    const expense = this.expense(expenseId);
+    this.requireWarehouseManager(actor);
+    if (expense.status !== "paid") this.fail("INVALID_STATE", "须出纳打款后才能入库", 409);
+    if (expense.disposition !== "expense") this.fail("NEED_ASSET_CARD", "去向为固定资产，请建卡", 409);
+    if (expense.dispositionDone) this.fail("INVALID_STATE", "去向已办理", 409);
+    const lines = this.expenseInboundLines(expense);
+    if (!lines.length) this.fail("INVALID_STATE", "报销单没有可入库的行项", 409);
+    const warehouse = this.pickWarehouse(input.warehouseId);
+    const location = (input.location ?? "").trim();
+    const ack = await this.erp.pushAdminInbound({
+      sourceDocNo: expense.docNo,
+      companyCode: expense.companyCode,
+      lines: lines.map((line) => ({
+        itemName: line.itemName,
+        qty: line.qty,
+        category: line.category,
+      })),
+      sessionKind: "admin_inbound",
+    });
+    expense.erpInboundRefs.push(ack.ref);
+    const now = this.now();
+    const items: InventoryItem[] = lines.map((line) => {
+      const id = this.store.nextId("INVT");
+      const item: InventoryItem = {
+        id,
+        docNo: id,
+        poId: null,
+        expenseId: expense.id,
+        grnId: null,
+        companyCode: expense.companyCode,
+        currency: expense.currency,
+        warehouseId: warehouse.id,
+        itemName: line.itemName,
+        spec: line.spec,
+        category: line.category,
+        qty: line.qty,
+        issuedQty: 0,
+        unitPrice: line.estUnitPrice,
+        amount: line.estAmount,
+        location,
+        keeperId: actor.id,
+        status: "in_stock",
+        issues: [],
+        note: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.store.inventory.set(item.id, item);
+      this.audit({
+        entity: "INVT",
+        entityId: item.id,
+        fromStatus: null,
+        toStatus: "in_stock",
+        actorId: actor.id,
+        comment: `低值入库（员工垫付 报销 ${expense.docNo}）：${line.itemName} × ${line.qty} → ${warehouse.name}${location ? " " + location : ""}`,
+        skipped: false,
+      });
+      return item;
+    });
+    expense.dispositionMode = "inventory";
+    expense.dispositionDone = true;
+    expense.updatedAt = now;
+    this.audit({
+      entity: "EXP",
+      entityId: expense.id,
+      fromStatus: expense.status,
+      toStatus: expense.status,
+      actorId: actor.id,
+      comment: `低值入库：按报销 ${expense.docNo} 生成 ${items.length} 条台账，付款口径 员工预付 ${this.expenseAdvanceAmount(expense)} − 报销 ${expense.amount}`,
+      skipped: false,
+    });
+    return { expense: clone(expense), items: items.map((item) => clone(item)) };
+  }
+
+  /** 员工垫付的固资建卡：与公司采购建卡字段一致，建卡金额取报销金额。 */
+  createReimbursementAssetCard(
+    actorId: string,
+    expenseId: string,
+    input: {
+      custodianId: string;
+      location: string;
+      name?: string;
+      spec?: string;
+      deptId?: string;
+      purchaseDate?: string;
+      assetNo?: string;
+    },
+  ): AssetCard {
+    const actor = this.requireUser(actorId);
+    const expense = this.expense(expenseId);
+    this.requireRole(actor, "admin");
+    if (expense.status !== "paid") this.fail("INVALID_STATE", "须出纳打款后才能建卡", 409);
+    if (expense.disposition !== "asset") this.fail("NOT_CAPEX", "去向为费用化，不建资产卡", 409);
+    if (expense.dispositionDone) this.fail("INVALID_STATE", "资产卡已建立", 409);
+    const custodian = this.requireCustodian(input.custodianId);
+    const location = this.requiredText(input.location, "存放位置");
+    if (custodian.id === actor.id) {
+      this.sod(actor, "EXP", expense.id, expense.status, "S4", "固资建卡人不得担任保管人（creator ≠ custodian）");
+    }
+    const pre = this.store.pres.get(expense.preApprovalId);
+    const line = expense.lines[0];
+    const preLine = pre?.lines[0];
+    const now = this.now();
+    const id = this.store.nextId("AST");
+    const name = this.requiredText((input.name ?? "").trim() || line?.itemName || preLine?.itemName || expense.purpose || "资产", "资产名称");
+    const spec = (input.spec ?? "").trim() || line?.spec || preLine?.spec || "";
+    const deptId = this.requiredText((input.deptId ?? "").trim() || expense.deptId || pre?.deptId || "", "保管部门");
+    const typedDate = (input.purchaseDate ?? "").trim();
+    const purchaseDate = typedDate
+      ? this.isoDate(typedDate, "购入日期")
+      : String(expense.paidAt ?? now).slice(0, 10);
+    const typedNo = (input.assetNo ?? "").trim();
+    const assetNo = typedNo || id;
+    const duplicated = [...this.store.assets.values()].some(
+      (row) => row.assetNo.toLowerCase() === assetNo.toLowerCase(),
+    );
+    if (duplicated) this.fail("ASSET_NO_DUPLICATE", `资产编号 ${assetNo} 已被占用`, 422);
+    const card: AssetCard = {
+      id,
+      docNo: id,
+      companyCode: expense.companyCode,
+      currency: expense.currency,
+      amount: expense.amount,
+      status: "active",
+      applicantId: expense.applicantId,
+      createdAt: now,
+      updatedAt: now,
+      createdBy: actor.id,
+      assetNo,
+      name,
+      spec,
+      deptId,
+      purchaseDate,
+      poId: null,
+      expenseId: expense.id,
+      grnId: null,
+      custodianId: custodian.id,
+      location,
+      creatorId: actor.id,
+      capitalizedAmount: expense.amount,
+    };
+    this.store.assets.set(card.id, card);
+    expense.dispositionMode = "asset";
+    expense.dispositionDone = true;
+    expense.updatedAt = now;
+    this.audit({
+      entity: "ASSET",
+      entityId: card.id,
+      fromStatus: null,
+      toStatus: "active",
+      actorId: actor.id,
+      comment: `固定资产建卡（员工垫付 报销 ${expense.docNo}）：${assetNo} ${name}（规格 ${spec || "未填"}，保管部门 ${deptId}，购入 ${purchaseDate}）。建卡人与保管人分离`,
+      skipped: false,
+    });
+    this.audit({
+      entity: "EXP",
+      entityId: expense.id,
+      fromStatus: expense.status,
+      toStatus: expense.status,
+      actorId: actor.id,
+      comment: `建固资卡 ${assetNo}：按报销金额 ${expense.amount} 入账，付款口径 员工预付 ${this.expenseAdvanceAmount(expense)} − 报销 ${expense.amount}`,
+      skipped: false,
+    });
+    return clone(card);
+  }
+
+  /** 撤销员工垫付的收货后处理：还没领用时退回未办理，已建资产卡停用留档。 */
+  undoReimbursementDisposition(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
+    const actor = this.requireUser(actorId);
+    const expense = this.expense(expenseId);
+    this.requireWarehouseManager(actor);
+    if (expense.status !== "paid") this.fail("INVALID_STATE", "只有已打款的报销才能撤销去向", 409);
+    if (!expense.dispositionDone) this.fail("INVALID_STATE", "还没有做去向，无需撤销", 409);
+    const reason = this.rejectReasonText(comment);
+    const inventory = [...this.store.inventory.values()].filter(
+      (row) => row.expenseId === expense.id && row.status !== "cancelled",
+    );
+    if (inventory.some((row) => row.issuedQty > 0)) {
+      this.fail("INVENTORY_ISSUED", "台账还有已领用未归还的物品，先全部归还再撤销", 409);
+    }
+    for (const row of inventory) {
+      const from = row.status;
+      row.status = "cancelled";
+      row.updatedAt = this.now();
+      this.audit({
+        entity: "INVT",
+        entityId: row.id,
+        fromStatus: from,
+        toStatus: "cancelled",
+        actorId: actor.id,
+        comment: this.note("撤销低值入库，台账作废", reason),
+        skipped: false,
+      });
+    }
+    const card = [...this.store.assets.values()].find(
+      (row) => row.expenseId === expense.id && row.status !== "retired",
+    );
+    if (card) {
+      const from = card.status;
+      card.status = "retired";
+      card.updatedAt = this.now();
+      this.audit({
+        entity: "ASSET",
+        entityId: card.id,
+        fromStatus: from,
+        toStatus: "retired",
+        actorId: actor.id,
+        comment: this.note("撤销建卡，资产卡停用留档", reason),
+        skipped: false,
+      });
+    }
+    expense.dispositionMode = null;
+    expense.dispositionDone = false;
+    expense.updatedAt = this.now();
+    this.audit({
+      entity: "EXP",
+      entityId: expense.id,
+      fromStatus: expense.status,
+      toStatus: expense.status,
+      actorId: actor.id,
+      comment: this.note("撤销去向，退回未办理", reason),
       skipped: false,
     });
     return clone(expense);
@@ -4669,6 +4993,8 @@ export class ProcurementService {
         items.push(this.todoItem("EXP", expense, expense.purpose, "ceo", "总经理加签", { action: "exp-ceo", actionLabel: "加签", rejectAction: "exp-ceo-reject" }));
       } else if (roles.has("cashier") && expense.status === "payment_approved") {
         items.push(this.todoItem("EXP", expense, expense.purpose, "cashier", "打款给员工"));
+      } else if (roles.has("admin") && expense.status === "paid" && !expense.dispositionDone) {
+        items.push(this.todoItem("EXP", expense, expense.purpose, "admin", "建卡 / 费用化 / 低值入库"));
       }
     }
 

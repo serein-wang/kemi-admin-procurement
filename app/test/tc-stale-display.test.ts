@@ -185,7 +185,9 @@ test("走查主列表只留当前状态，过期驳回、关卡和整表审计�
     assert.equal(view.isEndedDoc("PO", "paid"), false);
     assert.equal(view.isEndedDoc("PRE", "consumed_by_expense"), true);
     assert.equal(view.isEndedDoc("PRE", "approved"), false);
-    assert.equal(view.isEndedDoc("EXP", "paid"), true);
+    // 打款后还要办建卡 / 费用化 / 低值入库，办完（paid_done）才归档。
+    assert.equal(view.isEndedDoc("EXP", "paid"), false);
+    assert.equal(view.isEndedDoc("EXP", "paid_done"), true);
     assert.equal(view.isEndedDoc("EXP", "rejected"), false);
     assert.equal(view.isEndedDoc("PREPAY", "cancelled"), true);
     assert.equal(view.isEndedDoc("PREPAY", "chasing"), false);
