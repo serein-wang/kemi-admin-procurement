@@ -947,6 +947,24 @@ export async function registerRoutes(
     );
   });
 
+  app.post("/api/pre/:id/finance-cosign", async (request) => {
+    const session = requireSession(request);
+    return handle.service.cosignPreApproval(
+      session.userId,
+      (request.params as { id: string }).id,
+      text(body(request).comment),
+    );
+  });
+
+  app.post("/api/pre/:id/cosign-reject", async (request) => {
+    const session = requireSession(request);
+    return handle.service.rejectPreCosign(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
   app.post("/api/pre/:id/cancel", async (request) => {
     const session = requireSession(request);
     return handle.service.cancelPreApproval(session.userId, (request.params as { id: string }).id);
@@ -1020,24 +1038,6 @@ export async function registerRoutes(
   app.post("/api/exp/:id/ticket-reject", async (request) => {
     const session = requireSession(request);
     return handle.service.rejectExpenseTicket(
-      session.userId,
-      (request.params as { id: string }).id,
-      rejectReason(request),
-    );
-  });
-
-  app.post("/api/exp/:id/finance-cosign", async (request) => {
-    const session = requireSession(request);
-    return handle.service.cosignExpense(
-      session.userId,
-      (request.params as { id: string }).id,
-      text(body(request).comment),
-    );
-  });
-
-  app.post("/api/exp/:id/cosign-reject", async (request) => {
-    const session = requireSession(request);
-    return handle.service.rejectExpenseCosign(
       session.userId,
       (request.params as { id: string }).id,
       rejectReason(request),

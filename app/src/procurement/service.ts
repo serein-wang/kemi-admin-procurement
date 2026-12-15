@@ -3766,6 +3766,8 @@ export class ProcurementService {
       deptId,
       purpose,
       deptApproverId: null,
+      financeGate: "pending",
+      financeCosignerId: null,
       consumedByExpenseId: null,
       rejectReason: null,
       lines,
@@ -3838,7 +3840,11 @@ export class ProcurementService {
     if (actor.id !== pre.applicantId) this.fail("FORBIDDEN_ROLE", "只有事前申请人可以提交", 403);
     const from = pre.status;
     this.assertDraftOrRejected(from, "事前申请");
-    if (from === "rejected") pre.deptApproverId = null;
+    if (from === "rejected") {
+      pre.deptApproverId = null;
+      pre.financeGate = "pending";
+      pre.financeCosignerId = null;
+    }
     pre.rejectReason = null;
     pre.status = "submitted";
     pre.updatedAt = this.now();
@@ -3862,16 +3868,70 @@ export class ProcurementService {
     if (actor.id === pre.applicantId) {
       this.sod(actor, "PRE", pre.id, pre.status, "S3", "事前申请人不得担任部门审批人");
     }
+    const needFinance = this.reimburseOver(pre.amount, pre.currency);
     pre.deptApproverId = actor.id;
-    pre.status = "approved";
+    pre.status = needFinance ? "dept_approved" : "approved";
+    pre.financeGate = needFinance ? "required" : "skipped";
     pre.updatedAt = this.now();
     this.audit({
       entity: "PRE",
       entityId: pre.id,
       fromStatus: "submitted",
+      toStatus: pre.status,
+      actorId: actor.id,
+      comment: needFinance
+        ? this.note("事前审批通过，达报销限额，转财务加签", comment)
+        : this.note("事前审批通过，未达报销限额，跳过财务加签", comment),
+      skipped: !needFinance,
+      ...(needFinance ? {} : { skippedReason: "below_threshold" as const }),
+    });
+    return clone(pre);
+  }
+
+  /** 部门批后、金额达报销限额：财务加签通过才成为已批准，可提报销。 */
+  cosignPreApproval(actorId: string, preId: string, comment?: string): PreApproval {
+    const actor = this.requireUser(actorId);
+    const pre = this.preApproval(preId);
+    this.assertStatus(pre.status, "dept_approved", "事前申请");
+    if (pre.financeGate !== "required") this.fail("INVALID_STATE", "当前事前申请不需要财务加签", 409);
+    this.requireRole(actor, "finance");
+    pre.financeCosignerId = actor.id;
+    pre.financeGate = "approved";
+    pre.status = "approved";
+    pre.updatedAt = this.now();
+    this.audit({
+      entity: "PRE",
+      entityId: pre.id,
+      fromStatus: "dept_approved",
       toStatus: "approved",
       actorId: actor.id,
-      comment: this.note("事前审批通过", comment),
+      comment: this.note("事前超额，财务加签通过", comment),
+      skipped: false,
+    });
+    return clone(pre);
+  }
+
+  /** 财务退回加签：回到申请人改单，部门与财务签字都清空。 */
+  rejectPreCosign(actorId: string, preId: string, comment?: string): PreApproval {
+    const actor = this.requireUser(actorId);
+    const pre = this.preApproval(preId);
+    this.assertStatus(pre.status, "dept_approved", "事前申请");
+    if (pre.financeGate !== "required") this.fail("INVALID_STATE", "当前事前申请不需要财务加签", 409);
+    this.requireRole(actor, "finance");
+    const reason = this.rejectReasonText(comment);
+    pre.rejectReason = reason;
+    pre.deptApproverId = null;
+    pre.financeCosignerId = null;
+    pre.financeGate = "pending";
+    pre.status = "rejected";
+    pre.updatedAt = this.now();
+    this.audit({
+      entity: "PRE",
+      entityId: pre.id,
+      fromStatus: "dept_approved",
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note("财务退回加签", reason),
       skipped: false,
     });
     return clone(pre);
@@ -3906,7 +3966,13 @@ export class ProcurementService {
     const actor = this.requireUser(actorId);
     const pre = this.preApproval(preId);
     if (actor.id !== pre.applicantId) this.fail("FORBIDDEN_ROLE", "只有事前申请人可以取消", 403);
-    if (pre.status !== "draft" && pre.status !== "submitted" && pre.status !== "approved" && pre.status !== "rejected") {
+    if (
+      pre.status !== "draft"
+      && pre.status !== "submitted"
+      && pre.status !== "dept_approved"
+      && pre.status !== "approved"
+      && pre.status !== "rejected"
+    ) {
       this.fail("INVALID_STATE", "当前事前申请不能取消", 409);
     }
     if (pre.consumedByExpenseId) this.fail("PRE_ALREADY_CONSUMED", "事前申请已被报销占用", 409);
@@ -3979,11 +4045,9 @@ export class ProcurementService {
       employeeAccount,
       deptApproverId: null,
       ticketCheckerId: null,
-      financeCosignerId: null,
       ceoGate: "pending",
       ceoApproverId: null,
       payerId: null,
-      financeGate: "pending",
       paidAt: null,
       bankRef: null,
       rejectReason: null,
@@ -4058,8 +4122,6 @@ export class ProcurementService {
     expense.proofFiles = proofFiles;
     expense.deptApproverId = null;
     expense.ticketCheckerId = null;
-    expense.financeCosignerId = null;
-    expense.financeGate = "pending";
     expense.ceoApproverId = null;
     expense.ceoGate = "pending";
     expense.updatedAt = this.now();
@@ -4196,9 +4258,10 @@ export class ProcurementService {
     const expense = this.expense(expenseId);
     this.assertStatus(expense.status, "dept_approved", "报销");
     this.requireRole(actor, "finance");
-    const over = this.reimburseOver(expense.amount, expense.currency);
+    const ceoRequired = this.reimburseCeoRequired(expense.amount, expense.currency);
     expense.ticketCheckerId = actor.id;
     expense.status = "ticket_checked";
+    expense.ceoGate = ceoRequired ? "required" : "skipped";
     expense.updatedAt = this.now();
     this.audit({
       entity: "EXP",
@@ -4209,9 +4272,7 @@ export class ProcurementService {
       comment: "财务审票通过。审票人记为记账人",
       skipped: false,
     });
-    if (!over) {
-      expense.financeGate = "skipped";
-      expense.ceoGate = "skipped";
+    if (!ceoRequired) {
       expense.status = "payment_approved";
       this.audit({
         entity: "EXP",
@@ -4219,13 +4280,10 @@ export class ProcurementService {
         fromStatus: "ticket_checked",
         toStatus: "payment_approved",
         actorId: actor.id,
-        comment: "未超报销限额，跳过加签",
+        comment: "未达报销总经理档，跳过总经理，待出纳付款",
         skipped: true,
         skippedReason: "below_threshold",
       });
-    } else {
-      expense.financeGate = "required";
-      expense.ceoGate = "pending";
     }
     return clone(expense);
   }
@@ -4239,10 +4297,8 @@ export class ProcurementService {
     const reason = this.rejectReasonText(comment);
     expense.rejectReason = reason;
     expense.ticketCheckerId = null;
-    expense.financeCosignerId = null;
     expense.ceoApproverId = null;
     expense.ceoGate = "pending";
-    expense.financeGate = "pending";
     expense.status = "rejected";
     expense.updatedAt = this.now();
     const pre = this.store.pres.get(expense.preApprovalId);
@@ -4261,81 +4317,11 @@ export class ProcurementService {
     return clone(expense);
   }
 
-  cosignExpense(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
-    const actor = this.requireUser(actorId);
-    const expense = this.expense(expenseId);
-    this.assertStatus(expense.status, "ticket_checked", "报销");
-    if (expense.financeGate !== "required") this.fail("INVALID_STATE", "当前报销不需要财务加签", 409);
-    this.requireRole(actor, "finance");
-    // 阈值缺失时不改状态，避免在报销总经理档未定前推进付款。
-    const ceoRequired = this.reimburseCeoRequired(expense.amount, expense.currency);
-    expense.financeCosignerId = actor.id;
-    expense.financeGate = "approved";
-    expense.ceoGate = ceoRequired ? "required" : "skipped";
-    expense.status = "finance_cosigned";
-    expense.updatedAt = this.now();
-    this.audit({
-      entity: "EXP",
-      entityId: expense.id,
-      fromStatus: "ticket_checked",
-      toStatus: "finance_cosigned",
-      actorId: actor.id,
-      comment: this.note("报销超额，财务加签", comment),
-      skipped: false,
-    });
-    if (ceoRequired) {
-      return clone(expense);
-    }
-    expense.status = "payment_approved";
-    this.audit({
-      entity: "EXP",
-      entityId: expense.id,
-      fromStatus: "finance_cosigned",
-      toStatus: "payment_approved",
-      actorId: actor.id,
-      comment: "未达报销总经理档，跳过总经理，待出纳付款",
-      skipped: true,
-      skippedReason: "below_threshold",
-    });
-    return clone(expense);
-  }
-
-  /** ②-7 财务退回加签：票面或金额有问题，退回申请人改单，事前申请恢复可用。 */
-  rejectExpenseCosign(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
-    const actor = this.requireUser(actorId);
-    const expense = this.expense(expenseId);
-    this.assertStatus(expense.status, "ticket_checked", "报销");
-    if (expense.financeGate !== "required") this.fail("INVALID_STATE", "当前报销不需要财务加签", 409);
-    this.requireRole(actor, "finance");
-    const reason = this.rejectReasonText(comment);
-    expense.rejectReason = reason;
-    expense.financeCosignerId = null;
-    expense.ceoApproverId = null;
-    expense.financeGate = "pending";
-    expense.ceoGate = "pending";
-    expense.status = "rejected";
-    expense.updatedAt = this.now();
-    const pre = this.store.pres.get(expense.preApprovalId);
-    if (pre && pre.consumedByExpenseId === expense.id) {
-      this.releasePre(pre, actor, "报销被加签退回，事前申请恢复为已批准");
-    }
-    this.audit({
-      entity: "EXP",
-      entityId: expense.id,
-      fromStatus: "ticket_checked",
-      toStatus: "rejected",
-      actorId: actor.id,
-      comment: this.note("财务退回加签", reason),
-      skipped: false,
-    });
-    return clone(expense);
-  }
-
-  /** ②-7 财务加签后达总经理档，由总经理批准。 */
+  /** 审票后达总经理档，由总经理批准。 */
   approveExpenseCeo(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
-    this.assertStatus(expense.status, "finance_cosigned", "报销");
+    this.assertStatus(expense.status, "ticket_checked", "报销");
     if (expense.ceoGate !== "required") this.fail("INVALID_STATE", "当前报销不需要总经理审批", 409);
     this.requireRole(actor, "ceo");
     expense.ceoApproverId = actor.id;
@@ -4345,7 +4331,7 @@ export class ProcurementService {
     this.audit({
       entity: "EXP",
       entityId: expense.id,
-      fromStatus: "finance_cosigned",
+      fromStatus: "ticket_checked",
       toStatus: "payment_approved",
       actorId: actor.id,
       comment: this.note("总经理批准报销", comment),
@@ -4354,11 +4340,11 @@ export class ProcurementService {
     return clone(expense);
   }
 
-  /** ②-7 总经理驳回报销，退回申请人，事前申请恢复可再用。 */
+  /** 总经理驳回报销，退回申请人，事前申请恢复可再用。 */
   rejectExpenseCeo(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
-    this.assertStatus(expense.status, "finance_cosigned", "报销");
+    this.assertStatus(expense.status, "ticket_checked", "报销");
     if (expense.ceoGate !== "required") this.fail("INVALID_STATE", "当前报销不需要总经理审批", 409);
     this.requireRole(actor, "ceo");
     const reason = this.rejectReasonText(comment);
@@ -4373,7 +4359,7 @@ export class ProcurementService {
     this.audit({
       entity: "EXP",
       entityId: expense.id,
-      fromStatus: "finance_cosigned",
+      fromStatus: "ticket_checked",
       toStatus: "rejected",
       actorId: actor.id,
       comment: this.note("总经理驳回", reason),
@@ -4975,6 +4961,8 @@ export class ProcurementService {
         items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", pre.status === "rejected" ? "被驳回，改完重新提交" : "事前申请草稿待提交"));
       } else if (roles.has("dept") && pre.status === "submitted" && !isApplicant(pre)) {
         items.push(this.todoItem("PRE", pre, pre.purpose, "dept", "部门审批", { action: "pre-dept", actionLabel: "通过", rejectAction: "pre-dept-reject" }));
+      } else if (roles.has("finance") && pre.status === "dept_approved" && pre.financeGate === "required") {
+        items.push(this.todoItem("PRE", pre, pre.purpose, "finance", "财务加签", { action: "pre-cosign", actionLabel: "加签", rejectAction: "pre-cosign-reject" }));
       } else if (isApplicant(pre) && pre.status === "approved" && !pre.consumedByExpenseId && !this.liveExpenseOfPre(pre.id)) {
         items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", "提报销（事前已批准）"));
       }
@@ -4987,9 +4975,7 @@ export class ProcurementService {
         items.push(this.todoItem("EXP", expense, expense.purpose, "dept", "部门审批", { action: "exp-dept", actionLabel: "通过", rejectAction: "exp-dept-reject" }));
       } else if (roles.has("finance") && expense.status === "dept_approved") {
         items.push(this.todoItem("EXP", expense, expense.purpose, "finance", "财务审票", { action: "exp-ticket", actionLabel: "审票", rejectAction: "exp-ticket-reject" }));
-      } else if (roles.has("finance") && expense.status === "ticket_checked" && expense.financeGate === "required") {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "finance", "超额加签", { action: "exp-cosign", actionLabel: "加签", rejectAction: "exp-cosign-reject" }));
-      } else if (roles.has("ceo") && expense.status === "finance_cosigned" && expense.ceoGate === "required") {
+      } else if (roles.has("ceo") && expense.status === "ticket_checked" && expense.ceoGate === "required") {
         items.push(this.todoItem("EXP", expense, expense.purpose, "ceo", "总经理加签", { action: "exp-ceo", actionLabel: "加签", rejectAction: "exp-ceo-reject" }));
       } else if (roles.has("cashier") && expense.status === "payment_approved") {
         items.push(this.todoItem("EXP", expense, expense.purpose, "cashier", "打款给员工"));

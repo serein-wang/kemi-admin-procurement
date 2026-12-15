@@ -902,7 +902,7 @@
         <button type="button" class="path-choice compact" data-create="reimburse">
           <span class="path-kicker">2</span>
           <span class="path-title">员工垫付</span>
-          <span class="path-desc">事前申请 → 垫付 → 报销（附发票）→ 部门 / 财务 / 总经理审批 → 出纳打款</span>
+          <span class="path-desc">事前申请 → 部门审批 → 财务加签（超限额）→ 垫付 → 报销（附发票）→ 部门审批 → 财务审票 → [总经理] → 出纳打款</span>
         </button>
       </div>
       <div class="row"><button type="button" id="create-cancel" class="ghost">取消</button></div>
@@ -974,7 +974,7 @@
       "prepay-refund-reject": (id) => "/api/prepay/" + id + "/refund/reject",
       "prepay-refund-exec-reject": (id) => "/api/prepay/" + id + "/refund/execute-reject",
       "prepay-reclaim-reject": (id) => "/api/prepay/" + id + "/reclaim/reject",
-      "exp-cosign-reject": (id) => "/api/exp/" + id + "/cosign-reject",
+      "pre-cosign-reject": (id) => "/api/pre/" + id + "/cosign-reject",
       "exp-pay-reject": (id) => "/api/exp/" + id + "/pay-reject",
       "exp-undo-disposition": (id) => "/api/exp/" + id + "/undo-disposition",
     };
@@ -3031,7 +3031,9 @@
       title.textContent = pre.docNo + " · 事前 " + moneyText(pre.amount, pre.currency) + " · " + pre.purpose;
       const meta = document.createElement("div");
       meta.className = "meta";
-      meta.textContent = "事前 · " + statusLabel(pre.status);
+      const preMeta = ["事前", statusLabel(pre.status)];
+      if (pre.status === "dept_approved") preMeta.push("部门已批，达报销限额，等财务加签后才可提报销");
+      meta.textContent = preMeta.join(" · ");
       const actions = document.createElement("div");
       actions.className = "row";
       if ((pre.status === "draft" || pre.status === "rejected") && me && me.id === pre.applicantId) {
@@ -3042,7 +3044,12 @@
         actions.append(button("事前通过", "pre-dept", pre.id));
         actions.append(button("驳回", "pre-dept-reject", pre.id, "danger"));
       }
-      if ((pre.status === "draft" || pre.status === "submitted" || pre.status === "approved" || pre.status === "rejected") && me && me.id === pre.applicantId && !pre.consumedByExpenseId) {
+      // 财务加签是部门批后的下一关：超报销限额的事前要财务加签通过才可提报销。
+      if (pre.status === "dept_approved" && hasRole("finance")) {
+        actions.append(button("财务加签", "pre-cosign", pre.id));
+        actions.append(button("加签退回", "pre-cosign-reject", pre.id, "danger"));
+      }
+      if ((pre.status === "draft" || pre.status === "submitted" || pre.status === "dept_approved" || pre.status === "approved" || pre.status === "rejected") && me && me.id === pre.applicantId && !pre.consumedByExpenseId) {
         actions.append(button("取消申请", "pre-cancel", pre.id, "danger"));
       }
       if (pre.status === "approved" && me && me.id === pre.applicantId) {
@@ -3161,11 +3168,8 @@
         actions.append(button("审票", "exp-ticket", expense.id));
         actions.append(button("审票退回", "exp-ticket-reject", expense.id, "danger"));
       }
-      if (expense.status === "ticket_checked" && expense.financeGate === "required" && hasRole("finance")) {
-        actions.append(button("超额加签", "exp-cosign", expense.id));
-        actions.append(button("加签退回", "exp-cosign-reject", expense.id, "danger"));
-      }
-      if (expense.status === "finance_cosigned" && expense.ceoGate === "required" && hasRole("ceo")) {
+      // 报销没有财务加签：加签在事前单上。审票后只有达总经理档才再上总经理。
+      if (expense.status === "ticket_checked" && expense.ceoGate === "required" && hasRole("ceo")) {
         actions.append(button("总经理加签", "exp-ceo", expense.id));
         actions.append(button("驳回", "exp-ceo-reject", expense.id, "danger"));
       }
@@ -6691,6 +6695,7 @@
         }
         if (act === "pre-submit") await api("/api/pre/" + id + "/submit", { method: "POST", body: "{}" });
         if (act === "pre-dept") await api("/api/pre/" + id + "/dept-approve", { method: "POST", body: "{}" });
+        if (act === "pre-cosign") await api("/api/pre/" + id + "/finance-cosign", { method: "POST", body: "{}" });
         if (act === "pre-cancel") await api("/api/pre/" + id + "/cancel", { method: "POST", body: "{}" });
         if (act === "exp-create-toggle") {
           const host = document.querySelector("[data-exp-create-host='" + id + "']");
@@ -6766,7 +6771,6 @@
         if (act === "exp-cancel") await api("/api/exp/" + id + "/cancel", { method: "POST", body: "{}" });
         if (act === "exp-dept") await api("/api/exp/" + id + "/dept-approve", { method: "POST", body: "{}" });
         if (act === "exp-ticket") await api("/api/exp/" + id + "/ticket-check", { method: "POST", body: "{}" });
-        if (act === "exp-cosign") await api("/api/exp/" + id + "/finance-cosign", { method: "POST", body: "{}" });
         if (act === "exp-ceo") await api("/api/exp/" + id + "/ceo-approve", { method: "POST", body: "{}" });
         if (act === "exp-pay") {
           await api("/api/exp/" + id + "/pay", {

@@ -205,7 +205,7 @@ test("报销②-8 与事前②-4：出纳打款和提报销都在待办里", asy
     await call(app, people.dept, "POST", `/api/exp/${exp.body.id}/dept-approve`);
     await call(app, people.finance, "POST", `/api/exp/${exp.body.id}/ticket-check`);
     const afterTicket = await call(app, people.finance, "GET", `/api/exp/${exp.body.id}`);
-    if (afterTicket.body.status === "ticket_checked" && afterTicket.body.financeGate === "required") {
+    if (afterTicket.body.status === "ticket_checked" && afterTicket.body.ceoGate === "required") {
       await call(app, people.finance, "POST", `/api/exp/${exp.body.id}/finance-cosign`);
       const afterCosign = await call(app, people.finance, "GET", `/api/exp/${exp.body.id}`);
       if (afterCosign.body.ceoGate === "required") {

@@ -428,7 +428,7 @@ test("财务审票可以带理由退回给申请人，改完再提交", async ()
     assert.equal(returned.status, 200, JSON.stringify(returned.body));
     assert.equal(returned.body.status, "rejected");
     assert.equal(returned.body.rejectReason, "发票不合规");
-    assert.equal(returned.body.financeGate, "pending");
+    assert.equal(returned.body.ceoGate, "pending");
     assert.equal(handle.store.pres.get(pre.id)?.status, "approved");
     assert.equal(handle.store.pres.get(pre.id)?.consumedByExpenseId, null);
     const mine = (await todos(app, people.applicant)).find((row) => row.id === id);

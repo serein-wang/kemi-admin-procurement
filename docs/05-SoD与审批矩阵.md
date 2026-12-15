@@ -29,8 +29,8 @@
 | `THR_HKD_PREPAY_FIN` / `_CEO` | 预付港币 |
 | `PREPAY_RATIO_MAX` | 预付占 PO 比例上限 |
 | `THR_CNY_PAY` / `THR_HKD_PAY` | 付款审批总经理档（①-12） |
-| `THR_CNY_REIM` / `THR_HKD_REIM` | 报销超额加签（D5） |
-| `THR_CNY_REIM_CEO` / `THR_HKD_REIM_CEO` | 报销加签后总经理档（②-7） |
+| `THR_CNY_REIM` / `THR_HKD_REIM` | 事前超额财务加签（②-2a，部门批后判） |
+| `THR_CNY_REIM_CEO` / `THR_HKD_REIM_CEO` | 报销总经理档（②-7；审票后判） |
 | `PREPAY_OVERDUE_DAYS` | ①-E1 超期天数 |
 
 低额：< `THR_*_FIN`；中额：`THR_*_FIN` ≤ x &lt; `THR_*_CEO`；高额：≥ `THR_*_CEO`。
@@ -64,10 +64,12 @@
 
 | 场景 | 部门 | 财务 | 总经理 | 摘要 |
 |------|------|------|--------|------|
-| 低额 | 必审 | 审票即可 | — | ②-5 → ②-6 → 跳过 ②-7 |
-| 超额 | 必审 | ②-7 加签 | 达到 `THR_*_REIM_CEO` 时必审 | ②-5 → ②-6 → ②-7 → [②-7 总经理] → ②-8 |
+| 事前低额 | 必审（②-2） | 跳过加签 | — | ②-2 → ②-3 |
+| 事前超 `THR_*_REIM` | 必审（②-2） | ②-2a 加签 | — | ②-2 → ②-2a → ②-3 |
+| 报销未达总经理档 | 必审（②-5） | 审票（②-6） | 跳过 | ②-5 → ②-6 → ②-8 |
+| 报销达 `THR_*_REIM_CEO` | 必审（②-5） | 审票（②-6） | 必审（②-7） | ②-5 → ②-6 → ②-7 → ②-8 |
 
-②-7 财务加签后未达总经理档，审计记 `skipped=below_threshold`；达档则停在 `finance_cosigned`，总经理批准后才到 `payment_approved`。
+财务加签只在事前一侧（②-2a），部门批完就是财务那一关；报销一侧只有审票（②-6）一次财务动作，不再有第二次加签。未达总经理档时审计记 `skipped=below_threshold` 并直接到 `payment_approved`；达档则停在 `ticket_checked`，总经理批准后才到 `payment_approved`。
 
 ## 3. 配置表示意（非最终 schema）
 
@@ -88,8 +90,8 @@ approval_threshold
 | `GATE_PR_CEO` | ①-4 请购总经理 | 高额要 | 一律要 | 一律跳过 |
 | `GATE_RFQ` | ①-5 三家比价 | 达到 `THR_*_RFQ` 要 | 一律要 | 一律跳过，填原因码后下单 |
 | `GATE_PAY_CEO` | ①-12 付款总经理 | 达到 `THR_*_PAY` 要 | 一律要 | 一律跳过 |
-| `GATE_REIM_COSIGN` | ②-7 报销超额加签 | 达到 `THR_*_REIM` 要 | 一律要 | 一律跳过，审票后直达待付款 |
-| `GATE_REIM_CEO` | ②-7 报销总经理 | 加签后达到 `THR_*_REIM_CEO` 要 | 一律要 | 一律跳过 |
+| `GATE_REIM_COSIGN` | ②-2a 事前超额财务加签 | 达到 `THR_*_REIM` 要 | 一律要 | 一律跳过，部门批完即已批准 |
+| `GATE_REIM_CEO` | ②-7 报销总经理 | 审票后达到 `THR_*_REIM_CEO` 要 | 一律要 | 一律跳过 |
 
 规则：
 

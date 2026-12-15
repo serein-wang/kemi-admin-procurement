@@ -321,7 +321,6 @@ test("事前与报销：草稿可改，驳回后改完再提交，审批人看�
     assert.equal(expDraft.status, 200, JSON.stringify(expDraft.body));
     assert.equal(expDraft.body.amount, "70.00");
     assert.equal(expDraft.body.employeeAccount, "62229999");
-    assert.equal(expDraft.body.financeGate, "pending");
     assert.equal((await call(app, people.applicant, "POST", `/api/exp/${expId}/submit`)).status, 200);
     const expRejected = await call(app, people.dept, "POST", `/api/exp/${expId}/dept-reject`, { reason: "票号有误" });
     assert.equal(expRejected.body.rejectReason, "票号有误");
@@ -336,7 +335,6 @@ test("事前与报销：草稿可改，驳回后改完再提交，审批人看�
     assert.equal(expFixed.body.rejectReason, "票号有误");
     assert.equal(expFixed.body.amount, "2500.00");
     assert.deepEqual(expFixed.body.invoiceNos, ["EXP-EDIT-2"]);
-    assert.equal(expFixed.body.financeGate, "pending");
     const expAgain = await call(app, people.applicant, "POST", `/api/exp/${expId}/submit`);
     assert.equal(expAgain.body.rejectReason, null);
     assert.equal(expAgain.body.purpose, "换票后的报销");
@@ -346,7 +344,7 @@ test("事前与报销：草稿可改，驳回后改完再提交，审批人看�
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${expId}/dept-approve`)).status, 200);
     const ticket = await call(app, people.finance, "POST", `/api/exp/${expId}/ticket-check`);
     assert.equal(ticket.status, 200, JSON.stringify(ticket.body));
-    assert.equal(ticket.body.financeGate, "required");
+    assert.equal(ticket.body.ceoGate, "skipped");
     assert.equal(ticket.body.amount, "2500.00");
 
     const granted = await call(app, people.admin, "POST", `/api/users/${people.applicant.user.id}/roles`, {

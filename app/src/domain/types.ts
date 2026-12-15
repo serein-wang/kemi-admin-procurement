@@ -63,6 +63,8 @@ export type ReclaimStatus = "requested" | "reclaimed" | "disputed" | "rejected";
 export type PreStatus =
   | "draft"
   | "submitted"
+  /** 部门已批；金额超报销限额时等财务加签，加签后才 approved。 */
+  | "dept_approved"
   | "approved"
   | "consumed_by_expense"
   | "rejected"
@@ -73,7 +75,6 @@ export type ExpenseStatus =
   | "submitted"
   | "dept_approved"
   | "ticket_checked"
-  | "finance_cosigned"
   | "payment_approved"
   | "paid"
   | "rejected"
@@ -583,6 +584,9 @@ export interface PreApproval {
   deptId: string;
   purpose: string;
   deptApproverId: string | null;
+  /** 部门批后是否需财务加签：金额达报销限额 required，否则 skipped 直接 approved。 */
+  financeGate: Gate;
+  financeCosignerId: string | null;
   consumedByExpenseId: string | null;
   /** 最近一次驳回理由。重新提交或取消后清空；已取消及其他终态不再展示。 */
   rejectReason: string | null;
@@ -632,12 +636,10 @@ export interface ExpenseClaim {
   employeeAccount: string;
   deptApproverId: string | null;
   ticketCheckerId: string | null;
-  financeCosignerId: string | null;
-  /** ②-7 财务加签后是否再上总经理。 */
+  /** 审票后是否再上总经理（报销金额达总经理档）。财务加签在事前单上，不在这里。 */
   ceoGate: Gate;
   ceoApproverId: string | null;
   payerId: string | null;
-  financeGate: Gate;
   paidAt: string | null;
   bankRef: string | null;
   /** 最近一次驳回理由。重新提交或取消后清空；已取消及其他终态不再展示。 */

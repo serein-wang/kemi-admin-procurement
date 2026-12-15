@@ -147,6 +147,7 @@
 | 2026-12-14 | 提报销卡住的问题修掉：表单校验失败只提示、不再整页刷新，发票号码、金额、已传的发票与凭据都留在原地；发票附件从小字提示改成明确的「＋ 上传发票附件」按钮并显示「还没有发票附件」，拖入 / 粘贴照旧 |
 | 2026-12-14 | ①-5 询价比价每家都能挂报价佐证：报价单 PDF、报价邮件或聊天截图，一格一家，最多 3 个、单个 5MB；`VendorQuote.files`（`DocFile`，`kind="quote"`）随比价入档，比价结果按「供应商 + 报价单附件」列出可点开，附件个数写进审计；移除某家时没提交的附件一并清掉 |
 | 2026-12-15 | 路径②补齐收货后处理：报销打款后与公司采购一样做固资建卡 / 费用化 / 低值入库。`ExpenseClaim` 增加 `advanceAmount`（员工预付，取事前批准金额）、`advanceDiff`（员工预付 − 报销，负数表示公司补付）、`disposition` / `dispositionMode` / `dispositionDone` / `erpInboundRefs`；打款时按报销行品类与 `THR_*_CAPEX` 判定去向，写进待办「建卡 / 费用化 / 低值入库」。新增 `POST /api/exp/:id/asset-card`、`/expense`、`/inventory`、`/undo-disposition`；`AssetCard` 与 `InventoryItem` 增加 `expenseId`，来源报销单时 `poId` / `grnId` 为空，建卡金额取报销金额、购入日期默认取打款日；S4、仓库管理员权限、领用后不能撤销、撤销必须写理由都与路径①一致 |
+| 2026-12-15 | 财务加签挪到事前单上：`PRE` 状态机加 `dept_approved`，部门批后金额达 `THR_*_REIM`（或 `GATE_REIM_COSIGN=always`）才要财务加签，加签通过才 `approved`、才能提报销；`PRE` 增加 `financeGate` / `financeCosignerId`。新增 `POST /api/pre/:id/finance-cosign` 与 `/api/pre/:id/cosign-reject`（理由必填，退回后部门与财务签字清空）。报销侧去掉第二次财务加签：`EXP` 删除 `financeGate` / `financeCosignerId` 与 `finance_cosigned` 状态，审票后直接按 `THR_*_REIM_CEO` 判总经理档，`/api/exp/:id/finance-cosign` 与 `/cosign-reject` 下线 |
 | 2026-12-15 | 报销单据固定显示付款口径「员工预付 − 报销 = 差额」：差额为正提示员工退回、为负提示公司补付，写进打款审计；已打款但去向未办完的报销留在进行中，办完才归档 |
 | 2026-12-12 | 提报销这一步要上传发票与其它凭据：每张发票必须传发票附件（不传不让建草稿，页面当场提示），其它凭据（付款记录 / 订单截图 / 聊天记录）同一张卡里一并上传，待办卡片直接写明这一步要传什么 |
 | 2026-12-12 | 提报销与编辑报销只留两栏：发票（号码 / 金额 / 附件）和证明材料；品名、规格、数量等取自已批准的事前申请，只作只读摘要，不再让人重填；一行就是一张发票，数量固定 1、金额写发票总额，报销金额按发票金额合计；详情里额外列出「事前项次」 |

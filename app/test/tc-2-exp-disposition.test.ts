@@ -29,7 +29,12 @@ async function approvedPre(
   assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
   const approved = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
-  return approved.body as { id: string; amount: string };
+  // 达报销限额的事前要财务加签才算批准。
+  const done = approved.body.status === "dept_approved"
+    ? await call(app, people.finance, "POST", `/api/pre/${created.body.id}/finance-cosign`)
+    : approved;
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  return done.body as { id: string; amount: string };
 }
 
 /** 员工垫付从提报销一路走到出纳打款。 */

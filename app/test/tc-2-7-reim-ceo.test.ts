@@ -1,21 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FastifyInstance } from "fastify";
-import type { ExpenseClaim } from "../src/domain/types.js";
-import {
-  FIXTURE_THRESHOLDS,
-  auditsOf,
-  boot,
-  call,
-  loginActors,
-} from "./helpers.js";
+import type { ExpenseClaim, PreApproval } from "../src/domain/types.js";
+import { FIXTURE_THRESHOLDS, auditsOf, boot, call, loginActors } from "./helpers.js";
 
 type People = Awaited<ReturnType<typeof loginActors>>;
 
-async function approvedPre(app: FastifyInstance, people: People, amount: string) {
+/** 事前：建单 → 提交 → 部门通过；超报销限额时再走财务加签。 */
+async function approvedPre(app: FastifyInstance, people: People, amount: string, currency = "CNY") {
   const created = await call(app, people.applicant, "POST", "/api/pre", {
-    companyCode: "SZ",
-    currency: "CNY",
+    companyCode: currency === "HKD" ? "HK" : "SZ",
+    currency,
     deptId: "D-ADMIN",
     purpose: "报销总经理档夹具",
     amount,
@@ -24,10 +19,16 @@ async function approvedPre(app: FastifyInstance, people: People, amount: string)
   assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
   const approved = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
-  return approved.body as { id: string };
+  if (approved.body.status === "dept_approved") {
+    const cosigned = await call(app, people.finance, "POST", `/api/pre/${created.body.id}/finance-cosign`);
+    assert.equal(cosigned.status, 200, JSON.stringify(cosigned.body));
+    return cosigned.body as PreApproval;
+  }
+  return approved.body as PreApproval;
 }
 
-async function toFinanceCosigned(
+/** 报销：建单 → 提交 → 部门通过 → 财务审票（报销没有财务加签这一关）。 */
+async function checkedExpense(
   app: FastifyInstance,
   people: People,
   preId: string,
@@ -46,28 +47,161 @@ async function toFinanceCosigned(
   assert.equal((await call(app, people.dept, "POST", `/api/exp/${created.body.id}/dept-approve`)).status, 200);
   const checked = await call(app, people.finance, "POST", `/api/exp/${created.body.id}/ticket-check`);
   assert.equal(checked.status, 200, JSON.stringify(checked.body));
-  assert.equal(checked.body.status, "ticket_checked");
-  assert.equal(checked.body.financeGate, "required");
-  const cosigned = await call(app, people.finance, "POST", `/api/exp/${created.body.id}/finance-cosign`);
-  assert.equal(cosigned.status, 200, JSON.stringify(cosigned.body));
-  return cosigned.body as ExpenseClaim;
+  return checked.body as ExpenseClaim;
 }
 
-test("TC-②-7 报销达总经理档时财务加签后须总经理批准", async () => {
+test("TC-②-2 事前达报销限额：部门通过后等财务加签，加签前不能提报销", async () => {
+  const { app, handle } = await boot();
+  try {
+    const people = await loginActors(app);
+    const created = await call(app, people.applicant, "POST", "/api/pre", {
+      companyCode: "SZ",
+      currency: "CNY",
+      deptId: "D-ADMIN",
+      purpose: "大额垫付",
+      amount: "15000.00",
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
+    const dept = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
+    assert.equal(dept.status, 200, JSON.stringify(dept.body));
+    assert.equal(dept.body.status, "dept_approved");
+    assert.equal(dept.body.financeGate, "required");
+    assert.equal(dept.body.deptApproverId, people.dept.user.id);
+
+    // 财务加签是部门批后的下一关：加签之前这张事前单不算已批准，不能提报销。
+    const early = await call(app, people.applicant, "POST", "/api/exp", {
+      preApprovalId: created.body.id,
+      purpose: "加签前抢跑",
+      amount: "100.00",
+      invoiceNos: ["EXP-PRE-EARLY"],
+      employeeAccount: "62220001",
+    });
+    assert.equal(early.status, 409);
+    assert.equal(early.body.error, "PRE_NOT_APPROVED");
+
+    const financeTodo = (await call(app, people.finance, "GET", "/api/todos")).body.todos.find(
+      (row: { id: string }) => row.id === created.body.id,
+    );
+    assert.ok(financeTodo, "财务待办里要有这张事前单的加签");
+    assert.equal(financeTodo.entity, "PRE");
+    assert.equal(financeTodo.queue, "finance");
+    assert.equal(financeTodo.step, "财务加签");
+
+    const cosigned = await call(app, people.finance, "POST", `/api/pre/${created.body.id}/finance-cosign`);
+    assert.equal(cosigned.status, 200, JSON.stringify(cosigned.body));
+    assert.equal(cosigned.body.status, "approved");
+    assert.equal(cosigned.body.financeGate, "approved");
+    assert.equal(cosigned.body.financeCosignerId, people.finance.user.id);
+    assert.equal(
+      auditsOf(handle, "PRE", created.body.id).some((row) => row.toStatus === "approved" && row.comment.includes("财务加签")),
+      true,
+    );
+
+    // 加签后回到申请人待办：提报销。
+    const applicantTodo = (await call(app, people.applicant, "GET", "/api/todos")).body.todos.find(
+      (row: { id: string }) => row.id === created.body.id,
+    );
+    assert.ok(applicantTodo);
+    assert.equal(applicantTodo.queue, "applicant");
+    assert.match(applicantTodo.step, /提报销/);
+  } finally {
+    await app.close();
+  }
+});
+
+test("TC-②-2 事前未达报销限额：部门通过即已批准，跳过财务加签", async () => {
+  const { app, handle } = await boot();
+  try {
+    const people = await loginActors(app);
+    const created = await call(app, people.applicant, "POST", "/api/pre", {
+      companyCode: "SZ",
+      currency: "CNY",
+      deptId: "D-ADMIN",
+      purpose: "小额垫付",
+      amount: "500.00",
+    });
+    assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
+    const dept = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
+    assert.equal(dept.body.status, "approved");
+    assert.equal(dept.body.financeGate, "skipped");
+    const skip = auditsOf(handle, "PRE", created.body.id).find((row) => row.skipped);
+    assert.equal(skip?.skippedReason, "below_threshold");
+    assert.equal(skip?.toStatus, "approved");
+
+    // 不需要加签的单子，财务那边也没有待办。
+    const financeTodos = (await call(app, people.finance, "GET", "/api/todos")).body.todos.filter(
+      (row: { id: string }) => row.id === created.body.id,
+    );
+    assert.equal(financeTodos.length, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("TC-②-2 财务加签退回必须写理由，退回后回到申请人并可重走部门加签", async () => {
+  const { app, handle } = await boot();
+  try {
+    const people = await loginActors(app);
+    const created = await call(app, people.applicant, "POST", "/api/pre", {
+      companyCode: "SZ",
+      currency: "CNY",
+      deptId: "D-ADMIN",
+      purpose: "加签退回",
+      amount: "12000.00",
+    });
+    assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
+    assert.equal((await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`)).status, 200);
+
+    const noReason = await call(app, people.finance, "POST", `/api/pre/${created.body.id}/cosign-reject`, {});
+    assert.equal(noReason.status, 400);
+    assert.equal(noReason.body.error, "REJECT_REASON_REQUIRED");
+
+    const rejected = await call(app, people.finance, "POST", `/api/pre/${created.body.id}/cosign-reject`, {
+      reason: "预算科目不对",
+    });
+    assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
+    assert.equal(rejected.body.status, "rejected");
+    assert.equal(rejected.body.financeGate, "pending");
+    assert.equal(rejected.body.deptApproverId, null);
+    assert.equal(rejected.body.rejectReason, "预算科目不对");
+    assert.equal(handle.store.pres.get(created.body.id)?.status, "rejected");
+
+    // 改完重新提交，部门与财务依次再过一遍。
+    const updated = await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/update`, {
+      deptId: "D-ADMIN",
+      purpose: "加签退回后改单",
+      amount: "9000.00",
+    });
+    assert.equal(updated.status, 200, JSON.stringify(updated.body));
+    assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
+    const again = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
+    assert.equal(again.body.status, "dept_approved");
+    assert.equal((await call(app, people.finance, "POST", `/api/pre/${created.body.id}/finance-cosign`)).body.status, "approved");
+  } finally {
+    await app.close();
+  }
+});
+
+test("TC-②-7 报销达总经理档：审票后直接上总经理，出纳不能抢跑", async () => {
   const { app, handle } = await boot();
   try {
     const people = await loginActors(app);
     const pre = await approvedPre(app, people, "15000.00");
-    const expense = await toFinanceCosigned(app, people, pre.id, "12000.00", "EXP-CEO-1");
-    assert.equal(expense.status, "finance_cosigned");
-    assert.equal(expense.financeGate, "approved");
+    const expense = await checkedExpense(app, people, pre.id, "12000.00", "EXP-CEO-1");
+    assert.equal(expense.status, "ticket_checked");
     assert.equal(expense.ceoGate, "required");
     assert.equal(expense.ceoApproverId, null);
+    // 报销单上没有财务加签状态，审票后就看总经理档。
+    assert.equal(Object.prototype.hasOwnProperty.call(expense, "financeGate"), false);
 
     const tooEarly = await call(app, people.cashier, "POST", `/api/exp/${expense.id}/pay`, { bankRef: "EXP-CEO-EARLY" });
     assert.equal(tooEarly.status, 409);
-    assert.equal(handle.store.expenses.get(expense.id)?.status, "finance_cosigned");
+    assert.equal(handle.store.expenses.get(expense.id)?.status, "ticket_checked");
     assert.equal(handle.store.expenses.get(expense.id)?.payerId, null);
+
+    // 旧接口已下线：报销侧不再有财务加签。
+    assert.equal((await call(app, people.finance, "POST", `/api/exp/${expense.id}/finance-cosign`)).status, 404);
 
     const ceoApproved = await call(app, people.ceo, "POST", `/api/exp/${expense.id}/ceo-approve`);
     assert.equal(ceoApproved.status, 200, JSON.stringify(ceoApproved.body));
@@ -83,12 +217,12 @@ test("TC-②-7 报销达总经理档时财务加签后须总经理批准", async
   }
 });
 
-test("TC-②-7 超额但未达总经理档时加签后直接待付款", async () => {
+test("TC-②-7 报销未达总经理档：审票后直接待打款", async () => {
   const { app, handle } = await boot();
   try {
     const people = await loginActors(app);
     const pre = await approvedPre(app, people, "6000.00");
-    const expense = await toFinanceCosigned(app, people, pre.id, "5000.00", "EXP-CEO-LOW");
+    const expense = await checkedExpense(app, people, pre.id, "5000.00", "EXP-CEO-LOW");
     assert.equal(expense.status, "payment_approved");
     assert.equal(expense.ceoGate, "skipped");
     const skip = auditsOf(handle, "EXP", expense.id).find(
@@ -108,7 +242,7 @@ test("TC-②-7 总经理驳回报销后回到申请人，事前申请恢复", as
   try {
     const people = await loginActors(app);
     const pre = await approvedPre(app, people, "15000.00");
-    const expense = await toFinanceCosigned(app, people, pre.id, "12000.00", "EXP-CEO-REJ");
+    const expense = await checkedExpense(app, people, pre.id, "12000.00", "EXP-CEO-REJ");
     assert.equal(handle.store.pres.get(pre.id)?.status, "consumed_by_expense");
 
     const noReason = await call(app, people.ceo, "POST", `/api/exp/${expense.id}/ceo-reject`, {});
@@ -127,7 +261,7 @@ test("TC-②-7 总经理驳回报销后回到申请人，事前申请恢复", as
   }
 });
 
-test("TC-②-7 报销总经理档未配置时财务加签不改状态", async () => {
+test("TC-②-7 报销总经理档未配置时审票不改状态", async () => {
   const { app, handle } = await boot({ thresholds: { ...FIXTURE_THRESHOLDS, THR_CNY_REIM_CEO: null } });
   try {
     const people = await loginActors(app);
@@ -141,14 +275,12 @@ test("TC-②-7 报销总经理档未配置时财务加签不改状态", async ()
     });
     assert.equal((await call(app, people.applicant, "POST", `/api/exp/${created.body.id}/submit`)).status, 200);
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${created.body.id}/dept-approve`)).status, 200);
-    assert.equal((await call(app, people.finance, "POST", `/api/exp/${created.body.id}/ticket-check`)).status, 200);
 
-    const cosigned = await call(app, people.finance, "POST", `/api/exp/${created.body.id}/finance-cosign`);
-    assert.equal(cosigned.status, 422);
-    assert.equal(cosigned.body.error, "THRESHOLD_NOT_CONFIGURED");
-    assert.equal(handle.store.expenses.get(created.body.id)?.status, "ticket_checked");
-    assert.equal(handle.store.expenses.get(created.body.id)?.financeCosignerId, null);
-    assert.equal(handle.store.expenses.get(created.body.id)?.financeGate, "required");
+    const checked = await call(app, people.finance, "POST", `/api/exp/${created.body.id}/ticket-check`);
+    assert.equal(checked.status, 422);
+    assert.equal(checked.body.error, "THRESHOLD_NOT_CONFIGURED");
+    assert.equal(handle.store.expenses.get(created.body.id)?.status, "dept_approved");
+    assert.equal(handle.store.expenses.get(created.body.id)?.ticketCheckerId, null);
   } finally {
     await app.close();
   }

@@ -269,7 +269,7 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(html, /button\("退回预付", "prepay-payment-reject", prepay\.id, "danger"\)/);
     assert.match(html, /button\("撤销记账", "prepay-accrue-undo", prepay\.id, "ghost"\)/);
     assert.match(html, /button\("撤销核销", "prepay-settle-undo", prepay\.id, "ghost"\)/);
-    assert.match(html, /button\("加签退回", "exp-cosign-reject", expense\.id, "danger"\)/);
+    assert.match(html, /button\("加签退回", "pre-cosign-reject", pre\.id, "danger"\)/);
     assert.match(html, /button\("出纳退回", "exp-pay-reject", expense\.id, "danger"\)/);
     const compactSrc = extractFn(html, "renderCompactDoc");
     assert.match(compactSrc, /处理请用上方待办/);

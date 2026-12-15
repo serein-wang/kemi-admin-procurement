@@ -28,7 +28,7 @@ export const POLICY_LABELS: Record<PolicyKey, string> = {
   GATE_PR_CEO: "请购总经理审批",
   GATE_RFQ: "三家比价",
   GATE_PAY_CEO: "付款总经理审批",
-  GATE_REIM_COSIGN: "报销超额财务加签",
+  GATE_REIM_COSIGN: "事前超额财务加签",
   GATE_REIM_CEO: "报销总经理审批",
 };
 

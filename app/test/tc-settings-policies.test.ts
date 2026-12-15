@@ -209,7 +209,7 @@ test("付款总经理开关一律必须时，阈值留空也要总经理批", as
   }
 });
 
-test("报销加签开关一律跳过时，超额报销直达待付款", async () => {
+test("事前加签开关一律跳过时，超额事前直接批准、报销只审票到待付款", async () => {
   const { app } = await boot({
     thresholds: {
       ...FIXTURE_THRESHOLDS,
@@ -235,7 +235,6 @@ test("报销加签开关一律跳过时，超额报销直达待付款", async ()
     const checked = await call(app, people.finance, "POST", `/api/exp/${expense.body.id}/ticket-check`);
     assert.equal(checked.status, 200, JSON.stringify(checked.body));
     assert.equal(checked.body.status, "payment_approved");
-    assert.equal(checked.body.financeGate, "skipped");
     assert.equal(checked.body.ceoGate, "skipped");
 
     const paid = await call(app, people.cashier, "POST", `/api/exp/${expense.body.id}/pay`, {

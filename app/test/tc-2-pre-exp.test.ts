@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyThresholds } from "../src/domain/thresholds.js";
+import { emptyPolicies } from "../src/domain/policies.js";
 import { auditsOf, boot, call, FIXTURE_THRESHOLDS, loginActors } from "./helpers.js";
 
 async function approvedPre(
@@ -20,8 +21,13 @@ async function approvedPre(
   assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
   const approved = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
-  assert.equal(approved.body.status, "approved");
-  return approved.body as { id: string; amount: string; status: string; currency: string };
+  // 财务加签在事前单上：达报销限额时部门批后还要财务加签才算已批准。
+  const done = approved.body.status === "dept_approved"
+    ? await call(app, people.finance, "POST", `/api/pre/${created.body.id}/finance-cosign`)
+    : approved;
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.status, "approved");
+  return done.body as { id: string; amount: string; status: string; currency: string };
 }
 
 test("TC-②-4-PRE-required 无事前或未批准都不能提报销", async () => {
@@ -115,13 +121,12 @@ test("TC-②-4 低额跳过加签并占用事前；第二张报销不能再提�
     const checked = await call(app, people.finance, "POST", `/api/exp/${first.body.id}/ticket-check`);
     assert.equal(checked.status, 200, JSON.stringify(checked.body));
     assert.equal(checked.body.status, "payment_approved");
-    assert.equal(checked.body.financeGate, "skipped");
     assert.equal(checked.body.ticketCheckerId, people.finance.user.id);
     const skip = auditsOf(handle, "EXP", first.body.id).find((row) => row.skipped);
     assert.equal(skip?.skippedReason, "below_threshold");
     assert.equal(skip?.toStatus, "payment_approved");
-    const cosign = await call(app, people.finance, "POST", `/api/exp/${first.body.id}/finance-cosign`);
-    assert.equal(cosign.status, 409);
+    // 报销侧没有财务加签这一关，接口已下线。
+    assert.equal((await call(app, people.finance, "POST", `/api/exp/${first.body.id}/finance-cosign`)).status, 404);
     const paid = await call(app, people.cashier, "POST", `/api/exp/${first.body.id}/pay`, { bankRef: "BANK-EXP" });
     assert.equal(paid.status, 200, JSON.stringify(paid.body));
     assert.equal(paid.body.status, "paid");
@@ -133,7 +138,7 @@ test("TC-②-4 低额跳过加签并占用事前；第二张报销不能再提�
   }
 });
 
-test("TC-②-7 超额必须加签，低额与超额按币种各自的限额", async () => {
+test("TC-②-2 事前加签按币种各自的报销限额：CNY 超限要加签，HKD 未超直接批准", async () => {
   const thresholds = {
     ...emptyThresholds(),
     ...FIXTURE_THRESHOLDS,
@@ -143,55 +148,68 @@ test("TC-②-7 超额必须加签，低额与超额按币种各自的限额", as
   const { app, handle } = await boot({ thresholds });
   try {
     const people = await loginActors(app);
-    const cny = await approvedPre(app, people, "200.00", "CNY");
-    const hkd = await approvedPre(app, people, "200.00", "HKD");
-    const over = await call(app, people.applicant, "POST", "/api/exp", {
-      preApprovalId: cny.id,
-      purpose: "CNY 超额",
+    const cny = await call(app, people.applicant, "POST", "/api/pre", {
+      companyCode: "SZ",
+      currency: "CNY",
+      deptId: "D-ADMIN",
+      purpose: "CNY 超限",
+      amount: "200.00",
+    });
+    const hkd = await call(app, people.applicant, "POST", "/api/pre", {
+      companyCode: "HK",
+      currency: "HKD",
+      deptId: "D-ADMIN",
+      purpose: "HKD 未超限",
+      amount: "200.00",
+    });
+    assert.equal(cny.status, 200, JSON.stringify(cny.body));
+    assert.equal(hkd.status, 200, JSON.stringify(hkd.body));
+    assert.equal((await call(app, people.applicant, "POST", `/api/pre/${cny.body.id}/submit`)).status, 200);
+    assert.equal((await call(app, people.applicant, "POST", `/api/pre/${hkd.body.id}/submit`)).status, 200);
+
+    const cnyDept = await call(app, people.dept, "POST", `/api/pre/${cny.body.id}/dept-approve`);
+    assert.equal(cnyDept.body.status, "dept_approved");
+    assert.equal(cnyDept.body.financeGate, "required");
+    const hkdDept = await call(app, people.dept, "POST", `/api/pre/${hkd.body.id}/dept-approve`);
+    assert.equal(hkdDept.body.status, "approved");
+    assert.equal(hkdDept.body.financeGate, "skipped");
+
+    // 加签前不能提报销；加签后才可用。
+    const early = await call(app, people.applicant, "POST", "/api/exp", {
+      preApprovalId: cny.body.id,
+      purpose: "抢跑",
       amount: "100.00",
-      invoiceNos: ["EXP-CNY"],
+      invoiceNos: ["EXP-CNY-EARLY"],
       employeeAccount: "62220001",
     });
-    const low = await call(app, people.applicant, "POST", "/api/exp", {
-      preApprovalId: hkd.id,
-      purpose: "HKD 低额",
+    assert.equal(early.status, 409);
+    assert.equal(early.body.error, "PRE_NOT_APPROVED");
+
+    const cosigned = await call(app, people.finance, "POST", `/api/pre/${cny.body.id}/finance-cosign`);
+    assert.equal(cosigned.status, 200, JSON.stringify(cosigned.body));
+    assert.equal(cosigned.body.status, "approved");
+    assert.equal(cosigned.body.financeGate, "approved");
+    assert.equal(
+      auditsOf(handle, "PRE", cny.body.id).some((row) => row.skipped && row.skippedReason === "below_threshold"),
+      false,
+    );
+
+    // 报销只审票：未达总经理档就直接待打款，币种跟着事前单。
+    const created = await call(app, people.applicant, "POST", "/api/exp", {
+      preApprovalId: hkd.body.id,
+      purpose: "HKD 报销",
       amount: "100.00",
       invoiceNos: ["EXP-HKD"],
       employeeAccount: "62220001",
     });
-    assert.equal(over.status, 200, JSON.stringify(over.body));
-    assert.equal(low.status, 200, JSON.stringify(low.body));
-    assert.equal((await call(app, people.applicant, "POST", `/api/exp/${over.body.id}/submit`)).status, 200);
-    assert.equal((await call(app, people.applicant, "POST", `/api/exp/${low.body.id}/submit`)).status, 200);
-    assert.equal((await call(app, people.dept, "POST", `/api/exp/${over.body.id}/dept-approve`)).status, 200);
-    assert.equal((await call(app, people.dept, "POST", `/api/exp/${low.body.id}/dept-approve`)).status, 200);
-
-    const overChecked = await call(app, people.finance, "POST", `/api/exp/${over.body.id}/ticket-check`);
-    assert.equal(overChecked.body.status, "ticket_checked");
-    assert.equal(overChecked.body.financeGate, "required");
-    const payEarly = await call(app, people.cashier, "POST", `/api/exp/${over.body.id}/pay`, { bankRef: "TOO-SOON" });
-    assert.equal(payEarly.status, 409);
-    assert.equal(handle.store.expenses.get(over.body.id)?.status, "ticket_checked");
-    assert.equal(handle.store.expenses.get(over.body.id)?.payerId, null);
-    const cosigned = await call(app, people.finance, "POST", `/api/exp/${over.body.id}/finance-cosign`);
-    assert.equal(cosigned.status, 200, JSON.stringify(cosigned.body));
-    assert.equal(cosigned.body.status, "payment_approved");
-    assert.equal(cosigned.body.financeGate, "approved");
-    assert.equal(cosigned.body.ceoGate, "skipped");
-    const cosignAudits = auditsOf(handle, "EXP", over.body.id);
-    assert.equal(cosignAudits.some((row) => row.skipped && row.comment.includes("②-7 未超")), false);
-    assert.equal(
-      cosignAudits.some(
-        (row) => row.skipped && row.skippedReason === "below_threshold" && row.comment.includes("总经理"),
-      ),
-      true,
-    );
-
-    const lowChecked = await call(app, people.finance, "POST", `/api/exp/${low.body.id}/ticket-check`);
-    assert.equal(lowChecked.body.status, "payment_approved");
-    assert.equal(lowChecked.body.financeGate, "skipped");
-    assert.equal(lowChecked.body.currency, "HKD");
-    const paid = await call(app, people.cashier, "POST", `/api/exp/${over.body.id}/pay`, { bankRef: "BANK-OVER" });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.equal((await call(app, people.applicant, "POST", `/api/exp/${created.body.id}/submit`)).status, 200);
+    assert.equal((await call(app, people.dept, "POST", `/api/exp/${created.body.id}/dept-approve`)).status, 200);
+    const checked = await call(app, people.finance, "POST", `/api/exp/${created.body.id}/ticket-check`);
+    assert.equal(checked.body.status, "payment_approved");
+    assert.equal(checked.body.currency, "HKD");
+    assert.equal(checked.body.ceoGate, "skipped");
+    const paid = await call(app, people.cashier, "POST", `/api/exp/${created.body.id}/pay`, { bankRef: "BANK-HKD" });
     assert.equal(paid.body.status, "paid");
   } finally {
     await app.close();
@@ -242,9 +260,9 @@ test("TC-②-5-S3-reject 与 TC-②-8-S2-reject 报销自批和审票人付款�
     assert.ok(auditsOf(handle, "EXP", expense.body.id).some((row) => row.sodViolationCode === "S3"));
 
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${expense.body.id}/dept-approve`)).status, 200);
+    // 报销只审票：2500 未达总经理档，审票后直接待打款。
     const checked = await call(app, people.finance, "POST", `/api/exp/${expense.body.id}/ticket-check`);
-    assert.equal(checked.body.status, "ticket_checked");
-    assert.equal((await call(app, people.finance, "POST", `/api/exp/${expense.body.id}/finance-cosign`)).status, 200);
+    assert.equal(checked.body.status, "payment_approved");
     assert.equal(
       (
         await call(app, people.admin, "POST", `/api/users/${people.finance.user.id}/roles`, {
@@ -267,15 +285,30 @@ test("TC-②-5-S3-reject 与 TC-②-8-S2-reject 报销自批和审票人付款�
   }
 });
 
-test("TC-②-D5 报销限额未配置时审票不改状态", async () => {
-  const thresholds = { ...FIXTURE_THRESHOLDS, THR_CNY_REIM: null };
-  const { app, handle } = await boot({ thresholds });
+test("TC-②-2 事前加签阈值未配置时部门批不动状态；报销审票不再依赖该阈值", async () => {
+  const { app, handle } = await boot({
+    thresholds: { ...FIXTURE_THRESHOLDS, THR_CNY_REIM: null },
+    policies: { ...emptyPolicies(), GATE_REIM_COSIGN: "skip" },
+  });
   try {
     const people = await loginActors(app);
-    const pre = await approvedPre(app, people, "80.00");
+    const blocked = await call(app, people.applicant, "POST", "/api/pre", {
+      companyCode: "SZ",
+      currency: "CNY",
+      deptId: "D-ADMIN",
+      purpose: "阈值未配置",
+      amount: "80.00",
+    });
+    assert.equal((await call(app, people.applicant, "POST", `/api/pre/${blocked.body.id}/submit`)).status, 200);
+    const stopped = await call(app, people.dept, "POST", `/api/pre/${blocked.body.id}/dept-approve`);
+    // 开关是 skip 时不需要预算限额，这条事前单直接批；把开关拨回 auto 才会因缺阈值 422。
+    assert.equal(stopped.status, 200, JSON.stringify(stopped.body));
+    assert.equal(stopped.body.status, "approved");
+
+    // 报销审票只看总经理档：THR_*_REIM 留空也能走到待打款。
     const expense = await call(app, people.applicant, "POST", "/api/exp", {
-      preApprovalId: pre.id,
-      purpose: "限额未配置",
+      preApprovalId: blocked.body.id,
+      purpose: "报销不受事前加签阈值影响",
       amount: "80.00",
       invoiceNos: ["EXP-THR"],
       employeeAccount: "62220001",
@@ -283,10 +316,31 @@ test("TC-②-D5 报销限额未配置时审票不改状态", async () => {
     assert.equal((await call(app, people.applicant, "POST", `/api/exp/${expense.body.id}/submit`)).status, 200);
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${expense.body.id}/dept-approve`)).status, 200);
     const checked = await call(app, people.finance, "POST", `/api/exp/${expense.body.id}/ticket-check`);
-    assert.equal(checked.status, 422);
-    assert.equal(checked.body.error, "THRESHOLD_NOT_CONFIGURED");
-    assert.equal(handle.store.expenses.get(expense.body.id)?.status, "dept_approved");
-    assert.equal(handle.store.expenses.get(expense.body.id)?.ticketCheckerId, null);
+    assert.equal(checked.status, 200, JSON.stringify(checked.body));
+    assert.equal(checked.body.status, "payment_approved");
+    assert.equal(handle.store.expenses.get(expense.body.id)?.ceoGate, "skipped");
+  } finally {
+    await app.close();
+  }
+});
+
+test("TC-②-2 事前加签阈值未配置且开关为 auto 时，部门批直接 422", async () => {
+  const { app, handle } = await boot({ thresholds: { ...FIXTURE_THRESHOLDS, THR_CNY_REIM: null } });
+  try {
+    const people = await loginActors(app);
+    const created = await call(app, people.applicant, "POST", "/api/pre", {
+      companyCode: "SZ",
+      currency: "CNY",
+      deptId: "D-ADMIN",
+      purpose: "阈值未配置 auto",
+      amount: "80.00",
+    });
+    assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
+    const stopped = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
+    assert.equal(stopped.status, 422);
+    assert.equal(stopped.body.error, "THRESHOLD_NOT_CONFIGURED");
+    assert.equal(handle.store.pres.get(created.body.id)?.status, "submitted");
+    assert.equal(handle.store.pres.get(created.body.id)?.deptApproverId, null);
   } finally {
     await app.close();
   }
