@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { auditsOf, boot, call, clearExpenseRfq, loginActors } from "./helpers.js";
+import { approvePreFully, auditsOf, boot, call, loginActors } from "./helpers.js";
 
 type App = Awaited<ReturnType<typeof boot>>["app"];
 type People = Awaited<ReturnType<typeof loginActors>>;
@@ -27,14 +27,10 @@ async function approvedPre(
   });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
-  const approved = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
-  assert.equal(approved.status, 200, JSON.stringify(approved.body));
-  // 达报销限额的事前要财务加签才算批准。
-  const done = approved.body.status === "dept_approved"
-    ? await call(app, people.finance, "POST", `/api/pre/${created.body.id}/finance-cosign`)
-    : approved;
-  assert.equal(done.status, 200, JSON.stringify(done.body));
-  return done.body as { id: string; amount: string };
+  // 部门审批 → 比价（达门槛时）→ 财务加签（达限额时）一路批到底才算批准。
+  const done = await approvePreFully(app, people, created.body.id as string);
+  assert.equal(done.status, "approved");
+  return { id: done.id, amount: String(created.body.amount) };
 }
 
 /** 员工垫付从提报销一路走到出纳打款。 */
@@ -69,7 +65,6 @@ async function paidExpense(
   const expenseId = created.body.id as string;
   assert.equal((await call(app, people.applicant, "POST", `/api/exp/${expenseId}/submit`)).status, 200);
   assert.equal((await call(app, people.dept, "POST", `/api/exp/${expenseId}/dept-approve`)).status, 200);
-  await clearExpenseRfq(app, people, expenseId);
   let step = await call(app, people.finance, "POST", `/api/exp/${expenseId}/ticket-check`);
   assert.equal(step.status, 200, JSON.stringify(step.body));
   if (step.body.status === "ticket_checked" && step.body.ceoGate === "required") {

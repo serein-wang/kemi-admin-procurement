@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { FastifyInstance } from "fastify";
 import type { ExpenseClaim, PreApproval } from "../src/domain/types.js";
-import { FIXTURE_THRESHOLDS, auditsOf, boot, call, clearExpenseRfq, loginActors } from "./helpers.js";
+import { FIXTURE_THRESHOLDS, approvePreFully, auditsOf, boot, call, clearPreRfq, loginActors } from "./helpers.js";
 
 type People = Awaited<ReturnType<typeof loginActors>>;
 
-/** 事前：建单 → 提交 → 部门通过；超报销限额时再走财务加签。 */
+/** 事前：建单 → 提交 → 部门通过 → 比价（达门槛时）→ 财务加签（达限额时）。 */
 async function approvedPre(app: FastifyInstance, people: People, amount: string, currency = "CNY") {
   const created = await call(app, people.applicant, "POST", "/api/pre", {
     companyCode: currency === "HKD" ? "HK" : "SZ",
@@ -17,17 +17,12 @@ async function approvedPre(app: FastifyInstance, people: People, amount: string,
   });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
-  const approved = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
-  assert.equal(approved.status, 200, JSON.stringify(approved.body));
-  if (approved.body.status === "dept_approved") {
-    const cosigned = await call(app, people.finance, "POST", `/api/pre/${created.body.id}/finance-cosign`);
-    assert.equal(cosigned.status, 200, JSON.stringify(cosigned.body));
-    return cosigned.body as PreApproval;
-  }
-  return approved.body as PreApproval;
+  const approved = await approvePreFully(app, people, created.body.id as string);
+  assert.equal(approved.status, "approved");
+  return (await call(app, people.finance, "GET", `/api/pre/${created.body.id}`)).body as PreApproval;
 }
 
-/** 报销：建单 → 提交 → 部门通过 → 达比价门槛时行政比价 → 财务审票（报销没有财务加签这一关）。 */
+/** 报销：建单 → 提交 → 部门通过 → 财务审票（报销没有财务加签这一关）。 */
 async function checkedExpense(
   app: FastifyInstance,
   people: People,
@@ -45,7 +40,6 @@ async function checkedExpense(
   assert.equal(created.status, 200, JSON.stringify(created.body));
   assert.equal((await call(app, people.applicant, "POST", `/api/exp/${created.body.id}/submit`)).status, 200);
   assert.equal((await call(app, people.dept, "POST", `/api/exp/${created.body.id}/dept-approve`)).status, 200);
-  await clearExpenseRfq(app, people, created.body.id as string);
   const checked = await call(app, people.finance, "POST", `/api/exp/${created.body.id}/ticket-check`);
   assert.equal(checked.status, 200, JSON.stringify(checked.body));
   return checked.body as ExpenseClaim;
@@ -66,9 +60,19 @@ test("TC-②-2 事前达报销限额：部门通过后等财务加签，加签�
     assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
     const dept = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
     assert.equal(dept.status, 200, JSON.stringify(dept.body));
-    assert.equal(dept.body.status, "dept_approved");
+    // 部门批完先过行政比价（申请环节核对市场价），比价登记完才轮到财务加签。
+    assert.equal(dept.body.status, "rfq_pending");
+    assert.equal(dept.body.rfqRequired, true);
     assert.equal(dept.body.financeGate, "required");
     assert.equal(dept.body.deptApproverId, people.dept.user.id);
+    const rfqTodo = (await call(app, people.admin, "GET", "/api/todos")).body.todos.find(
+      (row: { id: string }) => row.id === created.body.id,
+    );
+    assert.ok(rfqTodo, "行政待办里要有这张事前单的比价");
+    assert.equal(rfqTodo.step, "行政专员比价");
+    await clearPreRfq(app, people, created.body.id as string);
+    const afterRfq = await call(app, people.finance, "GET", `/api/pre/${created.body.id}`);
+    assert.equal(afterRfq.body.status, "dept_approved", "比价完才等财务加签");
 
     // 财务加签是部门批后的下一关：加签之前这张事前单不算已批准，不能提报销。
     const early = await call(app, people.applicant, "POST", "/api/exp", {
@@ -153,6 +157,7 @@ test("TC-②-2 财务加签退回必须写理由，退回后回到申请人并�
     });
     assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
     assert.equal((await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`)).status, 200);
+    await clearPreRfq(app, people, created.body.id as string);
 
     const noReason = await call(app, people.finance, "POST", `/api/pre/${created.body.id}/cosign-reject`, {});
     assert.equal(noReason.status, 400);
@@ -177,8 +182,14 @@ test("TC-②-2 财务加签退回必须写理由，退回后回到申请人并�
     assert.equal(updated.status, 200, JSON.stringify(updated.body));
     assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
     const again = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
-    assert.equal(again.body.status, "dept_approved");
-    assert.equal((await call(app, people.finance, "POST", `/api/pre/${created.body.id}/finance-cosign`)).body.status, "approved");
+    // 比价判定跟着新金额重走一遍：9000 仍达门槛，先比价再等加签。
+    assert.equal(again.body.status, "rfq_pending");
+    assert.equal(again.body.rfqRequired, true);
+    await clearPreRfq(app, people, created.body.id as string);
+    assert.equal(
+      (await call(app, people.finance, "POST", `/api/pre/${created.body.id}/finance-cosign`)).body.status,
+      "approved",
+    );
   } finally {
     await app.close();
   }
@@ -276,13 +287,11 @@ test("TC-②-7 报销总经理档未配置时审票不改状态", async () => {
     });
     assert.equal((await call(app, people.applicant, "POST", `/api/exp/${created.body.id}/submit`)).status, 200);
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${created.body.id}/dept-approve`)).status, 200);
-    await clearExpenseRfq(app, people, created.body.id as string);
 
     const checked = await call(app, people.finance, "POST", `/api/exp/${created.body.id}/ticket-check`);
     assert.equal(checked.status, 422);
     assert.equal(checked.body.error, "THRESHOLD_NOT_CONFIGURED");
-    // 缺阈值时审票不改状态：报销停在比价已登记这一步，等设置补齐。
-    assert.equal(handle.store.expenses.get(created.body.id)?.status, "rfq_approved");
+    assert.equal(handle.store.expenses.get(created.body.id)?.status, "dept_approved");
     assert.equal(handle.store.expenses.get(created.body.id)?.ticketCheckerId, null);
   } finally {
     await app.close();

@@ -63,6 +63,8 @@ export type ReclaimStatus = "requested" | "reclaimed" | "disputed" | "rejected";
 export type PreStatus =
   | "draft"
   | "submitted"
+  /** 部门已批，金额达比价门槛：等行政专员登记市场报价。 */
+  | "rfq_pending"
   /** 部门已批；金额超报销限额时等财务加签，加签后才 approved。 */
   | "dept_approved"
   | "approved"
@@ -74,9 +76,6 @@ export type ExpenseStatus =
   | "draft"
   | "submitted"
   | "dept_approved"
-  /** 部门已批，报销金额达比价门槛，等行政专员登记比价。 */
-  | "rfq_pending"
-  | "rfq_approved"
   | "ticket_checked"
   | "payment_approved"
   | "paid"
@@ -592,6 +591,17 @@ export interface PreApproval {
   /** 部门批后是否需财务加签：金额达报销限额 required，否则 skipped 直接 approved。 */
   financeGate: Gate;
   financeCosignerId: string | null;
+  /**
+   * 部门批后先过行政比价（金额达 THR_*_RFQ）：达门槛 required 停在 rfq_pending，
+   * 行政登记完市场报价才轮到财务加签（要加签的话）。
+   */
+  rfqRequired: boolean | null;
+  rfqDone: boolean;
+  rfqQuotes: PreQuote[];
+  /** 不足 3 家时的原因。 */
+  rfqShortReason: string | null;
+  rfqCheckedById: string | null;
+  rfqCheckedAt: string | null;
   consumedByExpenseId: string | null;
   /** 最近一次驳回理由。重新提交或取消后清空；已取消及其他终态不再展示。 */
   rejectReason: string | null;
@@ -623,8 +633,8 @@ export interface ExpenseLine {
   itemImages: PrLineImage[];
 }
 
-/** 报销比价：员工已垫付，行政按市场报价核对价格是否合理，每家可挂报价单。 */
-export interface ExpenseQuote {
+/** 事前比价：员工垫付前，行政按市场报价核对申请金额是否合理，每家可挂报价单。 */
+export interface PreQuote {
   id: string;
   vendorName: string;
   amount: string;
@@ -650,18 +660,6 @@ export interface ExpenseClaim {
   employeeAccount: string;
   deptApproverId: string | null;
   ticketCheckerId: string | null;
-  /**
-   * 比价门槛：部门批完按 THR_*_RFQ 判定。达门槛才要行政专员比价，
-   * 未达直接跳过（rfqGate=skipped，reason=below_threshold）。
-   */
-  rfqRequired: boolean | null;
-  rfqGate: Gate;
-  rfqDone: boolean;
-  rfqQuotes: ExpenseQuote[];
-  /** 不足 3 家时的原因。 */
-  rfqShortReason: string | null;
-  rfqCheckedById: string | null;
-  rfqCheckedAt: string | null;
   /** 审票后是否再上总经理（报销金额达总经理档）。财务加签在事前单上，不在这里。 */
   ceoGate: Gate;
   ceoApproverId: string | null;

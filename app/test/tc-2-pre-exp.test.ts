@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyThresholds } from "../src/domain/thresholds.js";
 import { emptyPolicies } from "../src/domain/policies.js";
-import { auditsOf, boot, call, clearExpenseRfq, FIXTURE_THRESHOLDS, loginActors } from "./helpers.js";
+import { approvePreFully, auditsOf, boot, call, FIXTURE_THRESHOLDS, loginActors } from "./helpers.js";
 
 async function approvedPre(
   app: Awaited<ReturnType<typeof boot>>["app"],
@@ -19,15 +19,12 @@ async function approvedPre(
   });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
-  const approved = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
-  assert.equal(approved.status, 200, JSON.stringify(approved.body));
-  // 财务加签在事前单上：达报销限额时部门批后还要财务加签才算已批准。
-  const done = approved.body.status === "dept_approved"
-    ? await call(app, people.finance, "POST", `/api/pre/${created.body.id}/finance-cosign`)
-    : approved;
-  assert.equal(done.status, 200, JSON.stringify(done.body));
-  assert.equal(done.body.status, "approved");
-  return done.body as { id: string; amount: string; status: string; currency: string };
+  // 部门审批 → 比价（达门槛时）→ 财务加签（达限额时）；加签在事前单上。
+  const done = await approvePreFully(app, people, created.body.id as string);
+  assert.equal(done.status, "approved");
+  return (await call(app, people.finance, "GET", `/api/pre/${created.body.id}`)).body as {
+    id: string; amount: string; status: string; currency: string;
+  };
 }
 
 test("TC-②-4-PRE-required 无事前或未批准都不能提报销", async () => {
@@ -122,7 +119,7 @@ test("TC-②-4 低额跳过加签并占用事前；第二张报销不能再提�
     assert.equal(checked.status, 200, JSON.stringify(checked.body));
     assert.equal(checked.body.status, "payment_approved");
     assert.equal(checked.body.ticketCheckerId, people.finance.user.id);
-    const skip = auditsOf(handle, "EXP", first.body.id).find((row) => row.skipped && row.comment.includes("总经理"));
+    const skip = auditsOf(handle, "EXP", first.body.id).find((row) => row.skipped);
     assert.equal(skip?.skippedReason, "below_threshold");
     assert.equal(skip?.toStatus, "payment_approved");
     // 报销侧没有财务加签这一关，接口已下线。
@@ -260,8 +257,6 @@ test("TC-②-5-S3-reject 与 TC-②-8-S2-reject 报销自批和审票人付款�
     assert.ok(auditsOf(handle, "EXP", expense.body.id).some((row) => row.sodViolationCode === "S3"));
 
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${expense.body.id}/dept-approve`)).status, 200);
-    // 2500 达比价门槛，行政登记报价后才轮到财务审票。
-    await clearExpenseRfq(app, people, expense.body.id as string);
     // 报销只审票：2500 未达总经理档，审票后直接待打款。
     const checked = await call(app, people.finance, "POST", `/api/exp/${expense.body.id}/ticket-check`);
     assert.equal(checked.body.status, "payment_approved");

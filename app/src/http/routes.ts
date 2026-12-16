@@ -960,6 +960,28 @@ export async function registerRoutes(
     );
   });
 
+  app.post("/api/pre/:id/rfq", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    const quotes = input.quotes;
+    if (!Array.isArray(quotes)) throw new DomainError("RFQ_QUOTES", "quotes 必须是数组", 422);
+    return handle.service.recordPreRfq(
+      session.userId,
+      (request.params as { id: string }).id,
+      quotes as never,
+      typeof input.shortQuoteReason === "string" ? input.shortQuoteReason : undefined,
+    );
+  });
+
+  app.post("/api/pre/:id/rfq-reject", async (request) => {
+    const session = requireSession(request);
+    return handle.service.rejectPreRfq(
+      session.userId,
+      (request.params as { id: string }).id,
+      rejectReason(request),
+    );
+  });
+
   app.post("/api/pre/:id/cosign-reject", async (request) => {
     const session = requireSession(request);
     return handle.service.rejectPreCosign(
@@ -1032,28 +1054,6 @@ export async function registerRoutes(
   app.post("/api/exp/:id/cancel", async (request) => {
     const session = requireSession(request);
     return handle.service.cancelExpense(session.userId, (request.params as { id: string }).id);
-  });
-
-  app.post("/api/exp/:id/rfq", async (request) => {
-    const session = requireSession(request);
-    const input = body(request);
-    const quotes = input.quotes;
-    if (!Array.isArray(quotes)) throw new DomainError("RFQ_QUOTES", "quotes 必须是数组", 422);
-    return handle.service.recordExpenseRfq(
-      session.userId,
-      (request.params as { id: string }).id,
-      quotes as never,
-      typeof input.shortQuoteReason === "string" ? input.shortQuoteReason : undefined,
-    );
-  });
-
-  app.post("/api/exp/:id/rfq-reject", async (request) => {
-    const session = requireSession(request);
-    return handle.service.rejectExpenseRfq(
-      session.userId,
-      (request.params as { id: string }).id,
-      rejectReason(request),
-    );
   });
 
   app.post("/api/exp/:id/ticket-check", async (request) => {

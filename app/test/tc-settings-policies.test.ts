@@ -9,7 +9,7 @@ import {
   auditsOf,
   boot,
   call,
-  clearExpenseRfq,
+  clearPreRfq,
   createSubmitted,
   issueTermsPo,
   login,
@@ -37,6 +37,12 @@ async function approvedPre(app: FastifyInstance, people: People, amount: string)
   assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
   const approved = await call(app, people.dept, "POST", `/api/pre/${created.body.id}/dept-approve`);
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  // 达比价门槛时部门批完还要行政登记报价；比价完才看财务加签。
+  await clearPreRfq(app, people, created.body.id as string);
+  if (approved.body.financeGate === "required") {
+    const cosigned = await call(app, people.finance, "POST", `/api/pre/${created.body.id}/finance-cosign`);
+    assert.equal(cosigned.status, 200, JSON.stringify(cosigned.body));
+  }
   return approved.body as { id: string };
 }
 
@@ -232,7 +238,6 @@ test("事前加签开关一律跳过时，超额事前直接批准、报销只�
     assert.equal(expense.status, 200, JSON.stringify(expense.body));
     assert.equal((await call(app, people.applicant, "POST", `/api/exp/${expense.body.id}/submit`)).status, 200);
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${expense.body.id}/dept-approve`)).status, 200);
-    await clearExpenseRfq(app, people, expense.body.id as string);
 
     const checked = await call(app, people.finance, "POST", `/api/exp/${expense.body.id}/ticket-check`);
     assert.equal(checked.status, 200, JSON.stringify(checked.body));

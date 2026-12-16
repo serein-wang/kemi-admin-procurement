@@ -178,19 +178,19 @@ export async function loginActors(app: FastifyInstance) {
 }
 
 /**
- * 报销侧的行政比价：金额达 THR_*_RFQ 时，部门批完会停在 `rfq_pending`，
- * 要先由行政登记 3 家市场报价才轮到财务审票；未达门槛的原样返回。
+ * 事前侧的行政比价：申请金额达 THR_*_RFQ 时，部门批完会停在 `rfq_pending`，
+ * 要先由行政登记 3 家市场报价才轮到财务加签；未达门槛的原样返回。
  */
-export async function clearExpenseRfq(
+export async function clearPreRfq(
   app: FastifyInstance,
   people: Awaited<ReturnType<typeof loginActors>>,
-  expenseId: string,
+  preId: string,
 ) {
-  const detail = await call(app, people.finance, "GET", `/api/exp/${expenseId}`);
+  const detail = await call(app, people.finance, "GET", `/api/pre/${preId}`);
   assert.equal(detail.status, 200, JSON.stringify(detail.body));
   if (detail.body.status !== "rfq_pending") return detail.body as { status: string };
   const amount = String(detail.body.amount ?? "0.00");
-  const quoted = await call(app, people.admin, "POST", `/api/exp/${expenseId}/rfq`, {
+  const quoted = await call(app, people.admin, "POST", `/api/pre/${preId}/rfq`, {
     quotes: [
       { vendorName: "供应商甲", amount },
       { vendorName: "供应商乙", amount },
@@ -198,8 +198,34 @@ export async function clearExpenseRfq(
     ],
   });
   assert.equal(quoted.status, 200, JSON.stringify(quoted.body));
-  assert.equal(quoted.body.status, "rfq_approved");
   return quoted.body as { status: string };
+}
+
+/** 事前一路批到底：部门审批 → 比价（达门槛时）→ 财务加签（达限额时）。 */
+export async function approvePreFully(
+  app: FastifyInstance,
+  people: Awaited<ReturnType<typeof loginActors>>,
+  preId: string,
+) {
+  let current = await call(app, people.dept, "POST", `/api/pre/${preId}/dept-approve`);
+  assert.equal(current.status, 200, JSON.stringify(current.body));
+  if (current.body.status === "rfq_pending") {
+    const quoted = await call(app, people.admin, "POST", `/api/pre/${preId}/rfq`, {
+      quotes: [
+        { vendorName: "供应商甲", amount: String(current.body.amount) },
+        { vendorName: "供应商乙", amount: String(current.body.amount) },
+        { vendorName: "供应商丙", amount: String(current.body.amount) },
+      ],
+    });
+    assert.equal(quoted.status, 200, JSON.stringify(quoted.body));
+    current = quoted;
+  }
+  if (current.body.status === "dept_approved" && current.body.financeGate === "required") {
+    const cosigned = await call(app, people.finance, "POST", `/api/pre/${preId}/finance-cosign`);
+    assert.equal(cosigned.status, 200, JSON.stringify(cosigned.body));
+    current = cosigned;
+  }
+  return current.body as { id: string; status: string; financeGate: string };
 }
 
 export async function issueTermsPo(

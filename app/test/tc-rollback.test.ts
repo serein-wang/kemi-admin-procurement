@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FastifyInstance } from "fastify";
-import { auditsOf, boot, call, createSubmitted, issueTermsPo, loginActors } from "./helpers.js";
+import { auditsOf, boot, call, clearPreRfq, createSubmitted, issueTermsPo, loginActors } from "./helpers.js";
 
 type People = Awaited<ReturnType<typeof loginActors>>;
 
@@ -285,8 +285,10 @@ test("②-2 财务可以退回事前加签，改完重走部门与加签后再�
     assert.equal((await call(app, people.applicant, "POST", `/api/pre/${preId}/submit`)).status, 200);
     const dept = await call(app, people.dept, "POST", `/api/pre/${preId}/dept-approve`);
     assert.equal(dept.status, 200, JSON.stringify(dept.body));
-    assert.equal(dept.body.status, "dept_approved");
+    // 部门批完先由行政比价，比价登记完才轮到财务加签。
+    assert.equal(dept.body.status, "rfq_pending");
     assert.equal(dept.body.financeGate, "required");
+    await clearPreRfq(app, people, preId);
 
     // 加签前不能提报销。
     const early = await call(app, people.applicant, "POST", "/api/exp", {
@@ -321,7 +323,8 @@ test("②-2 财务可以退回事前加签，改完重走部门与加签后再�
     assert.equal(edited.body.rejectReason, "金额超过额度");
     assert.equal((await call(app, people.applicant, "POST", `/api/pre/${preId}/submit`)).status, 200);
     const again = await call(app, people.dept, "POST", `/api/pre/${preId}/dept-approve`);
-    assert.equal(again.body.status, "dept_approved");
+    assert.equal(again.body.status, "rfq_pending");
+    await clearPreRfq(app, people, preId);
     const cosigned = await call(app, people.finance, "POST", `/api/pre/${preId}/finance-cosign`);
     assert.equal(cosigned.status, 200, JSON.stringify(cosigned.body));
     assert.equal(cosigned.body.status, "approved");

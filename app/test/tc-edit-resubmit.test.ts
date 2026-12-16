@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FastifyInstance } from "fastify";
-import { boot, call, clearExpenseRfq, issueTermsPo, loginActors, type Session } from "./helpers.js";
+import { boot, call, issueTermsPo, loginActors, type Session } from "./helpers.js";
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -342,7 +342,6 @@ test("事前与报销：草稿可改，驳回后改完再提交，审批人看�
     assert.equal(expTodo?.title, "换票后的报销");
     assert.equal(expTodo?.amount, "2500.00");
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${expId}/dept-approve`)).status, 200);
-    await clearExpenseRfq(app, people, expId);
     const ticket = await call(app, people.finance, "POST", `/api/exp/${expId}/ticket-check`);
     assert.equal(ticket.status, 200, JSON.stringify(ticket.body));
     assert.equal(ticket.body.ceoGate, "skipped");
