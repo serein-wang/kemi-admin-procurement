@@ -18,7 +18,7 @@ test("TC-①-P-D-P2-short 预付小于票额时只付尾款", async () => {
     assert.equal((await call(app, people.cashier, "POST", `/api/prepay/${created.body.id}/pay`, { bankRef: "BANK-SHORT" })).status, 200);
     assert.equal((await call(app, people.finance, "POST", `/api/prepay/${created.body.id}/accrue`, { voucherRef: "VCH-SHORT" })).status, 200);
     assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" })).status, 200);
-    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`)).status, 200);
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id })).status, 200);
     const invoice = await call(app, people.finance, "POST", "/api/invoices", {
       poId: po.id,
       invoiceNo: "INV-SHORT",

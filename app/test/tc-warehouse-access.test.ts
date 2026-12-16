@@ -36,20 +36,15 @@ test("仓库是公共查询：任何登录账号都能查仓库、全部台账�
     const settings = await login(app, "uc-settings");
 
     const po = await receivedLowValue(app, people);
-    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, {
+    // 入库即领用：领用人在入库时就登记，台账直接是已领用
+    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { recipientId: people.applicant.user.id,
       warehouseId: "WH-001",
       location: "A 架",
     });
     assert.equal(inbound.status, 200, JSON.stringify(inbound.body));
     const itemId = inbound.body.items[0].id as string;
-    assert.equal(
-      (await call(app, people.admin, "POST", `/api/inventory/${itemId}/issue`, {
-        recipientId: people.applicant.user.id,
-        qty: 1,
-        note: "前台领用",
-      })).status,
-      200,
-    );
+    assert.equal(inbound.body.items[0].status, "issued");
+    assert.equal(inbound.body.items[0].issues[0].recipientId, people.applicant.user.id);
 
     // 申请人、财务、出纳、总经理、系统管理员都能读
     for (const actor of [people.applicant, people.dept, people.finance, people.ceo, people.cashier, settings]) {
@@ -61,7 +56,7 @@ test("仓库是公共查询：任何登录账号都能查仓库、全部台账�
       assert.equal(all.status, 200, JSON.stringify(all.body));
       assert.equal(all.body.items.length, 1);
       assert.equal(all.body.items[0].warehouseId, "WH-001");
-      assert.equal(all.body.items[0].issuedQty, 1);
+      assert.equal(all.body.items[0].issuedQty, 3);
       assert.equal(all.body.items[0].issues[0].recipientId, people.applicant.user.id);
 
       const one = await call(app, actor, "GET", `/api/inventory/${itemId}`);
@@ -114,7 +109,7 @@ test("仓库管理只开给指定角色：行政与系统管理员可维护，�
 
     // 有在用台账的仓不能停用
     const po = await receivedLowValue(app, people);
-    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { warehouseId: "WH-002" });
+    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { recipientId: people.admin.user.id, warehouseId: "WH-002" });
     assert.equal(inbound.status, 200, JSON.stringify(inbound.body));
     const blocked = await call(app, people.admin, "POST", "/api/warehouses/WH-002/active", { active: false });
     assert.equal(blocked.status, 409);

@@ -118,7 +118,7 @@ test("TC-②-8 打款后按报销金额判去向：低值入库生成台账，�
     assert.match(todo.step, /建卡 \/ 费用化 \/ 低值入库/);
 
     // 低值入库：台账来源记报销单，采购单为空。
-    const inbound = await call(app, people.admin, "POST", `/api/exp/${expense.id}/inventory`, {
+    const inbound = await call(app, people.admin, "POST", `/api/exp/${expense.id}/inventory`, { recipientId: people.admin.user.id,
       warehouseId: "WH-001",
       location: "B 架",
     });
@@ -134,21 +134,21 @@ test("TC-②-8 打款后按报销金额判去向：低值入库生成台账，�
     assert.equal(item.qty, 1);
     assert.equal(item.amount, "120.00");
     assert.equal(item.warehouseId, "WH-001");
+    // 报销侧的低值入库同样要记领用人，入库即领用。
+    assert.equal(item.status, "issued");
+    assert.equal(item.issuedQty, 1);
+    assert.equal(item.issues[0].recipientId, people.admin.user.id);
+    assert.equal(item.issues[0].note, "入库即领用");
     assert.equal(erp.calls.length, 1);
     assert.equal(erp.calls[0]?.sourceDocNo, expense.docNo);
     // 已办去向不能再办第二次，也不能再建卡。
-    assert.equal((await call(app, people.admin, "POST", `/api/exp/${expense.id}/inventory`, { warehouseId: "WH-001" })).status, 409);
-    assert.equal((await call(app, people.admin, "POST", `/api/exp/${expense.id}/expense`)).status, 409);
+    assert.equal((await call(app, people.admin, "POST", `/api/exp/${expense.id}/inventory`, { recipientId: people.admin.user.id, warehouseId: "WH-001" })).status, 409);
+    assert.equal((await call(app, people.admin, "POST", `/api/exp/${expense.id}/expense`, { recipientId: people.admin.user.id })).status, 409);
 
     // 撤销去向必须写理由；有领用未归还时拒绝。
     const noReason = await call(app, people.admin, "POST", `/api/exp/${expense.id}/undo-disposition`, {});
     assert.equal(noReason.status, 400);
     assert.equal(noReason.body.error, "REJECT_REASON_REQUIRED");
-    const issued = await call(app, people.admin, "POST", `/api/inventory/${item.id}/issue`, {
-      recipientId: people.applicant.user.id,
-      qty: 1,
-    });
-    assert.equal(issued.status, 200, JSON.stringify(issued.body));
     const blocked = await call(app, people.admin, "POST", `/api/exp/${expense.id}/undo-disposition`, { reason: "改判费用化" });
     assert.equal(blocked.status, 409);
     assert.equal(blocked.body.error, "INVENTORY_ISSUED");
@@ -161,7 +161,7 @@ test("TC-②-8 打款后按报销金额判去向：低值入库生成台账，�
     assert.equal(handle.store.inventory.get(item.id)?.status, "cancelled");
 
     // 重新判定：费用化不入库存。
-    const cost = await call(app, people.admin, "POST", `/api/exp/${expense.id}/expense`);
+    const cost = await call(app, people.admin, "POST", `/api/exp/${expense.id}/expense`, { recipientId: people.admin.user.id });
     assert.equal(cost.status, 200, JSON.stringify(cost.body));
     assert.equal(cost.body.dispositionMode, "expense");
     assert.equal(cost.body.dispositionDone, true);
@@ -191,11 +191,11 @@ test("TC-②-8 固资品类与达资本化档都建卡，S4 拒绝建卡人兼�
     });
     assert.equal(byCategory.expense.disposition, "asset");
     assert.equal(
-      (await call(app, people.admin, "POST", `/api/exp/${byCategory.expense.id}/expense`)).body.error,
+      (await call(app, people.admin, "POST", `/api/exp/${byCategory.expense.id}/expense`, { recipientId: people.admin.user.id })).body.error,
       "NEED_ASSET_CARD",
     );
     assert.equal(
-      (await call(app, people.admin, "POST", `/api/exp/${byCategory.expense.id}/inventory`, { warehouseId: "WH-001" })).body.error,
+      (await call(app, people.admin, "POST", `/api/exp/${byCategory.expense.id}/inventory`, { recipientId: people.admin.user.id, warehouseId: "WH-001" })).body.error,
       "NEED_ASSET_CARD",
     );
 
@@ -270,6 +270,10 @@ test("TC-②-8 页面有收货后处理入口：付款口径、建卡表单、�
     assert.match(html, /"exp-asset"/);
     assert.match(html, /exp-asset-custodian/);
     assert.match(html, /exp-inventory-warehouse/);
+    // 费用化与低值入库二选一，但两种都要指定领用人
+    assert.match(html, /exp-disposition-recipient/);
+    assert.match(html, /领用人（谁拿走、谁在用）/);
+    assert.match(html, /费用化和低值入库都要选领用人/);
     assert.match(html, /撤销去向/);
     assert.match(html, /"exp-undo-disposition": \(id\) => "\/api\/exp\/" \+ id \+ "\/undo-disposition"/);
     // 报销打款后去向未办完时仍留在进行中，办完才归档。
@@ -295,10 +299,16 @@ test("TC-②-8 差额按员工预付 − 报销记：报销超预付时公司补
     const payAudit = auditsOf(handle, "EXP", expense.id).find((row) => row.toStatus === "paid");
     assert.match(payAudit?.comment ?? "", /员工预付 100\.00 − 报销 150\.00 = 差额 -50\.00/);
     assert.match(payAudit?.comment ?? "", /公司补付差额/);
-    // 差额处理不挡去向：打款后照样走费用化。
-    const cost = await call(app, people.admin, "POST", `/api/exp/${expense.id}/expense`);
+    // 差额处理不挡去向：打款后照样走费用化，但必须指定领用人。
+    const noRecipient = await call(app, people.admin, "POST", `/api/exp/${expense.id}/expense`, {});
+    assert.equal(noRecipient.status, 400);
+    assert.equal(noRecipient.body.error, "INVALID_INPUT");
+    const cost = await call(app, people.admin, "POST", `/api/exp/${expense.id}/expense`, { recipientId: people.admin.user.id });
     assert.equal(cost.status, 200, JSON.stringify(cost.body));
     assert.equal(cost.body.dispositionDone, true);
+    assert.equal(cost.body.dispositionRecipientId, people.admin.user.id);
+    const costAudit = auditsOf(handle, "EXP", expense.id).at(-1);
+    assert.match(costAudit?.comment ?? "", /领用人 行政专员丙/);
   } finally {
     await app.close();
   }

@@ -57,7 +57,7 @@ test("TC-① happy after_delivery 请购到付款", async () => {
     assert.equal(handle.store.pos.get(po.body.id)?.status, "fully_received");
     assert.equal(handle.store.pos.get(po.body.id)?.disposition, "expense");
 
-    const expense = await call(app, admin, "POST", `/api/po/${po.body.id}/expense`);
+    const expense = await call(app, admin, "POST", `/api/po/${po.body.id}/expense`, { recipientId: admin.user.id });
     assert.equal(expense.status, 200, JSON.stringify(expense.body));
     assert.equal(expense.body.dispositionDone, true);
     assert.equal(expense.body.dispositionMode, "expense");

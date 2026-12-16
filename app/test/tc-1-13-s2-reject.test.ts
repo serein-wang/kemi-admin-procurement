@@ -23,7 +23,7 @@ async function untilFinanceApproved(app: FastifyInstance, sessions: {
   assert.equal(po.status, 200, JSON.stringify(po.body));
   const grn = await call(app, sessions.applicant, "POST", `/api/po/${po.body.id}/receive`, { result: "accepted" });
   assert.equal(grn.status, 200, JSON.stringify(grn.body));
-  const expense = await call(app, sessions.admin, "POST", `/api/po/${po.body.id}/expense`);
+  const expense = await call(app, sessions.admin, "POST", `/api/po/${po.body.id}/expense`, { recipientId: sessions.admin.user.id });
   assert.equal(expense.status, 200, JSON.stringify(expense.body));
   const invoice = await call(app, sessions.finance, "POST", "/api/invoices", {
     poId: po.body.id,

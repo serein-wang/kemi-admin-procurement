@@ -1121,6 +1121,7 @@ export class ProcurementService {
       disposition: "unset",
       dispositionMode: null,
       dispositionDone: false,
+      dispositionRecipientId: null,
       erpInboundRefs: [],
       reserveStatus: "hard",
       rejectReason: null,
@@ -1513,15 +1514,17 @@ export class ProcurementService {
    * ①-8b 费用化：买回来直接进当期费用，不进库存台账、不做实物跟踪。
    * 需要跟踪实物时走 postInventory（①-8b 低值入库）。
    */
-  postExpense(actorId: string, poId: string): PurchaseOrder {
+  postExpense(actorId: string, poId: string, input: { recipientId?: string } = {}): PurchaseOrder {
     const actor = this.requireUser(actorId);
     const po = this.po(poId);
     this.requireWarehouseManager(actor);
     if (po.status !== "fully_received") this.fail("INVALID_STATE", "须全部收货后才能费用化", 409);
     if (po.disposition !== "expense") this.fail("NEED_ASSET_CARD", "去向为固定资产，请建卡", 409);
     if (po.dispositionDone) this.fail("INVALID_STATE", "去向已办理", 409);
+    const recipient = this.dispositionRecipient(input.recipientId);
     po.dispositionMode = "expense";
     po.dispositionDone = true;
+    po.dispositionRecipientId = recipient.id;
     po.updatedAt = this.now();
     this.audit({
       entity: "PO",
@@ -1529,7 +1532,7 @@ export class ProcurementService {
       fromStatus: po.status,
       toStatus: po.status,
       actorId: actor.id,
-      comment: "费用化：直接进当期费用，不入库存、不做实物台账",
+      comment: `费用化：直接进当期费用，不入库存、不做实物台账；领用人 ${recipient.displayName}`,
       skipped: false,
     });
     return clone(po);
@@ -1542,7 +1545,7 @@ export class ProcurementService {
   async postInventory(
     actorId: string,
     poId: string,
-    input: { warehouseId?: string; location?: string } = {},
+    input: { warehouseId?: string; location?: string; recipientId?: string } = {},
   ): Promise<{ po: PurchaseOrder; items: InventoryItem[] }> {
     const actor = this.requireUser(actorId);
     const po = this.po(poId);
@@ -1552,6 +1555,7 @@ export class ProcurementService {
     if (po.dispositionDone) this.fail("INVALID_STATE", "去向已办理", 409);
     if (po.lines.length === 0) this.fail("INVALID_STATE", "采购单没有可入库的行项", 409);
     const warehouse = this.pickWarehouse(input.warehouseId);
+    const recipient = this.dispositionRecipient(input.recipientId);
     const location = (input.location ?? "").trim();
     const grn = this.confirmedGrns(po).at(-1) ?? null;
     const ack = await this.erp.pushAdminInbound({
@@ -1592,20 +1596,23 @@ export class ProcurementService {
         createdAt: now,
         updatedAt: now,
       };
+      // 入库即登记领用人：实物当场交给领用人，台账按领用记，归还仍走领用记录。
+      this.issueOnInbound(item, recipient, actor, now);
       this.store.inventory.set(item.id, item);
       this.audit({
         entity: "INVT",
         entityId: item.id,
         fromStatus: null,
-        toStatus: "in_stock",
+        toStatus: item.status,
         actorId: actor.id,
-        comment: `低值入库：${line.itemName} × ${line.qty} → ${warehouse.name}${location ? " " + location : ""}`,
+        comment: `低值入库并领用：${line.itemName} × ${line.qty} → ${warehouse.name}${location ? " " + location : ""}，领用人 ${recipient.displayName}`,
         skipped: false,
       });
       return item;
     });
     po.dispositionMode = "inventory";
     po.dispositionDone = true;
+    po.dispositionRecipientId = recipient.id;
     po.updatedAt = now;
     this.audit({
       entity: "PO",
@@ -1613,13 +1620,30 @@ export class ProcurementService {
       fromStatus: po.status,
       toStatus: po.status,
       actorId: actor.id,
-      comment: `低值入库：生成 ${items.length} 条台账，进入行政入库队列`,
+      comment: `低值入库：生成 ${items.length} 条台账，领用人 ${recipient.displayName}，进入行政入库队列`,
       skipped: false,
     });
     return { po: clone(po), items: items.map((item) => clone(item)) };
   }
 
   /** ①-8b 领用：记谁领了、领了几件、什么时候领的，可分批。 */
+  /** 低值入库当场交给领用人：整行数量记一条领用，状态按领用自动算。 */
+  private issueOnInbound(item: InventoryItem, recipient: User, actor: User, now: string): void {
+    if (item.qty <= 0) return;
+    item.issues.push({
+      id: this.store.nextId("ISSUE"),
+      qty: item.qty,
+      recipientId: recipient.id,
+      issuedById: actor.id,
+      issuedAt: now,
+      returnedAt: null,
+      returnReason: null,
+      note: "入库即领用",
+    });
+    item.issuedQty = item.qty;
+    item.status = this.inventoryStatus(item);
+  }
+
   issueInventory(
     actorId: string,
     itemId: string,
@@ -4061,6 +4085,7 @@ export class ProcurementService {
       disposition: "unset",
       dispositionMode: null,
       dispositionDone: false,
+      dispositionRecipientId: null,
       erpInboundRefs: [],
     };
     this.store.expenses.set(expense.id, expense);
@@ -4458,15 +4483,17 @@ export class ProcurementService {
   }
 
   /** 员工垫付的费用化：进当期费用，不入库存。与公司采购费用化同一口径。 */
-  postReimbursementExpense(actorId: string, expenseId: string): ExpenseClaim {
+  postReimbursementExpense(actorId: string, expenseId: string, input: { recipientId?: string } = {}): ExpenseClaim {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
     this.requireWarehouseManager(actor);
     if (expense.status !== "paid") this.fail("INVALID_STATE", "须出纳打款后才能费用化", 409);
     if (expense.disposition !== "expense") this.fail("NEED_ASSET_CARD", "去向为固定资产，请建卡", 409);
     if (expense.dispositionDone) this.fail("INVALID_STATE", "去向已办理", 409);
+    const recipient = this.dispositionRecipient(input.recipientId);
     expense.dispositionMode = "expense";
     expense.dispositionDone = true;
+    expense.dispositionRecipientId = recipient.id;
     expense.updatedAt = this.now();
     this.audit({
       entity: "EXP",
@@ -4474,7 +4501,7 @@ export class ProcurementService {
       fromStatus: expense.status,
       toStatus: expense.status,
       actorId: actor.id,
-      comment: `费用化：按报销金额 ${expense.amount} 直接进当期费用，不入库存、不做实物台账；付款口径 员工预付 ${this.expenseAdvanceAmount(expense)} − 报销 ${expense.amount}`,
+      comment: `费用化：按报销金额 ${expense.amount} 直接进当期费用，不入库存、不做实物台账；领用人 ${recipient.displayName}；付款口径 员工预付 ${this.expenseAdvanceAmount(expense)} − 报销 ${expense.amount}`,
       skipped: false,
     });
     return clone(expense);
@@ -4512,7 +4539,7 @@ export class ProcurementService {
   async postReimbursementInventory(
     actorId: string,
     expenseId: string,
-    input: { warehouseId?: string; location?: string } = {},
+    input: { warehouseId?: string; location?: string; recipientId?: string } = {},
   ): Promise<{ expense: ExpenseClaim; items: InventoryItem[] }> {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
@@ -4523,6 +4550,7 @@ export class ProcurementService {
     const lines = this.expenseInboundLines(expense);
     if (!lines.length) this.fail("INVALID_STATE", "报销单没有可入库的行项", 409);
     const warehouse = this.pickWarehouse(input.warehouseId);
+    const recipient = this.dispositionRecipient(input.recipientId);
     const location = (input.location ?? "").trim();
     const ack = await this.erp.pushAdminInbound({
       sourceDocNo: expense.docNo,
@@ -4562,20 +4590,22 @@ export class ProcurementService {
         createdAt: now,
         updatedAt: now,
       };
+      this.issueOnInbound(item, recipient, actor, now);
       this.store.inventory.set(item.id, item);
       this.audit({
         entity: "INVT",
         entityId: item.id,
         fromStatus: null,
-        toStatus: "in_stock",
+        toStatus: item.status,
         actorId: actor.id,
-        comment: `低值入库（员工垫付 报销 ${expense.docNo}）：${line.itemName} × ${line.qty} → ${warehouse.name}${location ? " " + location : ""}`,
+        comment: `低值入库并领用（员工垫付 报销 ${expense.docNo}）：${line.itemName} × ${line.qty} → ${warehouse.name}${location ? " " + location : ""}，领用人 ${recipient.displayName}`,
         skipped: false,
       });
       return item;
     });
     expense.dispositionMode = "inventory";
     expense.dispositionDone = true;
+    expense.dispositionRecipientId = recipient.id;
     expense.updatedAt = now;
     this.audit({
       entity: "EXP",
@@ -4583,7 +4613,7 @@ export class ProcurementService {
       fromStatus: expense.status,
       toStatus: expense.status,
       actorId: actor.id,
-      comment: `低值入库：按报销 ${expense.docNo} 生成 ${items.length} 条台账，付款口径 员工预付 ${this.expenseAdvanceAmount(expense)} − 报销 ${expense.amount}`,
+      comment: `低值入库：按报销 ${expense.docNo} 生成 ${items.length} 条台账，领用人 ${recipient.displayName}，付款口径 员工预付 ${this.expenseAdvanceAmount(expense)} − 报销 ${expense.amount}`,
       skipped: false,
     });
     return { expense: clone(expense), items: items.map((item) => clone(item)) };
@@ -6227,6 +6257,13 @@ export class ProcurementService {
       this.fail("INVALID_BUDGET", "预算编号仅允许字母、数字、下划线和连字符");
     }
     return text;
+  }
+
+  /** 费用化 / 低值入库的领用人：必填，必须是已启用的人。 */
+  private dispositionRecipient(raw: unknown): User {
+    const id = typeof raw === "string" ? raw.trim() : "";
+    if (!id) this.fail("INVALID_INPUT", "领用人不能为空");
+    return this.requireCustodian(id);
   }
 
   private requireCustodian(id: string): User {

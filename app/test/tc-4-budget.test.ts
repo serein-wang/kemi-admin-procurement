@@ -125,7 +125,7 @@ test("TC-Q8 下 PO 把软占用转成硬占用，取消或付款后关闭才释�
 
     const paidPo = await issueTermsPo(app, people, { unitPrice: "200.00", paymentTerms: "after_delivery", purpose: "付完关闭" });
     assert.equal((await call(app, people.applicant, "POST", `/api/po/${paidPo.id}/receive`, { result: "accepted" })).status, 200);
-    assert.equal((await call(app, people.admin, "POST", `/api/po/${paidPo.id}/expense`)).status, 200);
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${paidPo.id}/expense`, { recipientId: people.admin.user.id })).status, 200);
     assert.equal(
       (
         await call(app, people.finance, "POST", "/api/invoices", {

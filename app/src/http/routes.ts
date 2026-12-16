@@ -490,7 +490,10 @@ export async function registerRoutes(
 
   app.post("/api/po/:id/expense", async (request) => {
     const session = requireSession(request);
-    return handle.service.postExpense(session.userId, (request.params as { id: string }).id);
+    const input = body(request);
+    return handle.service.postExpense(session.userId, (request.params as { id: string }).id, {
+      recipientId: typeof input.recipientId === "string" ? input.recipientId : undefined,
+    });
   });
 
   app.post("/api/po/:id/inventory", async (request) => {
@@ -499,6 +502,7 @@ export async function registerRoutes(
     return handle.service.postInventory(session.userId, (request.params as { id: string }).id, {
       warehouseId: typeof input.warehouseId === "string" ? input.warehouseId : undefined,
       location: typeof input.location === "string" ? input.location : undefined,
+      recipientId: typeof input.recipientId === "string" ? input.recipientId : undefined,
     });
   });
 
@@ -1099,7 +1103,10 @@ export async function registerRoutes(
 
   app.post("/api/exp/:id/expense", async (request) => {
     const session = requireSession(request);
-    return handle.service.postReimbursementExpense(session.userId, (request.params as { id: string }).id);
+    const input = body(request);
+    return handle.service.postReimbursementExpense(session.userId, (request.params as { id: string }).id, {
+      recipientId: typeof input.recipientId === "string" ? input.recipientId : undefined,
+    });
   });
 
   app.post("/api/exp/:id/inventory", async (request) => {
@@ -1108,6 +1115,7 @@ export async function registerRoutes(
     return handle.service.postReimbursementInventory(session.userId, (request.params as { id: string }).id, {
       warehouseId: typeof input.warehouseId === "string" ? input.warehouseId : undefined,
       location: typeof input.location === "string" ? input.location : undefined,
+      recipientId: typeof input.recipientId === "string" ? input.recipientId : undefined,
     });
   });
 

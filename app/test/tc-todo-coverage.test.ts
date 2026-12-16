@@ -89,7 +89,7 @@ test("①-12 / ①-13 付款单：财务批准、总经理、出纳付款都进�
     // 货到付款：验收 → 费用化 → 发票 → 匹配 → 发起付款
     const po = await issueTermsPo(app, people, { unitPrice: "2000.00", paymentTerms: "after_delivery", purpose: "付款待办" });
     await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" });
-    await call(app, people.admin, "POST", `/api/po/${po.id}/expense`);
+    await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id });
     await call(app, people.finance, "POST", "/api/invoices", { poId: po.id, invoiceNo: "INV-TODO-1", invoiceType: "special", amount: "2000.00", tax: "0.00" });
     await call(app, people.finance, "POST", "/api/matches", { poId: po.id });
     const pay = await call(app, people.admin, "POST", "/api/payments", { poId: po.id });
@@ -155,7 +155,7 @@ test("采购单与请购的办理步骤也在待办里：比价、下单、收�
     assert.match(disposeTodo.step, /建卡/);
 
     // 处置完没发票 → 财务 ①-9
-    await call(app, people.admin, "POST", `/api/po/${po.body.id}/expense`);
+    await call(app, people.admin, "POST", `/api/po/${po.body.id}/expense`, { recipientId: people.admin.user.id });
     const invoiceTodo = find(await todosOf(app, people.finance), po.body.id);
     assert.ok(invoiceTodo, "处置完必须进财务 ①-9 登记发票待办");
     assert.match(invoiceTodo.step, /登记进项发票/);
@@ -260,7 +260,7 @@ test("核销预付必须进财务待办；核销出溢付后，退款与挂账�
     assert.equal(find(await todosOf(app, people.finance), prepayId), undefined, "三单匹配前不该出现核销待办");
 
     assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" })).status, 200);
-    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`)).status, 200);
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id })).status, 200);
     assert.equal(
       (await call(app, people.finance, "POST", "/api/invoices", {
         poId: po.id,
@@ -347,7 +347,7 @@ test("付完款最后一步也在待办里：行政关闭采购单并释放预�
     const people = await loginActors(app);
     const po = await issueTermsPo(app, people, { unitPrice: "2000.00", paymentTerms: "after_delivery", purpose: "关单待办" });
     assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" })).status, 200);
-    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`)).status, 200);
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id })).status, 200);
     assert.equal(
       (await call(app, people.finance, "POST", "/api/invoices", {
         poId: po.id,

@@ -38,7 +38,7 @@ async function toReadyForPo(app: FastifyInstance, people: People, unitPrice = "1
 async function toMatched(app: FastifyInstance, people: People, invoiceNo: string) {
   const po = await issueTermsPo(app, people, { unitPrice: "100.00", paymentTerms: "after_delivery" });
   assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" })).status, 200);
-  assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`)).status, 200);
+  assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id })).status, 200);
   const invoice = await call(app, people.finance, "POST", "/api/invoices", {
     poId: po.id,
     invoiceNo,
@@ -384,7 +384,7 @@ test("①-P5 / ①-P6 预付可退回，①-P8 核销可撤销", async () => {
     assert.equal((await call(app, people.finance, "POST", `/api/prepay/${prepayId}/accrue`, { voucherRef: "VCH-RB" })).status, 200);
     assert.equal(handle.store.pos.get(po.id)?.status, "awaiting_receipt");
     assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" })).status, 200);
-    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`)).status, 200);
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id })).status, 200);
     assert.equal(
       (
         await call(app, people.finance, "POST", "/api/invoices", {

@@ -33,18 +33,18 @@ test("①-8b 费用化不入库存，低值入库生成台账，领用与归还�
 
     // 费用化：不入库存、不产生台账
     const expPo = await receivedLowValue(app, people, 2, "50.00");
-    const expense = await call(app, people.admin, "POST", `/api/po/${expPo.id}/expense`);
+    const expense = await call(app, people.admin, "POST", `/api/po/${expPo.id}/expense`, { recipientId: people.admin.user.id });
     assert.equal(expense.status, 200, JSON.stringify(expense.body));
     assert.equal(expense.body.dispositionMode, "expense");
     assert.equal(handle.store.inventory.size, 0);
     assert.equal(erp.calls.length, 0);
     // 已费用化后不能再入库
-    const lateInbound = await call(app, people.admin, "POST", `/api/po/${expPo.id}/inventory`, { warehouseId: "WH-001" });
+    const lateInbound = await call(app, people.admin, "POST", `/api/po/${expPo.id}/inventory`, { recipientId: people.admin.user.id, warehouseId: "WH-001" });
     assert.equal(lateInbound.status, 409);
 
     // 低值入库：生成台账
     const po = await receivedLowValue(app, people, 5, "100.00");
-    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, {
+    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { recipientId: people.admin.user.id,
       warehouseId: "WH-001",
       location: "B 架",
     });
@@ -54,30 +54,32 @@ test("①-8b 费用化不入库存，低值入库生成台账，领用与归还�
     const itemId = inbound.body.items[0].id as string;
     assert.equal(inbound.body.items[0].itemName, "显示器");
     assert.equal(inbound.body.items[0].qty, 5);
-    assert.equal(inbound.body.items[0].issuedQty, 0);
-    assert.equal(inbound.body.items[0].status, "in_stock");
+    // 领用人在入库时就定下来：整行当场记一条领用，台账状态随之为 issued。
+    assert.equal(inbound.body.items[0].issuedQty, 5);
+    assert.equal(inbound.body.items[0].status, "issued");
+    assert.equal(inbound.body.items[0].issues.length, 1);
+    assert.equal(inbound.body.items[0].issues[0].recipientId, people.admin.user.id);
+    assert.equal(inbound.body.items[0].issues[0].note, "入库即领用");
     assert.equal(inbound.body.items[0].warehouseId, "WH-001");
     assert.equal(inbound.body.items[0].location, "B 架");
     assert.equal(inbound.body.items[0].keeperId, people.admin.user.id);
     assert.equal(erp.calls.length, 1);
     assert.equal(erp.calls[0]?.sessionKind, "admin_inbound");
     // 已入库后不能再费用化
-    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`)).status, 409);
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id })).status, 409);
 
-    // 部分领用
-    const first = await call(app, people.admin, "POST", `/api/inventory/${itemId}/issue`, {
-      recipientId: people.applicant.user.id,
-      qty: 2,
-      note: "前台领用",
-    });
-    assert.equal(first.status, 200, JSON.stringify(first.body));
-    assert.equal(first.body.status, "partially_issued");
-    assert.equal(first.body.issuedQty, 2);
-    assert.equal(first.body.issues.length, 1);
-    assert.equal(first.body.issues[0].recipientId, people.applicant.user.id);
-    assert.equal(first.body.issues[0].issuedById, people.admin.user.id);
-    assert.ok(first.body.issues[0].issuedAt);
-    assert.equal(first.body.issues[0].returnedAt, null);
+    // 入库即领用后，不先归还就不能撤销去向。
+    const earlyUndo = await call(app, people.admin, "POST", `/api/po/${po.id}/undo-disposition`, { reason: "先试一下" });
+    assert.equal(earlyUndo.status, 409);
+    assert.equal(earlyUndo.body.error, "INVENTORY_ISSUED");
+
+    // 归还：台账回到在库，领用记录保留
+    const back = await call(app, people.admin, "POST", `/api/inventory/${itemId}/return`, { reason: "领用人退回" });
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.equal(back.body.status, "in_stock");
+    assert.equal(back.body.issuedQty, 0);
+    assert.equal(back.body.issues[0].returnedAt !== null, true);
+    assert.equal(back.body.issues[0].returnReason, "领用人退回");
 
     // 超量、非整数、不存在的人都拒
     assert.equal(
@@ -93,18 +95,26 @@ test("①-8b 费用化不入库存，低值入库生成台账，领用与归还�
       404,
     );
 
-    // 归还：台账回到在库，领用记录保留
-    const back = await call(app, people.admin, "POST", `/api/inventory/${itemId}/return`, { reason: "前台退回" });
-    assert.equal(back.status, 200, JSON.stringify(back.body));
-    assert.equal(back.body.status, "in_stock");
-    assert.equal(back.body.issuedQty, 0);
-    assert.equal(back.body.issues[0].returnedAt !== null, true);
-    assert.equal(back.body.issues[0].returnReason, "前台退回");
+    // 部分领用：只领 2 件
+    const first = await call(app, people.admin, "POST", `/api/inventory/${itemId}/issue`, {
+      recipientId: people.applicant.user.id,
+      qty: 2,
+      note: "前台领用",
+    });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(first.body.status, "partially_issued");
+    assert.equal(first.body.issuedQty, 2);
+    assert.equal(first.body.issues.length, 2);
+    const mine = first.body.issues.find((issue: { recipientId: string }) => issue.recipientId === people.applicant.user.id);
+    assert.equal(mine.issuedById, people.admin.user.id);
+    assert.ok(mine.issuedAt);
+    assert.equal(mine.returnedAt, null);
+    assert.equal(first.body.issues[0].returnedAt !== null, true);
 
-    // 全部领出后不能撤销去向，先归还才能撤销
+    // 剩下的 3 件也领出去后不能撤销去向，先归还才能撤销
     const all = await call(app, people.admin, "POST", `/api/inventory/${itemId}/issue`, {
       recipientId: people.cashier.user.id,
-      qty: 5,
+      qty: 3,
     });
     assert.equal(all.body.status, "issued");
     const blocked = await call(app, people.admin, "POST", `/api/po/${po.id}/undo-disposition`, { reason: "重新判定" });
@@ -125,7 +135,7 @@ test("①-8b 费用化不入库存，低值入库生成台账，领用与归还�
     const listed = await call(app, people.admin, "GET", "/api/workspace");
     const row = listed.body.inventory.find((item: { id: string }) => item.id === itemId);
     assert.equal(row.status, "cancelled");
-    assert.equal(row.issues.length, 2);
+    assert.equal(row.issues.length, 3);
 
     const audit = auditsOf(handle, "INVT", itemId).map((entry) => entry.comment).join("\n");
     assert.match(audit, /低值入库/);
@@ -144,21 +154,21 @@ test("①-8b 只有行政能办，财务和申请人不能替办；台账可按�
     const po = await receivedLowValue(app, people, 3, "100.00");
 
     assert.equal(
-      (await call(app, people.finance, "POST", `/api/po/${po.id}/inventory`, { warehouseId: "WH-001" })).status,
+      (await call(app, people.finance, "POST", `/api/po/${po.id}/inventory`, { recipientId: people.finance.user.id, warehouseId: "WH-001" })).status,
       403,
     );
     assert.equal(
-      (await call(app, people.applicant, "POST", `/api/po/${po.id}/inventory`, { warehouseId: "WH-001" })).status,
+      (await call(app, people.applicant, "POST", `/api/po/${po.id}/inventory`, { recipientId: people.applicant.user.id, warehouseId: "WH-001" })).status,
       403,
     );
 
     // 不选仓库直接拒绝
-    const noWarehouse = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, {});
+    const noWarehouse = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { recipientId: people.admin.user.id,});
     assert.equal(noWarehouse.status, 422);
     assert.equal(noWarehouse.body.error, "WAREHOUSE_REQUIRED");
     assert.equal(handle.store.inventory.size, 0);
 
-    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { warehouseId: "WH-002" });
+    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { recipientId: people.dept.user.id, warehouseId: "WH-002" });
     assert.equal(inbound.status, 200, JSON.stringify(inbound.body));
     const itemId = inbound.body.items[0].id as string;
     assert.equal(inbound.body.items[0].warehouseId, "WH-002");
@@ -170,18 +180,54 @@ test("①-8b 只有行政能办，财务和申请人不能替办；台账可按�
       (await call(app, people.finance, "POST", `/api/inventory/${itemId}/issue`, { recipientId: people.finance.user.id, qty: 1 })).status,
       403,
     );
-    const issued = await call(app, people.admin, "POST", `/api/inventory/${itemId}/issue`, {
-      recipientId: people.dept.user.id,
-      qty: 3,
-    });
-    assert.equal(issued.status, 200, JSON.stringify(issued.body));
-
+    // 入库即领用：领用人在入库时已登记，台账直接是已领用
     const listed = await call(app, people.applicant, "GET", "/api/workspace");
     const row = listed.body.inventory.find((item: { id: string }) => item.id === itemId);
     assert.equal(row.status, "issued");
     assert.equal(row.issuedQty, 3);
     assert.equal(row.issues[0].recipientId, people.dept.user.id);
     assert.equal(row.poId, po.id);
+  } finally {
+    await app.close();
+  }
+});
+
+test("①-8b 费用化与低值入库都要指定领用人：缺人拒办、办完记到单据上", async () => {
+  const { app, handle } = await boot();
+  try {
+    const people = await loginActors(app);
+
+    // 费用化：不填领用人直接拒绝，单据保持未办理
+    const costPo = await receivedLowValue(app, people, 2, "50.00");
+    const noRecipient = await call(app, people.admin, "POST", `/api/po/${costPo.id}/expense`, {});
+    assert.equal(noRecipient.status, 400);
+    assert.equal(noRecipient.body.error, "INVALID_INPUT");
+    assert.equal(handle.store.pos.get(costPo.id)?.dispositionDone, false);
+    const ghost = await call(app, people.admin, "POST", `/api/po/${costPo.id}/expense`, { recipientId: "USR-NOPE" });
+    assert.equal(ghost.status, 404);
+    const cost = await call(app, people.admin, "POST", `/api/po/${costPo.id}/expense`, {
+      recipientId: people.applicant.user.id,
+    });
+    assert.equal(cost.status, 200, JSON.stringify(cost.body));
+    assert.equal(cost.body.dispositionRecipientId, people.applicant.user.id);
+    const costAudit = auditsOf(handle, "PO", costPo.id).at(-1);
+    assert.match(costAudit?.comment ?? "", /领用人 申请人甲/);
+
+    // 低值入库：不填领用人同样拒绝，填了才生成台账并当场记领用
+    const stockPo = await receivedLowValue(app, people, 4, "30.00");
+    const noRecipientInbound = await call(app, people.admin, "POST", `/api/po/${stockPo.id}/inventory`, {
+      warehouseId: "WH-001",
+    });
+    assert.equal(noRecipientInbound.status, 400);
+    assert.equal(noRecipientInbound.body.error, "INVALID_INPUT");
+    assert.equal(handle.store.inventory.size, 0);
+    const inbound = await call(app, people.admin, "POST", `/api/po/${stockPo.id}/inventory`, {
+      warehouseId: "WH-001",
+      recipientId: people.dept.user.id,
+    });
+    assert.equal(inbound.status, 200, JSON.stringify(inbound.body));
+    assert.equal(inbound.body.po.dispositionRecipientId, people.dept.user.id);
+    assert.equal(inbound.body.items[0].issues[0].recipientId, people.dept.user.id);
   } finally {
     await app.close();
   }
@@ -212,10 +258,10 @@ test("仓库是主数据：可选、必须有、行政可新增，重名与越�
     );
 
     const po = await receivedLowValue(app, people, 2, "100.00");
-    const badWarehouse = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { warehouseId: "WH-999" });
+    const badWarehouse = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { recipientId: people.admin.user.id, warehouseId: "WH-999" });
     assert.equal(badWarehouse.status, 422);
     assert.equal(badWarehouse.body.error, "WAREHOUSE_NOT_FOUND");
-    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, {
+    const inbound = await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { recipientId: people.admin.user.id,
       warehouseId: created.body.id,
       location: "1 号架",
     });

@@ -238,6 +238,8 @@ export interface PurchaseOrder {
   /** ①-8 实际选定：①-8a 建卡、①-8b 费用化或低值入库。未办为 null。 */
   dispositionMode: "asset" | "expense" | "inventory" | null;
   dispositionDone: boolean;
+  /** 费用化 / 低值入库都必须记领用人：谁拿走、谁在用。 */
+  dispositionRecipientId: string | null;
   /** ①-8b stub 回执。无真实 erp-pro 调用。 */
   erpInboundRefs: string[];
   reserveStatus: ReserveStatus;
@@ -662,6 +664,8 @@ export interface ExpenseClaim {
   disposition: "unset" | "asset" | "expense";
   dispositionMode: "asset" | "expense" | "inventory" | null;
   dispositionDone: boolean;
+  /** 费用化 / 低值入库都必须记领用人：谁拿走、谁在用。 */
+  dispositionRecipientId: string | null;
   /** 低值入库 stub 回执。无真实 erp-pro 调用。 */
   erpInboundRefs: string[];
 }

@@ -25,7 +25,7 @@ async function readyToInvoice(
   const po = await issueTermsPo(app, people, { unitPrice: "1200.00", paymentTerms: "after_delivery" });
   const grn = await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" });
   assert.equal(grn.status, 200, JSON.stringify(grn.body));
-  const expense = await call(app, people.admin, "POST", `/api/po/${po.id}/expense`);
+  const expense = await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id });
   assert.equal(expense.status, 200, JSON.stringify(expense.body));
   return po;
 }

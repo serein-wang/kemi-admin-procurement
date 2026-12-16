@@ -17,7 +17,7 @@ async function buildTailPayment(app: Awaited<ReturnType<typeof boot>>["app"]) {
   await call(app, people.cashier, "POST", `/api/prepay/${prepayId}/pay`, { bankRef: "BANK-TAIL-FIX" });
   await call(app, people.finance, "POST", `/api/prepay/${prepayId}/accrue`, { voucherRef: "VCH-TAIL-FIX" });
   await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" });
-  await call(app, people.admin, "POST", `/api/po/${po.id}/expense`);
+  await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id });
   await call(app, people.finance, "POST", "/api/invoices", {
     poId: po.id,
     invoiceNo: "INV-TAIL-FIX",

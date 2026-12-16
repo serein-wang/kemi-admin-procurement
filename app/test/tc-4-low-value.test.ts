@@ -58,7 +58,7 @@ test("TC-Q7 低值仍走路径①：免比价、简化低额矩阵、可批量�
     assert.equal(batch.status, 200, JSON.stringify(batch.body));
     assert.equal(batch.body.qtyReceived, 10);
     assert.equal(handle.store.pos.get(po.body.id)?.disposition, "asset");
-    const expense = await call(app, people.admin, "POST", `/api/po/${po.body.id}/expense`);
+    const expense = await call(app, people.admin, "POST", `/api/po/${po.body.id}/expense`, { recipientId: people.admin.user.id });
     assert.equal(expense.status, 409);
     assert.equal(expense.body.error, "NEED_ASSET_CARD");
     assert.equal(erp.calls.length, 0);
@@ -103,7 +103,7 @@ test("TC-Q7 低值批量收货一次收完，标准单不能走批量，缺审�
     assert.equal(handle.store.pos.get(po.body.id)?.status, "fully_received");
     assert.equal(handle.store.pos.get(po.body.id)?.disposition, "expense");
     assert.equal(handle.store.grns.size, 1);
-    const inbound = await call(app, people.admin, "POST", `/api/po/${po.body.id}/inventory`, {
+    const inbound = await call(app, people.admin, "POST", `/api/po/${po.body.id}/inventory`, { recipientId: people.admin.user.id,
       warehouseId: "WH-001",
       location: "B 架",
     });
@@ -112,7 +112,10 @@ test("TC-Q7 低值批量收货一次收完，标准单不能走批量，缺审�
     assert.equal(inbound.body.items.length, 1);
     assert.equal(inbound.body.items[0].itemName, "回形针");
     assert.equal(inbound.body.items[0].qty, 10);
-    assert.equal(inbound.body.items[0].status, "in_stock");
+    // 入库即领用：领用人入库时就登记，台账当场是已领用
+    assert.equal(inbound.body.items[0].status, "issued");
+    assert.equal(inbound.body.items[0].issuedQty, 10);
+    assert.equal(inbound.body.items[0].issues[0].recipientId, people.admin.user.id);
     assert.equal(inbound.body.items[0].warehouseId, "WH-001");
     assert.equal(erp.calls.length, 1);
     assert.equal(erp.calls[0]?.lines[0]?.category, "low_value");

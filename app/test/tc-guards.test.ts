@@ -132,7 +132,7 @@ test("固资品类强制建卡，费用化接口拒绝", async () => {
     assert.equal(po.body.id.length > 0, true);
     const reloaded = await call(app, admin, "GET", `/api/po/${po.body.id}`);
     assert.equal(reloaded.body.disposition, "asset");
-    const expense = await call(app, admin, "POST", `/api/po/${po.body.id}/expense`);
+    const expense = await call(app, admin, "POST", `/api/po/${po.body.id}/expense`, { recipientId: admin.user.id });
     assert.equal(expense.status, 409);
     assert.equal(expense.body.error, "NEED_ASSET_CARD");
     const card = await call(app, admin, "POST", `/api/po/${po.body.id}/asset-card`, {

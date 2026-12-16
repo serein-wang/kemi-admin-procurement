@@ -23,12 +23,17 @@ async function lowValueInStock(app: Awaited<ReturnType<typeof boot>>["app"]) {
   });
   assert.equal(po.status, 200, JSON.stringify(po.body));
   await call(app, people.applicant, "POST", `/api/po/${po.body.id}/receive-batch`, { result: "accepted" });
-  const inbound = await call(app, people.admin, "POST", `/api/po/${po.body.id}/inventory`, {
+  const inbound = await call(app, people.admin, "POST", `/api/po/${po.body.id}/inventory`, { recipientId: people.admin.user.id,
     warehouseId: "WH-001",
     location: "A 架",
   });
   assert.equal(inbound.status, 200, JSON.stringify(inbound.body));
-  return { people, item: inbound.body.items[0] as { id: string; qty: number; issuedQty: number } };
+  const itemId = inbound.body.items[0].id as string;
+  // 低值入库要指定领用人，入库即领用；这里先把实物归还，台账回到在库供领用测试。
+  const back = await call(app, people.admin, "POST", `/api/inventory/${itemId}/return`, { reason: "夹具回到在库" });
+  assert.equal(back.status, 200, JSON.stringify(back.body));
+  assert.equal(back.body.status, "in_stock");
+  return { people, item: back.body as { id: string; qty: number; issuedQty: number } };
 }
 
 test("仓库台账每行带领用/归还，表单就地展开，只有仓库管理员能点", async () => {

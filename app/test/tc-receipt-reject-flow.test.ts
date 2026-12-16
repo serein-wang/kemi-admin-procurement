@@ -26,8 +26,8 @@ test("验收不合格后不能建卡、费用化、入库、登记发票或匹�
     });
     assert.equal(asset.status, 409, JSON.stringify(asset.body));
 
-    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, {})).status, 409);
-    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, {})).status, 409);
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id,})).status, 409);
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/inventory`, { recipientId: people.admin.user.id,})).status, 409);
     assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/close`, {})).status, 409);
 
     const invoice = await call(app, people.finance, "POST", "/api/invoices", {
@@ -85,7 +85,7 @@ test("验收不合格：转售后 → 售后完成 → 重新验收继续原流�
     assert.equal(started.body.afterSalesNote, "联系供应商换货");
 
     // 售后期间仍不能建卡/费用化
-    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, {})).status, 409);
+    assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id,})).status, 409);
 
     const done = await call(app, people.admin, "POST", `/api/po/${po.id}/after-sales-resolve`, {
       note: "已换新机",

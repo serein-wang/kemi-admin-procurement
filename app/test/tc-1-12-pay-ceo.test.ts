@@ -15,7 +15,7 @@ async function readyPayment(
     purpose: "付款矩阵夹具",
   });
   assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" })).status, 200);
-  assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`)).status, 200);
+  assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id })).status, 200);
   const invoice = await call(app, people.finance, "POST", "/api/invoices", {
     poId: po.id,
     invoiceNo,

@@ -2142,6 +2142,7 @@
         if (po.dispositionMode === "asset") poDetail.push("已建资产卡");
         if (po.dispositionMode === "expense") poDetail.push("已费用化（不入库存）");
         if (po.dispositionMode === "inventory") poDetail.push("已低值入库（见台账）");
+        if (po.dispositionRecipientId) poDetail.push("领用人 " + userName(po.dispositionRecipientId));
         if (po.erpInboundRefs.length) poDetail.push("入库 " + po.erpInboundRefs.join(","));
         if (po.receiptIssueReason) poDetail.push("验收不合格：" + po.receiptIssueReason);
         if (po.afterSalesNote) poDetail.push("售后：" + po.afterSalesNote);
@@ -2255,6 +2256,24 @@
           options.append(label);
           radios.push(radio);
         }
+        const recipientLabel = document.createElement("label");
+        recipientLabel.textContent = "领用人（谁拿走、谁在用）";
+        const recipient = document.createElement("select");
+        recipient.dataset.field = "disposition-recipient";
+        recipient.dataset.id = po.id;
+        recipient.required = true;
+        const recipientPlaceholder = document.createElement("option");
+        recipientPlaceholder.value = "";
+        recipientPlaceholder.textContent = "请选择领用人";
+        recipient.append(recipientPlaceholder);
+        for (const user of workspace.users) {
+          if (user.status && user.status !== "active") continue;
+          const option = document.createElement("option");
+          option.value = user.id;
+          option.textContent = user.displayName;
+          recipient.append(option);
+        }
+        recipientLabel.append(recipient);
         const warehouseLabel = document.createElement("label");
         warehouseLabel.textContent = "入库仓库";
         const warehouse = document.createElement("select");
@@ -2285,7 +2304,7 @@
         shelfLabel.append(shelf);
         const fields = document.createElement("div");
         fields.className = "disposition-fields";
-        fields.append(warehouseLabel, shelfLabel, button("确认去向", "disposition", po.id));
+        fields.append(recipientLabel, warehouseLabel, shelfLabel, button("确认去向", "disposition", po.id));
         const syncFields = () => {
           const picked = radios.find((row) => row.checked);
           const isInventory = picked && picked.value === "inventory";
@@ -3148,6 +3167,7 @@
       if (expense.status === "paid") {
         const modeLabel = { asset: "固定资产建卡", expense: "费用化", inventory: "低值入库" }[expense.dispositionMode] || "";
         expenseBits.push(expense.dispositionDone ? "去向 " + (modeLabel || "已办理") : "待建卡 / 费用化 / 低值入库");
+        if (expense.dispositionRecipientId) expenseBits.push("领用人 " + userName(expense.dispositionRecipientId));
       }
       meta.textContent = expenseBits.join(" · ");
       const actions = document.createElement("div");
@@ -3269,6 +3289,24 @@
             options.append(label);
             radios.push(radio);
           }
+          const recipientLabel = document.createElement("label");
+          recipientLabel.textContent = "领用人（谁拿走、谁在用）";
+          const recipient = document.createElement("select");
+          recipient.dataset.field = "exp-disposition-recipient";
+          recipient.dataset.id = expense.id;
+          recipient.required = true;
+          const recipientPlaceholder = document.createElement("option");
+          recipientPlaceholder.value = "";
+          recipientPlaceholder.textContent = "请选择领用人";
+          recipient.append(recipientPlaceholder);
+          for (const user of workspace.users) {
+            if (user.status && user.status !== "active") continue;
+            const option = document.createElement("option");
+            option.value = user.id;
+            option.textContent = user.displayName;
+            recipient.append(option);
+          }
+          recipientLabel.append(recipient);
           const warehouseLabel = document.createElement("label");
           warehouseLabel.textContent = "入库仓库";
           const warehouse = document.createElement("select");
@@ -3299,7 +3337,7 @@
           shelfLabel.append(shelf);
           const fields = document.createElement("div");
           fields.className = "disposition-fields";
-          fields.append(warehouseLabel, shelfLabel, button("确认去向", "exp-disposition", expense.id));
+          fields.append(recipientLabel, warehouseLabel, shelfLabel, button("确认去向", "exp-disposition", expense.id));
           const syncFields = () => {
             const picked = radios.find((row) => row.checked);
             const isInventory = picked && picked.value === "inventory";
@@ -4470,7 +4508,8 @@
           const mode = { asset: "固定资产建卡", expense: "费用化", inventory: "低值入库" }[doc.dispositionMode] || "";
           appendMetaLine(
             box,
-            "收货后处理 " + (doc.dispositionDone ? (mode || "已办理") : "待建卡 / 费用化 / 低值入库"),
+            "收货后处理 " + (doc.dispositionDone ? (mode || "已办理") : "待建卡 / 费用化 / 低值入库")
+              + (doc.dispositionRecipientId ? " · 领用人 " + userName(doc.dispositionRecipientId) : ""),
             "exp-disposition",
           );
         }
@@ -6458,32 +6497,38 @@
         if (act === "disposition") {
           const pickup = document.querySelector("input[name='disp-" + id + "']:checked");
           const mode = pickup ? pickup.value : "expense";
+          const recipientId = fieldValue("disposition-recipient", id);
+          if (!recipientId) throw new Error("费用化和低值入库都要选领用人");
           if (mode === "inventory") {
             await api("/api/po/" + id + "/inventory", {
               method: "POST",
               body: JSON.stringify({
                 warehouseId: fieldValue("inventory-warehouse", id),
                 location: fieldValue("inventory-shelf", id),
+                recipientId,
               }),
             });
           } else {
-            await api("/api/po/" + id + "/expense", { method: "POST", body: "{}" });
+            await api("/api/po/" + id + "/expense", { method: "POST", body: JSON.stringify({ recipientId }) });
           }
         }
         // 员工垫付的去向：费用化 / 低值入库二选一，或建固资卡。
         if (act === "exp-disposition") {
           const pickup = document.querySelector("input[name='exp-disp-" + id + "']:checked");
           const mode = pickup ? pickup.value : "expense";
+          const recipientId = fieldValue("exp-disposition-recipient", id);
+          if (!recipientId) throw new Error("费用化和低值入库都要选领用人");
           if (mode === "inventory") {
             await api("/api/exp/" + id + "/inventory", {
               method: "POST",
               body: JSON.stringify({
                 warehouseId: fieldValue("exp-inventory-warehouse", id),
                 location: fieldValue("exp-inventory-shelf", id),
+                recipientId,
               }),
             });
           } else {
-            await api("/api/exp/" + id + "/expense", { method: "POST", body: "{}" });
+            await api("/api/exp/" + id + "/expense", { method: "POST", body: JSON.stringify({ recipientId }) });
           }
         }
         if (act === "exp-asset") {
