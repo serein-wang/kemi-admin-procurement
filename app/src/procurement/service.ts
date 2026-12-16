@@ -3798,6 +3798,9 @@ export class ProcurementService {
       rfqShortReason: null,
       rfqCheckedById: null,
       rfqCheckedAt: null,
+      rfqSelectedQuoteId: null,
+      rfqSelectedById: null,
+      rfqSelectedAt: null,
       consumedByExpenseId: null,
       rejectReason: null,
       lines,
@@ -3983,8 +3986,8 @@ export class ProcurementService {
     pre.rfqDone = true;
     pre.rfqCheckedById = actor.id;
     pre.rfqCheckedAt = now;
-    const needFinance = pre.financeGate === "required";
-    pre.status = needFinance ? "dept_approved" : "approved";
+    // 登记完不直接往下走：报价要回给申请人看，他选定按哪家买才继续。
+    pre.status = "rfq_done";
     pre.updatedAt = now;
     const lowest = normalized.reduce((min, quote) => (compareAmount(quote.amount, min) < 0 ? quote.amount : min), normalized[0]!.amount);
     const diff = formatAmount(parseAmount(pre.amount) - parseAmount(lowest));
@@ -3998,7 +4001,48 @@ export class ProcurementService {
         ? `${quotes.length} 家比价（不足 3 家：${shortReason}）`
         : `${quotes.length} 家比价`)
         + `；申请 ${pre.amount}，最低报价 ${lowest}，差额 ${diff}`
-        + (fileCount ? `；附报价单附件 ${fileCount} 个` : ""),
+        + (fileCount ? `；附报价单附件 ${fileCount} 个` : "")
+        + "；待申请人确认按哪家买",
+      skipped: false,
+    });
+    return clone(pre);
+  }
+
+  /**
+   * 申请人看完行政登记的报价，选定按哪家买。
+   * 选完才继续：达报销限额转财务加签，未达直接批准；之后才能垫付、报销。
+   */
+  confirmPreRfq(actorId: string, preId: string, quoteId: string, comment?: string): PreApproval {
+    const actor = this.requireUser(actorId);
+    const pre = this.preApproval(preId);
+    this.requireRole(actor, "applicant");
+    if (pre.applicantId !== actor.id) {
+      this.fail("FORBIDDEN_ROLE", "只有申请人本人可以选定报价", 403);
+    }
+    this.assertStatus(pre.status, "rfq_done", "事前申请");
+    const selected = (pre.rfqQuotes || []).find((quote) => quote.id === quoteId);
+    if (!selected) {
+      this.fail("RFQ_QUOTE_NOT_FOUND", "选定的报价不属于这张事前申请，请刷新后重选", 422);
+    }
+    const needFinance = pre.financeGate === "required";
+    const from = pre.status;
+    const now = this.now();
+    pre.rfqSelectedQuoteId = selected.id;
+    pre.rfqSelectedById = actor.id;
+    pre.rfqSelectedAt = now;
+    pre.status = needFinance ? "dept_approved" : "approved";
+    pre.updatedAt = now;
+    const diff = formatAmount(parseAmount(pre.amount) - parseAmount(selected.amount));
+    this.audit({
+      entity: "PRE",
+      entityId: pre.id,
+      fromStatus: from,
+      toStatus: pre.status,
+      actorId: actor.id,
+      comment: this.note(
+        `申请人确认比价：选定 ${selected.vendorName} ${selected.amount}；申请 ${pre.amount}，差额 ${diff}`,
+        comment,
+      ),
       skipped: false,
     });
     if (!needFinance) {
@@ -4125,6 +4169,7 @@ export class ProcurementService {
       pre.status !== "draft"
       && pre.status !== "submitted"
       && pre.status !== "rfq_pending"
+      && pre.status !== "rfq_done"
       && pre.status !== "dept_approved"
       && pre.status !== "approved"
       && pre.status !== "rejected"
@@ -5126,6 +5171,9 @@ export class ProcurementService {
       } else if (roles.has("admin") && pre.status === "rfq_pending") {
         // 比价要填表，不给一键动作：待办卡片直接换成事前申请卡片，报价表就在待办里。
         items.push(this.todoItem("PRE", pre, pre.purpose, "admin", "行政专员比价"));
+      } else if (isApplicant(pre) && pre.status === "rfq_done") {
+        // 报价回给申请人选定：同样不给一键动作，选单就在待办卡片里。
+        items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", "看报价，选定按哪家买"));
       } else if (roles.has("finance") && pre.status === "dept_approved" && pre.financeGate === "required") {
         items.push(this.todoItem("PRE", pre, pre.purpose, "finance", "财务加签", { action: "pre-cosign", actionLabel: "加签", rejectAction: "pre-cosign-reject" }));
       } else if (isApplicant(pre) && pre.status === "approved" && !pre.consumedByExpenseId && !this.liveExpenseOfPre(pre.id)) {
@@ -5593,6 +5641,9 @@ export class ProcurementService {
     pre.rfqShortReason = null;
     pre.rfqCheckedById = null;
     pre.rfqCheckedAt = null;
+    pre.rfqSelectedQuoteId = null;
+    pre.rfqSelectedById = null;
+    pre.rfqSelectedAt = null;
   }
 
   private reimburseCeoRequired(amount: string, currency: CurrencyCode): boolean {

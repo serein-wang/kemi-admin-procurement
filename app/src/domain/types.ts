@@ -65,6 +65,8 @@ export type PreStatus =
   | "submitted"
   /** 部门已批，金额达比价门槛：等行政专员登记市场报价。 */
   | "rfq_pending"
+  /** 行政已登记市场报价：等申请人看报价、选定按哪家买。 */
+  | "rfq_done"
   /** 部门已批；金额超报销限额时等财务加签，加签后才 approved。 */
   | "dept_approved"
   | "approved"
@@ -602,6 +604,10 @@ export interface PreApproval {
   rfqShortReason: string | null;
   rfqCheckedById: string | null;
   rfqCheckedAt: string | null;
+  /** 申请人看完报价后选定按哪家买（对应 rfqQuotes[].id）。 */
+  rfqSelectedQuoteId: string | null;
+  rfqSelectedById: string | null;
+  rfqSelectedAt: string | null;
   consumedByExpenseId: string | null;
   /** 最近一次驳回理由。重新提交或取消后清空；已取消及其他终态不再展示。 */
   rejectReason: string | null;

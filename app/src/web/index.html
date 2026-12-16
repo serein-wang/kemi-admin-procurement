@@ -552,6 +552,27 @@
     /* 空附件在报价行里只留「＋ 上传附件」按钮，不再占一行写「未上传」。 */
     .pre-rfq .row .rfq-attach .attach-files > .hint { display: none; }
     .pre-rfq > input, .pre-rfq textarea { width: 100%; }
+    /* 申请人选报价：一行一家，左侧单选，选中整行描边 */
+    .rfq-pick { display: flex; flex-direction: column; gap: 6px; }
+    .rfq-pick-row {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+      background: #fff; cursor: pointer;
+    }
+    .rfq-pick-row:hover { border-color: #9db8de; }
+    .rfq-pick-row:has(input:checked) { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(37, 99, 235, .12); }
+    .rfq-pick-row input[type="radio"] {
+      margin: 0; flex: none; width: 16px; height: 16px; min-width: 0; max-width: none;
+      padding: 0; accent-color: var(--blue);
+    }
+    .rfq-pick-row strong { min-width: 96px; }
+    .rfq-pick-amount { font-variant-numeric: tabular-nums; min-width: 110px; text-align: right; }
+    .rfq-pick-tag {
+      font-size: 11px; line-height: 18px; padding: 0 6px; border-radius: 999px;
+      color: #1c7c3f; background: #e7f7ec; border: 1px solid #b7e3c4;
+    }
+    .rfq-pick-file a { font-size: 12px; color: var(--blue); text-decoration: none; }
+    .rfq-pick-file a:hover { text-decoration: underline; }
     .rfq-attach { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
     .rfq-attach .attach-files { gap: 4px; }
     .rfq-attach .attach-chip { max-width: 100%; font-size: 11px; padding: 2px 6px; }
@@ -1296,6 +1317,7 @@
         consumed_by_expense: "已报销",
         expired: "已过期",
         rfq_pending: "待行政比价",
+        rfq_done: "待申请人确认比价",
         ticket_checked: "已审票",
         payment_approved: "待打款",
         active: "在用",
@@ -3070,12 +3092,17 @@
       meta.className = "meta";
       const preMeta = ["事前", statusLabel(pre.status)];
       if (pre.status === "rfq_pending") preMeta.push("部门已批，达比价门槛，等行政专员比价");
+      if (pre.status === "rfq_done") preMeta.push("行政已登记报价，等申请人选定按哪家买");
       if (pre.status === "dept_approved") preMeta.push("部门已批，达报销限额，等财务加签后才可提报销");
       const preQuotes = Array.isArray(pre.rfqQuotes) ? pre.rfqQuotes : [];
       if (pre.rfqDone && preQuotes.length) {
         const lowest = preQuotes.reduce((min, quote) => (Number(quote.amount) < Number(min) ? quote.amount : min), preQuotes[0].amount);
+        const picked = pre.rfqSelectedQuoteId
+          ? preQuotes.find((quote) => quote.id === pre.rfqSelectedQuoteId)
+          : null;
         preMeta.push("比价 " + preQuotes.length + " 家 · 最低 " + money(lowest) + " " + (pre.currency || "")
           + "（申请 " + money(pre.amount) + "）");
+        if (picked) preMeta.push("选定 " + picked.vendorName + " " + money(picked.amount) + " " + (pre.currency || ""));
         if (pre.rfqShortReason) preMeta.push("不足 3 家：" + pre.rfqShortReason);
       } else if (pre.rfqRequired === false && pre.status !== "draft" && pre.status !== "submitted") {
         preMeta.push("比价 未达门槛，已跳过");
@@ -3096,12 +3123,16 @@
         actions.append(preRfqForm(pre));
         actions.append(button("退回申请人", "pre-rfq-reject", pre.id, "danger"));
       }
+      // 报价由申请人选定：选定后才继续往下（达限额转财务加签，未达直接批准）。
+      if (pre.status === "rfq_done" && me && me.id === pre.applicantId) {
+        actions.append(preRfqConfirmForm(pre));
+      }
       // 财务加签是部门批后的下一关：超报销限额的事前要财务加签通过才可提报销。
       if (pre.status === "dept_approved" && hasRole("finance")) {
         actions.append(button("财务加签", "pre-cosign", pre.id));
         actions.append(button("加签退回", "pre-cosign-reject", pre.id, "danger"));
       }
-      if ((pre.status === "draft" || pre.status === "submitted" || pre.status === "rfq_pending" || pre.status === "dept_approved" || pre.status === "approved" || pre.status === "rejected") && me && me.id === pre.applicantId && !pre.consumedByExpenseId) {
+      if ((pre.status === "draft" || pre.status === "submitted" || pre.status === "rfq_pending" || pre.status === "rfq_done" || pre.status === "dept_approved" || pre.status === "approved" || pre.status === "rejected") && me && me.id === pre.applicantId && !pre.consumedByExpenseId) {
         actions.append(button("取消申请", "pre-cancel", pre.id, "danger"));
       }
       if (pre.status === "approved" && me && me.id === pre.applicantId) {
@@ -3238,6 +3269,88 @@
       }
 
       draw();
+      return wrap;
+    }
+
+    /**
+     * 申请人看行政登记的报价，选定按哪家买。
+     * 选完这张事前单才继续往下（达报销限额转财务加签），之后才能垫付、报销。
+     */
+    function preRfqConfirmForm(pre) {
+      const quotes = Array.isArray(pre.rfqQuotes) ? pre.rfqQuotes : [];
+      if (!quotes.length) {
+        const empty = document.createElement("div");
+        empty.className = "hint";
+        empty.textContent = "这张事前单没有可选的报价，请联系行政专员重新登记。";
+        return empty;
+      }
+      const lowest = quotes.reduce(
+        (best, quote) => (Number(quote.amount) < Number(best.amount) ? quote : best),
+        quotes[0],
+      );
+      const zone = document.createElement("div");
+      zone.className = "rfq-zone";
+      const head = document.createElement("div");
+      head.className = "rfq-matrix-head";
+      head.textContent = "行政已登记 " + quotes.length + " 家报价：选定按哪家去买，这张事前单才继续往下"
+        + (pre.financeGate === "required" ? "（还要财务加签）" : "")
+        + "。选定后转成垫付、报销，报销按实际发票金额结算。";
+      const list = document.createElement("div");
+      list.className = "rfq-pick";
+      const selectedId = pre.rfqSelectedQuoteId || lowest.id;
+      for (const quote of quotes) {
+        const row = document.createElement("label");
+        row.className = "rfq-pick-row";
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "pre-rfq-pick-" + pre.id;
+        radio.value = quote.id;
+        radio.dataset.field = "pre-rfq-pick";
+        radio.dataset.id = pre.id;
+        radio.checked = quote.id === selectedId;
+        const name = document.createElement("strong");
+        name.textContent = quote.vendorName;
+        const amount = document.createElement("span");
+        amount.className = "rfq-pick-amount";
+        amount.textContent = money(quote.amount) + " " + (pre.currency || "");
+        row.append(radio, name, amount);
+        if (quote.id === lowest.id) {
+          const tag = document.createElement("span");
+          tag.className = "rfq-pick-tag";
+          tag.textContent = "最低";
+          row.append(tag);
+        }
+        if (quote.note) {
+          const note = document.createElement("span");
+          note.className = "hint";
+          note.textContent = quote.note;
+          row.append(note);
+        }
+        for (const file of quote.files || []) {
+          const chip = document.createElement("span");
+          chip.className = "rfq-pick-file";
+          const link = document.createElement("a");
+          link.href = file.id
+            ? PREFIX + "/api/attachments/" + encodeURIComponent(file.id)
+            : file.dataUrl;
+          if (!file.id) link.download = file.name;
+          link.target = "_blank";
+          link.rel = "noopener";
+          link.textContent = file.name;
+          chip.append(link);
+          row.append(chip);
+        }
+        list.append(row);
+      }
+      const shortHint = document.createElement("div");
+      shortHint.className = "hint";
+      shortHint.textContent = pre.rfqShortReason
+        ? "不足 3 家原因：" + pre.rfqShortReason
+        : "选定哪家就按那家去买；申请金额与选定报价的差额只记审计，不拦流程。";
+      const wrap = document.createElement("div");
+      wrap.className = "pre-rfq";
+      zone.append(head, list);
+      wrap.append(zone, shortHint, button("选定并继续", "pre-rfq-confirm", pre.id));
       return wrap;
     }
 
@@ -6962,6 +7075,19 @@
             body: JSON.stringify({ quotes, shortQuoteReason }),
           });
           preRfqDrafts.delete(id);
+        }
+        if (act === "pre-rfq-confirm") {
+          const picked = document.querySelector(
+            "[data-field='pre-rfq-pick'][data-id='" + id + "']:checked",
+          );
+          if (!picked) {
+            notice("error", "先选一家报价，再点「选定并继续」");
+            return;
+          }
+          await api("/api/pre/" + id + "/rfq-confirm", {
+            method: "POST",
+            body: JSON.stringify({ quoteId: picked.value }),
+          });
         }
         if (act === "exp-ticket") await api("/api/exp/" + id + "/ticket-check", { method: "POST", body: "{}" });
         if (act === "exp-ceo") await api("/api/exp/" + id + "/ceo-approve", { method: "POST", body: "{}" });

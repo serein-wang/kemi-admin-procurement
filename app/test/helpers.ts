@@ -179,7 +179,7 @@ export async function loginActors(app: FastifyInstance) {
 
 /**
  * 事前侧的行政比价：申请金额达 THR_*_RFQ 时，部门批完会停在 `rfq_pending`，
- * 要先由行政登记 3 家市场报价才轮到财务加签；未达门槛的原样返回。
+ * 行政登记 3 家报价后回给申请人选定，选定完才轮到财务加签；未达门槛的原样返回。
  */
 export async function clearPreRfq(
   app: FastifyInstance,
@@ -198,7 +198,11 @@ export async function clearPreRfq(
     ],
   });
   assert.equal(quoted.status, 200, JSON.stringify(quoted.body));
-  return quoted.body as { status: string };
+  assert.equal(quoted.body.status, "rfq_done");
+  const quoteId = String(quoted.body.rfqQuotes[0].id);
+  const confirmed = await call(app, people.applicant, "POST", `/api/pre/${preId}/rfq-confirm`, { quoteId });
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+  return confirmed.body as { status: string };
 }
 
 /** 事前一路批到底：部门审批 → 比价（达门槛时）→ 财务加签（达限额时）。 */
@@ -218,7 +222,11 @@ export async function approvePreFully(
       ],
     });
     assert.equal(quoted.status, 200, JSON.stringify(quoted.body));
-    current = quoted;
+    // 报价回给申请人选定，选定后才往下。
+    current = await call(app, people.applicant, "POST", `/api/pre/${preId}/rfq-confirm`, {
+      quoteId: String(quoted.body.rfqQuotes[0].id),
+    });
+    assert.equal(current.status, 200, JSON.stringify(current.body));
   }
   if (current.body.status === "dept_approved" && current.body.financeGate === "required") {
     const cosigned = await call(app, people.finance, "POST", `/api/pre/${preId}/finance-cosign`);

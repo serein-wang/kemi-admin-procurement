@@ -973,6 +973,20 @@ export async function registerRoutes(
     );
   });
 
+  app.post("/api/pre/:id/rfq-confirm", async (request) => {
+    const session = requireSession(request);
+    const input = body(request);
+    const quoteId = typeof input.quoteId === "string" ? input.quoteId.trim() : "";
+    if (!quoteId) throw new DomainError("RFQ_QUOTE_NOT_FOUND", "要选一家报价", 422);
+    const comment = text(input.comment);
+    return handle.service.confirmPreRfq(
+      session.userId,
+      (request.params as { id: string }).id,
+      quoteId,
+      comment || undefined,
+    );
+  });
+
   app.post("/api/pre/:id/rfq-reject", async (request) => {
     const session = requireSession(request);
     return handle.service.rejectPreRfq(

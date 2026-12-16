@@ -7,7 +7,8 @@ import { emptyPolicies } from "../src/domain/policies.js";
 import { FIXTURE_THRESHOLDS, auditsOf, boot, call, loginActors } from "./helpers.js";
 
 /**
- * 事前的行政比价（②-5a）：员工垫付之前，行政先按市场报价核对申请金额。
+ * 事前的行政比价（②-2a）：员工垫付之前，行政先按市场报价核对申请金额，
+ * 报价再回给申请人选定按哪家买；选定后才到财务加签或直接批准。
  * 只有申请金额达 THR_*_RFQ 才有这一关，未达门槛在部门批完直接批准。
  */
 
@@ -126,18 +127,52 @@ test("TC-②-5a 达比价门槛：先行政比价，比价完才轮到财务加�
       shortQuoteReason: "这类耗材只有这两家能开专票",
     });
     assert.equal(quoted.status, 200, JSON.stringify(quoted.body));
-    assert.equal(quoted.body.status, "dept_approved", "比价完等财务加签");
+    // 登记完先回给申请人选定，不直接进财务加签。
+    assert.equal(quoted.body.status, "rfq_done");
     assert.equal(quoted.body.rfqDone, true);
     assert.equal(quoted.body.rfqQuotes.length, 2);
     assert.equal(quoted.body.rfqCheckedById, people.admin.user.id);
     assert.equal(quoted.body.rfqShortReason, "这类耗材只有这两家能开专票");
+    assert.equal(quoted.body.rfqSelectedQuoteId, null);
 
     const audit = auditsOf(handle, "PRE", pre.id).at(-1);
     assert.match(String(audit?.comment), /2 家比价（不足 3 家：这类耗材只有这两家能开专票）/);
     assert.match(String(audit?.comment), /最低报价 14000\.00/);
     assert.match(String(audit?.comment), /差额 1000\.00/);
+    assert.match(String(audit?.comment), /待申请人确认/);
 
-    // 比价登记完才轮到财务加签；加签通过才算已批准。
+    // 轮到申请人：待办里就是这个环节，且不带一键动作（选单在卡片里）。
+    const applicantTodo = await (await call(app, people.applicant, "GET", "/api/todos")).body.todos.find(
+      (row: { id: string }) => row.id === pre.id,
+    );
+    assert.ok(applicantTodo, "申请人待办里要有报价待选定");
+    assert.equal(applicantTodo.step, "看报价，选定按哪家买");
+    assert.equal(applicantTodo.action, undefined);
+    assert.equal(await adminTodoOf(app, people, pre.id), undefined, "登记完行政不该还挂着这单");
+
+    // 只有申请人本人能选定；选完才到财务加签。
+    const byAdmin = await call(app, people.admin, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
+      quoteId: quoted.body.rfqQuotes[0].id,
+    });
+    assert.equal(byAdmin.status, 403);
+    const wrongQuote = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
+      quoteId: "QUOTE-NOT-MINE",
+    });
+    assert.equal(wrongQuote.status, 422);
+    assert.equal(wrongQuote.body.error, "RFQ_QUOTE_NOT_FOUND");
+
+    const confirmed = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
+      quoteId: quoted.body.rfqQuotes[1].id,
+    });
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal(confirmed.body.status, "dept_approved", "选定后等财务加签");
+    assert.equal(confirmed.body.rfqSelectedQuoteId, quoted.body.rfqQuotes[1].id);
+    assert.equal(confirmed.body.rfqSelectedById, people.applicant.user.id);
+    const confirmAudit = auditsOf(handle, "PRE", pre.id).at(-1);
+    assert.match(String(confirmAudit?.comment), /选定 供应商乙 14500\.00/);
+    assert.match(String(confirmAudit?.comment), /差额 500\.00/);
+
+    // 加签通过才算已批准。
     const cosigned = await call(app, people.finance, "POST", `/api/pre/${pre.id}/finance-cosign`);
     assert.equal(cosigned.status, 200, JSON.stringify(cosigned.body));
     assert.equal(cosigned.body.status, "approved");
@@ -156,7 +191,7 @@ test("TC-②-5a 达比价门槛：先行政比价，比价完才轮到财务加�
 });
 
 test("TC-②-5a 比价登记校验：1–10 家、金额大于 0、名称不重复、报价单附件最多 3 个", async () => {
-  const { app } = await boot();
+  const { app, handle } = await boot();
   try {
     const people = await loginActors(app);
     const pre = await submittedPre(app, people, "1500.00");
@@ -214,14 +249,23 @@ test("TC-②-5a 比价登记校验：1–10 家、金额大于 0、名称不重�
     assert.equal(quoted.body.rfqQuotes[0].files.length, 1);
     assert.equal(quoted.body.rfqQuotes[0].files[0].kind, "quote");
     assert.equal(quoted.body.rfqQuotes[0].note, "含运费");
-    // 1500 未达报销限额，比价完直接批准。
-    assert.equal(quoted.body.status, "approved");
+    // 登记完等申请人选定；重复登记已被状态挡住。
+    assert.equal(quoted.body.status, "rfq_done");
 
     const again = await call(app, people.admin, "POST", `/api/pre/${pre.id}/rfq`, {
       quotes: [{ vendorName: "供应商乙", amount: "1200.00" }],
       shortQuoteReason: "重复登记",
     });
     assert.equal(again.status, 409);
+
+    // 1500 未达报销限额，申请人选定后直接批准。
+    const confirmed = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
+      quoteId: quoted.body.rfqQuotes[0].id,
+    });
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal(confirmed.body.status, "approved");
+    const skip = auditsOf(handle, "PRE", pre.id).at(-1);
+    assert.match(String(skip?.comment), /跳过财务加签/);
   } finally {
     await app.close();
   }
@@ -247,6 +291,7 @@ test("TC-②-5a 比价退回要写理由：退回后回到申请人，改完重�
     assert.equal(rejected.body.deptApproverId, null);
     assert.equal(rejected.body.financeGate, "pending");
     assert.equal(rejected.body.rfqDone, false);
+    assert.equal(rejected.body.rfqSelectedQuoteId, null);
 
     // 改完重交：比价判定从零开始，回到部门审批。
     assert.equal((await call(app, people.applicant, "POST", `/api/pre/${pre.id}/update`, {
@@ -260,6 +305,7 @@ test("TC-②-5a 比价退回要写理由：退回后回到申请人，改完重�
     assert.equal(resubmitted.body.rfqRequired, null);
     assert.equal(resubmitted.body.rfqDone, false);
     assert.deepEqual(resubmitted.body.rfqQuotes, []);
+    assert.equal(resubmitted.body.rfqSelectedQuoteId, null);
 
     // 金额降到门槛以下：这次部门批完直接批准，不再要行政比价。
     const approved = await call(app, people.dept, "POST", `/api/pre/${pre.id}/dept-approve`);
@@ -332,6 +378,54 @@ test("TC-②-5a 比价只在事前申请上：报销侧不再有比价环节", a
   }
 });
 
+test("TC-②-5a 选定报价的状态与参数校验：没登记不能选、别人不能选、选完不能再选", async () => {
+  const { app } = await boot();
+  try {
+    const people = await loginActors(app);
+    const pre = await submittedPre(app, people, "5000.00");
+    assert.equal(pre.status, "rfq_pending");
+
+    // 还没登记报价就不能选。
+    const tooEarly = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
+      quoteId: "QUOTE-ANY",
+    });
+    assert.equal(tooEarly.status, 409);
+
+    const quoted = await call(app, people.admin, "POST", `/api/pre/${pre.id}/rfq`, {
+      quotes: [
+        { vendorName: "供应商甲", amount: "4800.00" },
+        { vendorName: "供应商乙", amount: "4900.00" },
+        { vendorName: "供应商丙", amount: "5100.00" },
+      ],
+    });
+    assert.equal(quoted.status, 200, JSON.stringify(quoted.body));
+    assert.equal(quoted.body.status, "rfq_done");
+
+    // 空 quoteId 与部门角色都不放行。
+    const empty = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {});
+    assert.equal(empty.status, 422);
+    assert.equal(empty.body.error, "RFQ_QUOTE_NOT_FOUND");
+    const byDept = await call(app, people.dept, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
+      quoteId: quoted.body.rfqQuotes[0].id,
+    });
+    assert.equal(byDept.status, 403);
+
+    const confirmed = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
+      quoteId: quoted.body.rfqQuotes[0].id,
+    });
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal(confirmed.body.status, "dept_approved");
+
+    // 选完不能再选一次。
+    const twice = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
+      quoteId: quoted.body.rfqQuotes[1].id,
+    });
+    assert.equal(twice.status, 409);
+  } finally {
+    await app.close();
+  }
+});
+
 test("TC-②-5a 页面上有比价表单与退回入口，退回也走必填理由", async () => {
   const pre = await readFile(new URL("../src/web/index.html", import.meta.url), "utf8");
   assert.match(pre, /function preRfqForm\(/);
@@ -341,6 +435,12 @@ test("TC-②-5a 页面上有比价表单与退回入口，退回也走必填理�
   assert.match(pre, /fieldInput\("pre-rfq-reason"/);
   assert.match(pre, /renderAttach\(preRfqFileKey\(pre\.id, vendor\.uid\)/);
   assert.match(pre, /rfq_pending: "待行政比价"/);
+  // 报价回给申请人：选单 + 「选定并继续」，状态文案与提交地址都在。
+  assert.match(pre, /function preRfqConfirmForm\(/);
+  assert.match(pre, /button\("选定并继续", "pre-rfq-confirm", pre\.id\)/);
+  assert.match(pre, /"\/api\/pre\/" \+ id \+ "\/rfq-confirm"/);
+  assert.match(pre, /rfq_done: "待申请人确认比价"/);
+  assert.match(pre, /if \(pre\.status === "rfq_done" && me && me\.id === pre\.applicantId\)/);
   // 比价入口挂在事前卡片上，待办卡片共用同一份渲染。
   assert.match(pre, /if \(pre\.status === "rfq_pending" && hasRole\("admin"\)\)/);
 });
