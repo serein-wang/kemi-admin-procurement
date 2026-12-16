@@ -74,6 +74,9 @@ export type ExpenseStatus =
   | "draft"
   | "submitted"
   | "dept_approved"
+  /** 部门已批，报销金额达比价门槛，等行政专员登记比价。 */
+  | "rfq_pending"
+  | "rfq_approved"
   | "ticket_checked"
   | "payment_approved"
   | "paid"
@@ -620,6 +623,15 @@ export interface ExpenseLine {
   itemImages: PrLineImage[];
 }
 
+/** 报销比价：员工已垫付，行政按市场报价核对价格是否合理，每家可挂报价单。 */
+export interface ExpenseQuote {
+  id: string;
+  vendorName: string;
+  amount: string;
+  note: string | null;
+  files: DocFile[];
+}
+
 export interface ExpenseClaim {
   id: string;
   docNo: string;
@@ -638,6 +650,18 @@ export interface ExpenseClaim {
   employeeAccount: string;
   deptApproverId: string | null;
   ticketCheckerId: string | null;
+  /**
+   * 比价门槛：部门批完按 THR_*_RFQ 判定。达门槛才要行政专员比价，
+   * 未达直接跳过（rfqGate=skipped，reason=below_threshold）。
+   */
+  rfqRequired: boolean | null;
+  rfqGate: Gate;
+  rfqDone: boolean;
+  rfqQuotes: ExpenseQuote[];
+  /** 不足 3 家时的原因。 */
+  rfqShortReason: string | null;
+  rfqCheckedById: string | null;
+  rfqCheckedAt: string | null;
   /** 审票后是否再上总经理（报销金额达总经理档）。财务加签在事前单上，不在这里。 */
   ceoGate: Gate;
   ceoApproverId: string | null;

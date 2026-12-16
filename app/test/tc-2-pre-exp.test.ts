@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyThresholds } from "../src/domain/thresholds.js";
 import { emptyPolicies } from "../src/domain/policies.js";
-import { auditsOf, boot, call, FIXTURE_THRESHOLDS, loginActors } from "./helpers.js";
+import { auditsOf, boot, call, clearExpenseRfq, FIXTURE_THRESHOLDS, loginActors } from "./helpers.js";
 
 async function approvedPre(
   app: Awaited<ReturnType<typeof boot>>["app"],
@@ -122,7 +122,7 @@ test("TC-②-4 低额跳过加签并占用事前；第二张报销不能再提�
     assert.equal(checked.status, 200, JSON.stringify(checked.body));
     assert.equal(checked.body.status, "payment_approved");
     assert.equal(checked.body.ticketCheckerId, people.finance.user.id);
-    const skip = auditsOf(handle, "EXP", first.body.id).find((row) => row.skipped);
+    const skip = auditsOf(handle, "EXP", first.body.id).find((row) => row.skipped && row.comment.includes("总经理"));
     assert.equal(skip?.skippedReason, "below_threshold");
     assert.equal(skip?.toStatus, "payment_approved");
     // 报销侧没有财务加签这一关，接口已下线。
@@ -260,6 +260,8 @@ test("TC-②-5-S3-reject 与 TC-②-8-S2-reject 报销自批和审票人付款�
     assert.ok(auditsOf(handle, "EXP", expense.body.id).some((row) => row.sodViolationCode === "S3"));
 
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${expense.body.id}/dept-approve`)).status, 200);
+    // 2500 达比价门槛，行政登记报价后才轮到财务审票。
+    await clearExpenseRfq(app, people, expense.body.id as string);
     // 报销只审票：2500 未达总经理档，审票后直接待打款。
     const checked = await call(app, people.finance, "POST", `/api/exp/${expense.body.id}/ticket-check`);
     assert.equal(checked.body.status, "payment_approved");

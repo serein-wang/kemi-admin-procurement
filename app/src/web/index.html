@@ -541,6 +541,13 @@
     .rfq-zone { width: 100%; flex: 1 1 100%; min-width: 0; }
     .rfq-zone input { width: 100%; max-width: none; min-width: 0; flex: none; }
     .rfq-add { margin-top: 2px; }
+    /* 报销的行政比价：竖排，一行一家（名称 / 金额 / 移除）+ 报价单附件 */
+    .exp-rfq { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+    .exp-rfq .row { align-items: center; gap: 8px; flex-wrap: wrap; }
+    .exp-rfq .row input[data-field^="exp-rfq-name-"] { flex: 1 1 220px; }
+    .exp-rfq .row input[data-field^="exp-rfq-amount-"] { flex: 0 0 150px; text-align: right; }
+    .exp-rfq .row .rfq-attach { flex: 0 0 200px; }
+    .exp-rfq > input, .exp-rfq textarea { width: 100%; }
     .rfq-attach { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
     .rfq-attach .attach-files { gap: 4px; }
     .rfq-attach .attach-chip { max-width: 100%; font-size: 11px; padding: 2px 6px; }
@@ -955,6 +962,7 @@
       "prepay-ceo-reject": (id) => "/api/prepay/" + id + "/ceo-reject",
       "pre-dept-reject": (id) => "/api/pre/" + id + "/dept-reject",
       "exp-dept-reject": (id) => "/api/exp/" + id + "/dept-reject",
+      "exp-rfq-reject": (id) => "/api/exp/" + id + "/rfq-reject",
       "exp-ticket-reject": (id) => "/api/exp/" + id + "/ticket-reject",
       "exp-ceo-reject": (id) => "/api/exp/" + id + "/ceo-reject",
       "pay-finance-reject": (id) => "/api/payments/" + id + "/finance-reject",
@@ -1283,6 +1291,8 @@
         approved: "已批准",
         consumed_by_expense: "已报销",
         expired: "已过期",
+        rfq_pending: "待行政比价",
+        rfq_approved: "比价已登记",
         ticket_checked: "已审票",
         payment_approved: "待打款",
         active: "在用",
@@ -2454,6 +2464,8 @@
     const attachDrafts = new Map();
     /** 正在填的比价草稿：prId → draft，提交时按它取每家的附件。 */
     const rfqDrafts = new Map();
+    /** 报销侧的行政比价草稿：expId → draft。 */
+    const expRfqDrafts = new Map();
     let rfqUidSeed = 1;
     function nextRfqUid() {
       rfqUidSeed += 1;
@@ -2461,6 +2473,9 @@
     }
     function rfqFileKey(prId, uid) {
       return "rfq:" + prId + ":" + uid;
+    }
+    function expRfqFileKey(expenseId, uid) {
+      return "exp-rfq:" + expenseId + ":" + uid;
     }
 
     function seedAttach(key, seed) {
@@ -2530,7 +2545,7 @@
         remove.textContent = "移除";
         remove.addEventListener("click", () => {
           files.splice(index, 1);
-          renderAttach(key, host, heading, hint);
+          renderAttach(key, host, heading, hint, options);
         });
         chip.append(name, size, remove);
         list.append(chip);
@@ -3132,6 +3147,82 @@
       return block;
     }
 
+    /**
+     * 报销的行政专员比价：员工已经垫付，这里登记市场报价核对价格。
+     * 1–10 家，金额按本单同品同量的合计；不足 3 家要写原因；每家可挂报价单。
+     */
+    function expenseRfqForm(expense) {
+      const draft = expRfqDrafts.get(expense.id) || {
+        vendors: [0, 1, 2].map(() => ({ uid: nextRfqUid(), name: "", amount: "" })),
+        reason: "",
+      };
+      expRfqDrafts.set(expense.id, draft);
+      const zone = document.createElement("div");
+      zone.className = "rfq-zone";
+      const head = document.createElement("div");
+      head.className = "rfq-matrix-head";
+      head.textContent = "行政专员比价：报销 " + moneyText(expense.amount, expense.currency)
+        + "，登记 1–10 家市场报价（金额按本单同品同量的合计填），不足 3 家要写明原因；每家可挂报价单或截图。"
+        + "报销金额与最低报价的差额只记审计，不拦流程。";
+      const body = document.createElement("div");
+      zone.append(head, body);
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "ghost rfq-add";
+      addBtn.textContent = "＋ 添加供应商";
+      addBtn.addEventListener("click", () => {
+        if (draft.vendors.length >= 10) {
+          notice("error", "最多登记 10 家报价");
+          return;
+        }
+        draft.vendors.push({ uid: nextRfqUid(), name: "", amount: "" });
+        draw();
+      });
+      const wrap = document.createElement("div");
+      wrap.className = "exp-rfq";
+      wrap.append(zone, addBtn, button("登记比价", "exp-rfq", expense.id));
+
+      function draw() {
+        body.replaceChildren();
+        draft.vendors.forEach((vendor, index) => {
+          const row = document.createElement("div");
+          row.className = "row";
+          const label = document.createElement("span");
+          label.className = "hint";
+          label.textContent = "第 " + (index + 1) + " 家";
+          const name = fieldInput("exp-rfq-name-" + index, expense.id, "供应商名称", vendor.name);
+          name.addEventListener("input", () => { vendor.name = name.value; });
+          const amount = moneyInput(fieldInput("exp-rfq-amount-" + index, expense.id, "报价金额", vendor.amount));
+          amount.addEventListener("input", () => { vendor.amount = amount.value; });
+          row.append(label, name, amount);
+          if (draft.vendors.length > 1) {
+            const del = document.createElement("button");
+            del.type = "button";
+            del.className = "ghost";
+            del.textContent = "移除";
+            del.addEventListener("click", () => {
+              attachDrafts.delete(expRfqFileKey(expense.id, vendor.uid));
+              draft.vendors.splice(index, 1);
+              draw();
+            });
+            row.append(del);
+          }
+          const attach = document.createElement("div");
+          attach.className = "rfq-attach";
+          attach.dataset.role = "exp-rfq-files-" + vendor.uid;
+          renderAttach(expRfqFileKey(expense.id, vendor.uid), attach, "报价单附件", "报价单 / 截图 / 邮件", { compact: true });
+          row.append(attach);
+          body.append(row);
+        });
+        const reason = fieldInput("exp-rfq-reason", expense.id, "不足 3 家时说明原因（如唯一供应商、指定品牌）", draft.reason);
+        reason.addEventListener("input", () => { draft.reason = reason.value; });
+        body.append(reason);
+      }
+
+      draw();
+      return wrap;
+    }
+
     /** EXP 单据卡片：待办和单据区共用这一份，办完一起刷新。 */
     function renderExpenseDoc(expense) {
       const block = document.createElement("div");
@@ -3164,6 +3255,18 @@
             + " = 差额 " + (delta ? money(delta) : "—") + " " + (expense.currency || "") + "（" + direction + "）",
         );
       }
+      const expQuotes = Array.isArray(expense.rfqQuotes) ? expense.rfqQuotes : [];
+      if (expense.rfqDone && expQuotes.length) {
+        const lowest = expQuotes.reduce((min, quote) => (Number(quote.amount) < Number(min) ? quote.amount : min), expQuotes[0].amount);
+        expenseBits.push(
+          "比价 " + expQuotes.length + " 家 · 最低 " + money(lowest) + " " + (expense.currency || "")
+            + "（报销 " + money(expense.amount) + "）",
+        );
+        if (expense.rfqShortReason) expenseBits.push("不足 3 家：" + expense.rfqShortReason);
+      } else if (expense.rfqGate === "skipped" && expense.rfqRequired === false
+        && expense.status !== "draft" && expense.status !== "submitted") {
+        expenseBits.push("比价 未达门槛，已跳过");
+      }
       if (expense.status === "paid") {
         const modeLabel = { asset: "固定资产建卡", expense: "费用化", inventory: "低值入库" }[expense.dispositionMode] || "";
         expenseBits.push(expense.dispositionDone ? "去向 " + (modeLabel || "已办理") : "待建卡 / 费用化 / 低值入库");
@@ -3176,14 +3279,21 @@
         actions.append(button("编辑", "edit", expense.id, "ghost", "EXP"));
         actions.append(button(expense.status === "rejected" ? "重新提交申请" : "提交申请", "exp-submit", expense.id));
       }
-      if ((expense.status === "draft" || expense.status === "submitted" || expense.status === "rejected") && me && me.id === expense.applicantId) {
+      // 比价中/比价已登记属于审批进行中，申请人不能取消，只能由行政退回后改单。
+      if ((expense.status === "draft" || expense.status === "submitted" || expense.status === "rejected")
+        && me && me.id === expense.applicantId) {
         actions.append(button("取消申请", "exp-cancel", expense.id, "danger"));
       }
       if (expense.status === "submitted" && hasRole("dept")) {
         actions.append(button("部门通过", "exp-dept", expense.id));
         actions.append(button("驳回", "exp-dept-reject", expense.id, "danger"));
       }
-      if (expense.status === "dept_approved" && hasRole("finance")) {
+      // 达比价门槛：部门批完先由行政专员比价，比价登记完才轮到财务审票。
+      if (expense.status === "rfq_pending" && hasRole("admin")) {
+        actions.append(expenseRfqForm(expense));
+        actions.append(button("退回申请人", "exp-rfq-reject", expense.id, "danger"));
+      }
+      if ((expense.status === "dept_approved" || expense.status === "rfq_approved") && hasRole("finance")) {
         // 审票只核对，没有上传入口：发票由申请人上传，财务不代传。
         actions.append(button("审票", "exp-ticket", expense.id));
         actions.append(button("审票退回", "exp-ticket-reject", expense.id, "danger"));
@@ -6815,6 +6925,44 @@
         if (act === "exp-submit") await api("/api/exp/" + id + "/submit", { method: "POST", body: "{}" });
         if (act === "exp-cancel") await api("/api/exp/" + id + "/cancel", { method: "POST", body: "{}" });
         if (act === "exp-dept") await api("/api/exp/" + id + "/dept-approve", { method: "POST", body: "{}" });
+        if (act === "exp-rfq") {
+          const draft = expRfqDrafts.get(id);
+          const indexes = [...document.querySelectorAll("[data-field^='exp-rfq-name-'][data-id='" + id + "']")]
+            .map((el) => Number(el.dataset.field.split("-").pop()))
+            .sort((a, b) => a - b);
+          const quotes = [];
+          for (const index of indexes) {
+            const vendorName = fieldValue("exp-rfq-name-" + index, id).trim();
+            const amount = plainMoney(fieldValue("exp-rfq-amount-" + index, id));
+            // 空行（名称与金额都没填）直接跳过，方便留空不用删。
+            if (!vendorName && !amount) continue;
+            if (!vendorName || !amount) {
+              notice("error", "第 " + (index + 1) + " 家要填供应商名称和报价金额");
+              return;
+            }
+            if (!/^\d+(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) {
+              notice("error", "第 " + (index + 1) + " 家的报价金额要大于 0，最多两位小数");
+              return;
+            }
+            const vendorDraft = draft && draft.vendors ? draft.vendors[index] : null;
+            const files = vendorDraft ? attachPayload(expRfqFileKey(id, vendorDraft.uid)) : [];
+            quotes.push({ vendorName, amount, files });
+          }
+          if (!quotes.length) {
+            notice("error", "至少要登记 1 家报价");
+            return;
+          }
+          const shortQuoteReason = fieldValue("exp-rfq-reason", id).trim();
+          if (quotes.length < 3 && !shortQuoteReason) {
+            notice("error", "只登记 " + quotes.length + " 家报价时，要写明为什么不足 3 家");
+            return;
+          }
+          await api("/api/exp/" + id + "/rfq", {
+            method: "POST",
+            body: JSON.stringify({ quotes, shortQuoteReason }),
+          });
+          expRfqDrafts.delete(id);
+        }
         if (act === "exp-ticket") await api("/api/exp/" + id + "/ticket-check", { method: "POST", body: "{}" });
         if (act === "exp-ceo") await api("/api/exp/" + id + "/ceo-approve", { method: "POST", body: "{}" });
         if (act === "exp-pay") {

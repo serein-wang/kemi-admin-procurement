@@ -9,6 +9,7 @@ import {
   auditsOf,
   boot,
   call,
+  clearExpenseRfq,
   createSubmitted,
   issueTermsPo,
   login,
@@ -231,6 +232,7 @@ test("事前加签开关一律跳过时，超额事前直接批准、报销只�
     assert.equal(expense.status, 200, JSON.stringify(expense.body));
     assert.equal((await call(app, people.applicant, "POST", `/api/exp/${expense.body.id}/submit`)).status, 200);
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${expense.body.id}/dept-approve`)).status, 200);
+    await clearExpenseRfq(app, people, expense.body.id as string);
 
     const checked = await call(app, people.finance, "POST", `/api/exp/${expense.body.id}/ticket-check`);
     assert.equal(checked.status, 200, JSON.stringify(checked.body));

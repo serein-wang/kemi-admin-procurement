@@ -4069,6 +4069,13 @@ export class ProcurementService {
       employeeAccount,
       deptApproverId: null,
       ticketCheckerId: null,
+      rfqRequired: null,
+      rfqGate: "pending",
+      rfqDone: false,
+      rfqQuotes: [],
+      rfqShortReason: null,
+      rfqCheckedById: null,
+      rfqCheckedAt: null,
       ceoGate: "pending",
       ceoApproverId: null,
       payerId: null,
@@ -4186,6 +4193,7 @@ export class ProcurementService {
       expense.deptApproverId = null;
       expense.ceoApproverId = null;
       expense.ceoGate = "pending";
+      this.resetExpenseRfq(expense);
     }
     expense.rejectReason = null;
     expense.status = "submitted";    expense.updatedAt = this.now();
@@ -4209,16 +4217,139 @@ export class ProcurementService {
     if (actor.id === expense.applicantId) {
       this.sod(actor, "EXP", expense.id, expense.status, "S3", "报销申请人不得担任部门审批人");
     }
+    const needRfq = this.expenseRfqRequired(expense.amount, expense.currency);
     expense.deptApproverId = actor.id;
-    expense.status = "dept_approved";
+    expense.rfqRequired = needRfq;
+    expense.rfqGate = needRfq ? "required" : "skipped";
+    expense.status = needRfq ? "rfq_pending" : "dept_approved";
     expense.updatedAt = this.now();
     this.audit({
       entity: "EXP",
       entityId: expense.id,
       fromStatus: "submitted",
-      toStatus: "dept_approved",
+      toStatus: expense.status,
       actorId: actor.id,
       comment: this.note("部门审批通过", comment),
+      skipped: false,
+    });
+    if (!needRfq) {
+      this.audit({
+        entity: "EXP",
+        entityId: expense.id,
+        fromStatus: "dept_approved",
+        toStatus: "dept_approved",
+        actorId: actor.id,
+        comment: "未达比价门槛，跳过行政专员比价",
+        skipped: true,
+        skippedReason: "below_threshold",
+      });
+    }
+    return clone(expense);
+  }
+
+  /**
+   * ②-5a 行政专员比价：员工已经垫付，这里核对价格是否合理。
+   * 1–10 家报价，不足 3 家要写原因，每家可挂报价单；登记完才能进财务审票。
+   */
+  recordExpenseRfq(
+    actorId: string,
+    expenseId: string,
+    quotes: Array<{ vendorName: string; amount: string; note?: string | null; files?: unknown }>,
+    shortQuoteReason?: string,
+  ): ExpenseClaim {
+    const actor = this.requireUser(actorId);
+    const expense = this.expense(expenseId);
+    this.requireRole(actor, "admin");
+    this.assertStatus(expense.status, "rfq_pending", "报销");
+    if (expense.rfqRequired !== true) this.fail("INVALID_STATE", "该报销未达比价门槛，不需要比价", 409);
+    if (!Array.isArray(quotes) || quotes.length < 1) this.fail("RFQ_QUOTES", "至少要登记 1 家报价", 422);
+    if (quotes.length > 10) this.fail("RFQ_QUOTES", "最多登记 10 家报价", 422);
+    const shortReason = typeof shortQuoteReason === "string" ? shortQuoteReason.trim() : "";
+    if (quotes.length < 3) {
+      if (!shortReason) {
+        this.fail(
+          "RFQ_SHORT_REASON_REQUIRED",
+          `只登记 ${quotes.length} 家报价时，必须说明为什么不足 3 家（如唯一供应商、指定品牌、市场只有这几家）`,
+          422,
+        );
+      }
+      if (shortReason.length > 200) {
+        this.fail("RFQ_SHORT_REASON_REQUIRED", "不足 3 家的原因不要超过 200 字", 422);
+      }
+    }
+    const names = new Set<string>();
+    const seenFiles = new Set<string>();
+    let fileCount = 0;
+    const normalized = quotes.map((quote, index) => {
+      const vendorName = this.requiredText(quote.vendorName, "供应商");
+      if (names.has(vendorName)) this.fail("RFQ_QUOTES", "供应商名称重复", 422);
+      names.add(vendorName);
+      const amount = formatStored(quote.amount);
+      if (compareAmount(amount, "0.00") <= 0) {
+        this.fail("RFQ_QUOTES", `第 ${index + 1} 家（${vendorName}）的报价金额必须大于 0`, 422);
+      }
+      const note = this.optionalText(quote.note, "报价备注");
+      const files = this.resolveDocFiles(quote.files, new Map(), seenFiles, "quote");
+      fileCount += files.length;
+      return {
+        id: this.store.nextId("QUOTE"),
+        vendorName,
+        amount,
+        note,
+        files,
+      };
+    });
+    const now = this.now();
+    const from = expense.status;
+    expense.rfqQuotes = normalized;
+    expense.rfqShortReason = quotes.length < 3 ? shortReason : null;
+    expense.rfqDone = true;
+    expense.rfqGate = "approved";
+    expense.rfqCheckedById = actor.id;
+    expense.rfqCheckedAt = now;
+    expense.status = "rfq_approved";
+    expense.updatedAt = now;
+    const lowest = normalized.reduce((min, quote) => (compareAmount(quote.amount, min) < 0 ? quote.amount : min), normalized[0]!.amount);
+    const diff = formatAmount(parseAmount(expense.amount) - parseAmount(lowest));
+    this.audit({
+      entity: "EXP",
+      entityId: expense.id,
+      fromStatus: from,
+      toStatus: "rfq_approved",
+      actorId: actor.id,
+      comment: (quotes.length < 3
+        ? `${quotes.length} 家比价（不足 3 家：${shortReason}）`
+        : `${quotes.length} 家比价`)
+        + `；报销 ${expense.amount}，最低报价 ${lowest}，差额 ${diff}`
+        + (fileCount ? `；附报价单附件 ${fileCount} 个` : ""),
+      skipped: false,
+    });
+    return clone(expense);
+  }
+
+  /** ②-5a 比价退回：价格明显不合理或票据对不上，退回申请人，理由必填。 */
+  rejectExpenseRfq(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
+    const actor = this.requireUser(actorId);
+    const expense = this.expense(expenseId);
+    this.requireRole(actor, "admin");
+    this.assertStatus(expense.status, "rfq_pending", "报销");
+    const reason = this.rejectReasonText(comment);
+    const from = expense.status;
+    expense.rejectReason = reason;
+    this.resetExpenseRfq(expense);
+    expense.status = "rejected";
+    expense.updatedAt = this.now();
+    const pre = this.store.pres.get(expense.preApprovalId);
+    if (pre && pre.consumedByExpenseId === expense.id) {
+      this.releasePre(pre, actor, "报销被比价退回，事前申请恢复为已批准");
+    }
+    this.audit({
+      entity: "EXP",
+      entityId: expense.id,
+      fromStatus: from,
+      toStatus: "rejected",
+      actorId: actor.id,
+      comment: this.note("比价退回", reason),
       skipped: false,
     });
     return clone(expense);
@@ -4281,8 +4412,17 @@ export class ProcurementService {
   checkExpenseTicket(actorId: string, expenseId: string): ExpenseClaim {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
-    this.assertStatus(expense.status, "dept_approved", "报销");
     this.requireRole(actor, "finance");
+    if (expense.status === "rfq_pending") {
+      this.fail("RFQ_REQUIRED", "达比价门槛，行政专员比价后才能审票", 409);
+    }
+    if (expense.status !== "dept_approved" && expense.status !== "rfq_approved") {
+      this.fail("INVALID_STATE", `报销状态是 ${expense.status}，不能财务审票`, 409);
+    }
+    if (expense.rfqRequired === true && !expense.rfqDone) {
+      this.fail("RFQ_REQUIRED", "达比价门槛，行政专员比价后才能审票", 409);
+    }
+    const from = expense.status;
     const ceoRequired = this.reimburseCeoRequired(expense.amount, expense.currency);
     expense.ticketCheckerId = actor.id;
     expense.status = "ticket_checked";
@@ -4291,7 +4431,7 @@ export class ProcurementService {
     this.audit({
       entity: "EXP",
       entityId: expense.id,
-      fromStatus: "dept_approved",
+      fromStatus: from,
       toStatus: "ticket_checked",
       actorId: actor.id,
       comment: "财务审票通过。审票人记为记账人",
@@ -4317,8 +4457,11 @@ export class ProcurementService {
   rejectExpenseTicket(actorId: string, expenseId: string, comment?: string): ExpenseClaim {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
-    this.assertStatus(expense.status, "dept_approved", "报销");
     this.requireRole(actor, "finance");
+    if (expense.status !== "dept_approved" && expense.status !== "rfq_approved") {
+      this.fail("INVALID_STATE", `报销状态是 ${expense.status}，不能财务审票退回`, 409);
+    }
+    const from = expense.status;
     const reason = this.rejectReasonText(comment);
     expense.rejectReason = reason;
     expense.ticketCheckerId = null;
@@ -4333,7 +4476,7 @@ export class ProcurementService {
     this.audit({
       entity: "EXP",
       entityId: expense.id,
-      fromStatus: "dept_approved",
+      fromStatus: from,
       toStatus: "rejected",
       actorId: actor.id,
       comment: this.note("财务审票退回", reason),
@@ -5003,7 +5146,10 @@ export class ProcurementService {
         items.push(this.todoItem("EXP", expense, expense.purpose, "applicant", expense.status === "rejected" ? "被驳回，改完重新提交" : "报销草稿待提交"));
       } else if (roles.has("dept") && expense.status === "submitted" && !isApplicant(expense)) {
         items.push(this.todoItem("EXP", expense, expense.purpose, "dept", "部门审批", { action: "exp-dept", actionLabel: "通过", rejectAction: "exp-dept-reject" }));
-      } else if (roles.has("finance") && expense.status === "dept_approved") {
+      } else if (roles.has("admin") && expense.status === "rfq_pending") {
+        // 比价要填表，不给一键动作：待办卡片直接换成报销单据卡片，表单就在待办里。
+        items.push(this.todoItem("EXP", expense, expense.purpose, "admin", "行政专员比价"));
+      } else if (roles.has("finance") && (expense.status === "dept_approved" || expense.status === "rfq_approved")) {
         items.push(this.todoItem("EXP", expense, expense.purpose, "finance", "财务审票", { action: "exp-ticket", actionLabel: "审票", rejectAction: "exp-ticket-reject" }));
       } else if (roles.has("ceo") && expense.status === "ticket_checked" && expense.ceoGate === "required") {
         items.push(this.todoItem("EXP", expense, expense.purpose, "ceo", "总经理加签", { action: "exp-ceo", actionLabel: "加签", rejectAction: "exp-ceo-reject" }));
@@ -5016,6 +5162,23 @@ export class ProcurementService {
 
     items.sort((left, right) => left.docNo.localeCompare(right.docNo) || left.entity.localeCompare(right.entity));
     return items;
+  }
+
+  /** 报销比价门槛：开关 always 一律比价，skip 一律跳过，auto 按 THR_*_RFQ。 */
+  private expenseRfqRequired(amount: string, currency: CurrencyCode): boolean {
+    if (this.policies.GATE_RFQ === "always") return true;
+    if (this.policies.GATE_RFQ === "skip") return false;
+    return compareAmount(amount, this.readThreshold(currency, "rfq")) >= 0;
+  }
+
+  private resetExpenseRfq(expense: ExpenseClaim): void {
+    expense.rfqRequired = null;
+    expense.rfqGate = "pending";
+    expense.rfqDone = false;
+    expense.rfqQuotes = [];
+    expense.rfqShortReason = null;
+    expense.rfqCheckedById = null;
+    expense.rfqCheckedAt = null;
   }
 
   /** 核销出溢付、还没决定退款还是挂账。 */
@@ -6454,6 +6617,9 @@ export class ProcurementService {
     for (const expense of this.store.expenses.values()) {
       for (const file of expense.files || []) used.add(file.id);
       for (const file of expense.proofFiles || []) used.add(file.id);
+      for (const quote of expense.rfqQuotes || []) {
+        for (const file of quote.files || []) used.add(file.id);
+      }
     }
     for (const quote of this.store.quotes.values()) {
       for (const vendor of quote.quotes || []) {

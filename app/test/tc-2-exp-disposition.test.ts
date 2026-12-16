@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { auditsOf, boot, call, loginActors } from "./helpers.js";
+import { auditsOf, boot, call, clearExpenseRfq, loginActors } from "./helpers.js";
 
 type App = Awaited<ReturnType<typeof boot>>["app"];
 type People = Awaited<ReturnType<typeof loginActors>>;
@@ -69,13 +69,10 @@ async function paidExpense(
   const expenseId = created.body.id as string;
   assert.equal((await call(app, people.applicant, "POST", `/api/exp/${expenseId}/submit`)).status, 200);
   assert.equal((await call(app, people.dept, "POST", `/api/exp/${expenseId}/dept-approve`)).status, 200);
+  await clearExpenseRfq(app, people, expenseId);
   let step = await call(app, people.finance, "POST", `/api/exp/${expenseId}/ticket-check`);
   assert.equal(step.status, 200, JSON.stringify(step.body));
-  if (step.body.status === "ticket_checked") {
-    step = await call(app, people.finance, "POST", `/api/exp/${expenseId}/finance-cosign`);
-    assert.equal(step.status, 200, JSON.stringify(step.body));
-  }
-  if (step.body.status === "finance_cosigned" && step.body.ceoGate === "required") {
+  if (step.body.status === "ticket_checked" && step.body.ceoGate === "required") {
     step = await call(app, people.ceo, "POST", `/api/exp/${expenseId}/ceo-approve`);
     assert.equal(step.status, 200, JSON.stringify(step.body));
   }

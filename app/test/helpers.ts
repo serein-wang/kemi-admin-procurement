@@ -177,6 +177,31 @@ export async function loginActors(app: FastifyInstance) {
   };
 }
 
+/**
+ * 报销侧的行政比价：金额达 THR_*_RFQ 时，部门批完会停在 `rfq_pending`，
+ * 要先由行政登记 3 家市场报价才轮到财务审票；未达门槛的原样返回。
+ */
+export async function clearExpenseRfq(
+  app: FastifyInstance,
+  people: Awaited<ReturnType<typeof loginActors>>,
+  expenseId: string,
+) {
+  const detail = await call(app, people.finance, "GET", `/api/exp/${expenseId}`);
+  assert.equal(detail.status, 200, JSON.stringify(detail.body));
+  if (detail.body.status !== "rfq_pending") return detail.body as { status: string };
+  const amount = String(detail.body.amount ?? "0.00");
+  const quoted = await call(app, people.admin, "POST", `/api/exp/${expenseId}/rfq`, {
+    quotes: [
+      { vendorName: "供应商甲", amount },
+      { vendorName: "供应商乙", amount },
+      { vendorName: "供应商丙", amount },
+    ],
+  });
+  assert.equal(quoted.status, 200, JSON.stringify(quoted.body));
+  assert.equal(quoted.body.status, "rfq_approved");
+  return quoted.body as { status: string };
+}
+
 export async function issueTermsPo(
   app: FastifyInstance,
   people: Awaited<ReturnType<typeof loginActors>>,

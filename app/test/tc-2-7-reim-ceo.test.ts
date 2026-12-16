@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { FastifyInstance } from "fastify";
 import type { ExpenseClaim, PreApproval } from "../src/domain/types.js";
-import { FIXTURE_THRESHOLDS, auditsOf, boot, call, loginActors } from "./helpers.js";
+import { FIXTURE_THRESHOLDS, auditsOf, boot, call, clearExpenseRfq, loginActors } from "./helpers.js";
 
 type People = Awaited<ReturnType<typeof loginActors>>;
 
@@ -27,7 +27,7 @@ async function approvedPre(app: FastifyInstance, people: People, amount: string,
   return approved.body as PreApproval;
 }
 
-/** 报销：建单 → 提交 → 部门通过 → 财务审票（报销没有财务加签这一关）。 */
+/** 报销：建单 → 提交 → 部门通过 → 达比价门槛时行政比价 → 财务审票（报销没有财务加签这一关）。 */
 async function checkedExpense(
   app: FastifyInstance,
   people: People,
@@ -45,6 +45,7 @@ async function checkedExpense(
   assert.equal(created.status, 200, JSON.stringify(created.body));
   assert.equal((await call(app, people.applicant, "POST", `/api/exp/${created.body.id}/submit`)).status, 200);
   assert.equal((await call(app, people.dept, "POST", `/api/exp/${created.body.id}/dept-approve`)).status, 200);
+  await clearExpenseRfq(app, people, created.body.id as string);
   const checked = await call(app, people.finance, "POST", `/api/exp/${created.body.id}/ticket-check`);
   assert.equal(checked.status, 200, JSON.stringify(checked.body));
   return checked.body as ExpenseClaim;
@@ -275,11 +276,13 @@ test("TC-②-7 报销总经理档未配置时审票不改状态", async () => {
     });
     assert.equal((await call(app, people.applicant, "POST", `/api/exp/${created.body.id}/submit`)).status, 200);
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${created.body.id}/dept-approve`)).status, 200);
+    await clearExpenseRfq(app, people, created.body.id as string);
 
     const checked = await call(app, people.finance, "POST", `/api/exp/${created.body.id}/ticket-check`);
     assert.equal(checked.status, 422);
     assert.equal(checked.body.error, "THRESHOLD_NOT_CONFIGURED");
-    assert.equal(handle.store.expenses.get(created.body.id)?.status, "dept_approved");
+    // 缺阈值时审票不改状态：报销停在比价已登记这一步，等设置补齐。
+    assert.equal(handle.store.expenses.get(created.body.id)?.status, "rfq_approved");
     assert.equal(handle.store.expenses.get(created.body.id)?.ticketCheckerId, null);
   } finally {
     await app.close();
