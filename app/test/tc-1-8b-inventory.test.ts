@@ -271,3 +271,18 @@ test("仓库是主数据：可选、必须有、行政可新增，重名与越�
     await app.close();
   }
 });
+
+test("①-8b 去向表单的领用人默认请购申请人，行政可以改", async () => {
+  const { app } = await boot();
+  try {
+    const page = await app.inject({ method: "GET", url: "/" });
+    assert.equal(page.statusCode, 200);
+    const html = String(page.body);
+    // 公司采购侧：默认请购申请人领用，下拉仍可选别人。
+    assert.match(html, /const requester = \(workspace\.prs \|\| \[\]\)\.find\(\(row\) => row\.id === po\.prId\)/);
+    assert.match(html, /recipient\.value = requesterId/);
+    assert.match(html, /领用人（谁拿走、谁在用）/);
+  } finally {
+    await app.close();
+  }
+});

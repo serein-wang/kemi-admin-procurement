@@ -440,6 +440,8 @@ test("TC-②-5a 页面上有比价表单与退回入口，退回也走必填理�
   assert.match(pre, /button\("选定并继续", "pre-rfq-confirm", pre\.id\)/);
   assert.match(pre, /"\/api\/pre\/" \+ id \+ "\/rfq-confirm"/);
   assert.match(pre, /rfq_done: "待申请人确认比价"/);
+  // 事前卡片写明申请人，行政比价与选定报价时看得出这是谁的申请。
+  assert.match(pre, /"申请人 " \+ userName\(pre\.applicantId\)/);
   assert.match(pre, /if \(pre\.status === "rfq_done" && me && me\.id === pre\.applicantId\)/);
   // 比价入口挂在事前卡片上，待办卡片共用同一份渲染。
   assert.match(pre, /if \(pre\.status === "rfq_pending" && hasRole\("admin"\)\)/);

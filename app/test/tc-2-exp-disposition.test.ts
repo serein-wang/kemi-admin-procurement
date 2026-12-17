@@ -266,6 +266,11 @@ test("TC-②-8 页面有收货后处理入口：付款口径、建卡表单、�
     assert.match(html, /exp-disposition-recipient/);
     assert.match(html, /领用人（谁拿走、谁在用）/);
     assert.match(html, /费用化和低值入库都要选领用人/);
+    // 报销卡片与详情都写明申请人；领用人默认就是申请人，行政可以改
+    assert.match(html, /"申请人 " \+ userName\(expense\.applicantId\)/);
+    assert.match(html, /本单申请人 " \+ userName\(expense\.applicantId\)/);
+    assert.match(html, /领用人默认就是他，可以改成实际拿走 \/ 在用的人/);
+    assert.match(html, /recipient\.value = ownerId/);
     assert.match(html, /撤销去向/);
     assert.match(html, /"exp-undo-disposition": \(id\) => "\/api\/exp\/" \+ id \+ "\/undo-disposition"/);
     // 报销打款后去向未办完时仍留在进行中，办完才归档。

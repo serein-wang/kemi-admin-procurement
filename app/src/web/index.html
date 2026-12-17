@@ -2308,6 +2308,12 @@
           option.textContent = user.displayName;
           recipient.append(option);
         }
+        // 公司采购默认请购申请人领用，行政可以改成实际领用的人。
+        const requester = (workspace.prs || []).find((row) => row.id === po.prId);
+        const requesterId = requester ? requester.applicantId : "";
+        if (requesterId && [...recipient.options].some((option) => option.value === requesterId)) {
+          recipient.value = requesterId;
+        }
         recipientLabel.append(recipient);
         const warehouseLabel = document.createElement("label");
         warehouseLabel.textContent = "入库仓库";
@@ -3090,7 +3096,7 @@
       title.textContent = pre.docNo + " · 事前 " + moneyText(pre.amount, pre.currency) + " · " + pre.purpose;
       const meta = document.createElement("div");
       meta.className = "meta";
-      const preMeta = ["事前", statusLabel(pre.status)];
+      const preMeta = ["事前", statusLabel(pre.status), "申请人 " + userName(pre.applicantId)];
       if (pre.status === "rfq_pending") preMeta.push("部门已批，达比价门槛，等行政专员比价");
       if (pre.status === "rfq_done") preMeta.push("行政已登记报价，等申请人选定按哪家买");
       if (pre.status === "dept_approved") preMeta.push("部门已批，达报销限额，等财务加签后才可提报销");
@@ -3362,7 +3368,7 @@
       title.textContent = expense.docNo + " · 报销 " + moneyText(expense.amount, expense.currency);
       const meta = document.createElement("div");
       meta.className = "meta";
-      const expenseBits = ["报销", statusLabel(expense.status)];
+      const expenseBits = ["报销", statusLabel(expense.status), "申请人 " + userName(expense.applicantId)];
       if (expense.status !== "cancelled" && expense.status !== "rejected" && (expense.invoiceNos || []).length) {
         expenseBits.push("发票 " + expense.invoiceNos.join(","));
       }
@@ -3529,6 +3535,11 @@
             option.textContent = user.displayName;
             recipient.append(option);
           }
+          // 员工垫付默认就是申请人领用（他自己买、自己用），行政可以改成实际领用的人。
+          const ownerId = expense.applicantId || (sourcePre ? sourcePre.applicantId : "");
+          if (ownerId && [...recipient.options].some((option) => option.value === ownerId)) {
+            recipient.value = ownerId;
+          }
           recipientLabel.append(recipient);
           const warehouseLabel = document.createElement("label");
           warehouseLabel.textContent = "入库仓库";
@@ -3560,7 +3571,11 @@
           shelfLabel.append(shelf);
           const fields = document.createElement("div");
           fields.className = "disposition-fields";
-          fields.append(recipientLabel, warehouseLabel, shelfLabel, button("确认去向", "exp-disposition", expense.id));
+          const ownerHint = document.createElement("div");
+          ownerHint.className = "hint disposition-owner";
+          ownerHint.textContent = "本单申请人 " + userName(expense.applicantId)
+            + "：领用人默认就是他，可以改成实际拿走 / 在用的人。";
+          fields.append(ownerHint, recipientLabel, warehouseLabel, shelfLabel, button("确认去向", "exp-disposition", expense.id));
           const syncFields = () => {
             const picked = radios.find((row) => row.checked);
             const isInventory = picked && picked.value === "inventory";
@@ -3582,6 +3597,8 @@
       if (expense.status !== "cancelled" && expense.status !== "rejected") {
         expenseDetail.unshift("事前 " + expense.preApprovalId);
       }
+      // 费用化 / 低值入库要看得出这是谁垫付的：申请人排最前，撤销与归档后也保留。
+      expenseDetail.unshift("申请人 " + userName(expense.applicantId));
       appendExpenseDetail(block, expense, expenseDetail);
       block.append(actions);
     
