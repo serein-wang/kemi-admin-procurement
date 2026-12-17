@@ -686,9 +686,20 @@
     .disposition-option input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--blue); flex: none; }
     .disposition-option b { display: block; font-size: 13px; font-weight: 650; }
     .disposition-option small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.45; }
-    .disposition-fields { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(150px, 1.4fr) auto; gap: 8px; align-items: center; }
-    .disposition-fields label { margin: 0; font-size: 12px; color: var(--muted); }
-    .disposition-fields input, .disposition-fields select { width: 100%; max-width: none; flex: none; }
+    .disposition-fields {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 12px;
+      align-items: flex-end;
+      padding: 12px 14px 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fbfcfe;
+    }
+    .disposition-fields label { flex: 1 1 200px; min-width: 0; margin: 0; font-size: 12px; color: var(--muted); }
+    .disposition-fields input, .disposition-fields select { width: 100%; max-width: none; flex: none; margin-top: 4px; }
+    .disposition-fields .disposition-owner { flex: 1 1 100%; margin: 0; color: #4b5566; }
+    .disposition-fields > button { flex: 0 0 auto; min-width: 168px; margin-left: auto; }
     .wh-toolbar { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 10px; padding: 0 0 14px; align-items: end; }
     .wh-toolbar label { margin: 0; font-size: 12px; color: var(--muted); }
     .wh-tabs { display: flex; gap: 6px; margin: 0 0 14px; border-bottom: 1px solid var(--line); padding-bottom: 0; }
@@ -748,7 +759,7 @@
     }
     @media (max-width: 800px) {
       .disposition-options { grid-template-columns: 1fr; }
-      .disposition-fields { grid-template-columns: 1fr; }
+      .disposition-fields > button { flex: 1 1 100%; margin-left: 0; }
       .wh-toolbar { grid-template-columns: 1fr 1fr; }
     }
     @media (max-width: 800px) {
@@ -2351,6 +2362,8 @@
           const isInventory = picked && picked.value === "inventory";
           warehouse.disabled = !isInventory;
           shelf.disabled = !isInventory;
+          warehouseLabel.hidden = !isInventory;
+          shelfLabel.hidden = !isInventory;
         };
         for (const radio of radios) radio.addEventListener("change", syncFields);
         syncFields();
@@ -3581,6 +3594,8 @@
             const isInventory = picked && picked.value === "inventory";
             warehouse.disabled = !isInventory;
             shelf.disabled = !isInventory;
+            warehouseLabel.hidden = !isInventory;
+            shelfLabel.hidden = !isInventory;
           };
           for (const radio of radios) radio.addEventListener("change", syncFields);
           syncFields();
