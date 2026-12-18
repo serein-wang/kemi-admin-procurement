@@ -54,6 +54,7 @@ test("TC-Q8 请购软占用，驳回、财务驳回、总经理驳回和取消�
       estUnitPrice: "10000.00",
       purpose: "财务驳回",
       budgetId: "BUD-FIN",
+      capexChoice: "expense",
     });
     assert.equal((await call(app, people.dept, "POST", `/api/pr/${mid.id}/dept-approve`)).body.status, "dept_approved");
     const finRejected = await call(app, people.finance, "POST", `/api/pr/${mid.id}/finance-reject`, {
@@ -70,6 +71,7 @@ test("TC-Q8 请购软占用，驳回、财务驳回、总经理驳回和取消�
       estUnitPrice: "50000.00",
       purpose: "总经理驳回",
       budgetId: "BUD-CEO",
+      capexChoice: "expense",
     });
     assert.equal((await call(app, people.dept, "POST", `/api/pr/${high.id}/dept-approve`)).status, 200);
     assert.equal((await call(app, people.finance, "POST", `/api/pr/${high.id}/finance-approve`)).status, 200);

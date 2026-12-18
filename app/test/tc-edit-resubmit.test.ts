@@ -77,6 +77,7 @@ test("请购驳回后可改事由和明细，重新提交后审批人看到新�
         category: "consumable",
         images: [{ name: "old.png", dataUrl: dataUrl(PNG_1X1) }],
       }],
+      capexChoice: "expense",
     });
     assert.equal(created.status, 200, JSON.stringify(created.body));
     const id = created.body.id as string;
@@ -371,7 +372,7 @@ test("预付草稿和驳回可改金额与合同，重新提交后按新金额�
   const { app } = await boot();
   try {
     const people = await loginActors(app);
-    const po = await issueTermsPo(app, people, { unitPrice: "10000.00", paymentTerms: "prepay", purpose: "预付编辑" });
+    const po = await issueTermsPo(app, people, { unitPrice: "10000.00", paymentTerms: "prepay", purpose: "预付编辑", capexChoice: "expense" });
     assert.equal(po.status, "awaiting_prepay");
     const created = await call(app, people.admin, "POST", "/api/prepay", {
       poId: po.id,
@@ -432,7 +433,7 @@ test("预付草稿和驳回可改金额与合同，重新提交后按新金额�
     assert.equal(frozen.status, 409);
     assert.equal(frozen.body.error, "INVALID_STATE");
 
-    const secondPo = await issueTermsPo(app, people, { unitPrice: "10000.00", paymentTerms: "prepay", purpose: "第二张预付" });
+    const secondPo = await issueTermsPo(app, people, { unitPrice: "10000.00", paymentTerms: "prepay", purpose: "第二张预付", capexChoice: "expense" });
     const first = await call(app, people.admin, "POST", "/api/prepay", {
       poId: secondPo.id,
       amount: "1000.00",
@@ -616,7 +617,7 @@ test("驳回后用数字单价、字符串数量修改再提交，请购事前�
     assert.equal(expAgain.body.rejectReason, null);
     assert.equal((await todos(app, people.dept)).find((row) => row.id === expense.body.id)?.title, "换票报销");
 
-    const po = await issueTermsPo(app, people, { unitPrice: "10000.00", paymentTerms: "prepay", purpose: "中额预付修改" });
+    const po = await issueTermsPo(app, people, { unitPrice: "10000.00", paymentTerms: "prepay", purpose: "中额预付修改", capexChoice: "expense" });
     const prepay = await call(app, people.admin, "POST", "/api/prepay", {
       poId: po.id,
       amount: "4000.00",

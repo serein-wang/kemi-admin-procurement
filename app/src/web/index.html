@@ -215,6 +215,58 @@
     }
     .banner.error { background: #fef0f0; color: var(--danger); border-color: #fde2e2; }
     .banner.ok { background: #f0f9eb; color: var(--success); border-color: #e1f3d8; }
+    .capex-alert {
+      margin: 8px 0 0;
+      padding: 10px 12px;
+      border: 2px solid #f0a020;
+      border-left: 6px solid #d97706;
+      border-radius: var(--radius);
+      background: #fff7e6;
+      color: #8a4b00;
+      font-size: 13px;
+      line-height: 1.55;
+      font-weight: 500;
+    }
+    .capex-alert strong { display: block; font-size: 14px; color: #b45309; margin-bottom: 2px; }
+    .capex-alert .capex-confirmed { color: #1f7a3a; font-weight: 600; margin-top: 2px; }
+    .capex-modal {
+      width: min(560px, 100%);
+      border: 2px solid #f0a020;
+      box-shadow: 0 18px 48px rgba(138, 75, 0, 0.28);
+    }
+    .capex-modal h3 { color: #b45309; font-size: 17px; }
+    .capex-detail {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border: 1px solid #f0a020;
+      border-left: 5px solid #d97706;
+      border-radius: var(--radius);
+      background: #fff7e6;
+      color: #8a4b00;
+      font-size: 14px;
+      line-height: 1.6;
+      font-weight: 600;
+    }
+    .capex-detail .capex-detail-sub { display: block; margin-top: 4px; font-size: 12px; font-weight: 400; color: #9a5b12; }
+    .capex-choices {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .capex-choices button {
+      height: auto;
+      min-height: 58px;
+      padding: 10px 12px;
+      white-space: normal;
+      line-height: 1.35;
+      font-size: 14px;
+      font-weight: 600;
+      color: #fff;
+    }
+    #capex-asset { background: #2b6cb0; border-color: #2b6cb0; }
+    #capex-expense { background: #d97706; border-color: #d97706; }
+    .capex-choices button:hover { filter: brightness(0.95); color: #fff; }
     #notice {
       position: fixed;
       top: 64px;
@@ -963,6 +1015,18 @@
       </div>
     </form>
   </div>
+  <div id="capex-modal" class="modal-backdrop" hidden>
+    <div class="modal capex-modal" role="dialog" aria-modal="true" aria-labelledby="capex-title">
+      <h3 id="capex-title">请确认：品类与资本化限额不一致</h3>
+      <p class="hint">所选品类的属性与申请金额对应的资本化档不一致。请选择这张单按哪种方式处理——以你的选择为准，后续审批与办理环节都会按此醒目提示。</p>
+      <div id="capex-detail" class="capex-detail"></div>
+      <div class="capex-choices" role="group" aria-label="品类与限额处理方式">
+        <button type="button" id="capex-asset">按固资建卡</button>
+        <button type="button" id="capex-expense">按费用化 / 低值入库</button>
+      </div>
+      <div class="row"><button type="button" id="capex-cancel" class="ghost">返回修改</button></div>
+    </div>
+  </div>
   <script>
     const PREFIX = "__PREFIX__";
     const sessionEl = document.querySelector("#session");
@@ -1083,9 +1147,85 @@
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         const code = data.sodViolationCode ? data.sodViolationCode + " " : "";
-        throw new Error(code + (data.message || data.error || response.status));
+        const error = new Error(code + (data.message || data.error || response.status));
+        error.status = response.status;
+        error.code = data.error;
+        error.details = data.details || null;
+        error.data = data;
+        throw error;
       }
       return data;
+    }
+
+    /** 品类与限额不一致时的醒目确认窗：申请人选哪种处理方式，就以哪种为准。 */
+    function askCapexChoice(details) {
+      const modal = document.querySelector("#capex-modal");
+      const detailEl = document.querySelector("#capex-detail");
+      const assetBtn = document.querySelector("#capex-asset");
+      const expenseBtn = document.querySelector("#capex-expense");
+      const cancelBtn = document.querySelector("#capex-cancel");
+      if (!modal || !detailEl || !assetBtn || !expenseBtn || !cancelBtn) {
+        notice("error", "确认窗口没有加载，请刷新页面后再试");
+        return Promise.resolve(null);
+      }
+      const cats = (details.categories || []).join(" / ");
+      const amountText = moneyText(details.amount, details.currency);
+      const thresholdText = moneyText(details.threshold, details.currency);
+      detailEl.innerHTML = "";
+      const main = document.createElement("div");
+      main.textContent = details.categoryAsset
+        ? "所选品类（" + cats + "）含固资，但金额 " + amountText + " 未达资本化档 " + thresholdText
+        : "所选品类（" + cats + "）不是固资，但金额 " + amountText + " 已达资本化档 " + thresholdText;
+      const sub = document.createElement("span");
+      sub.className = "capex-detail-sub";
+      sub.textContent = "请二选一：按固资建卡，还是按费用化 / 低值入库。选定后按你的意见走，后续审批与办理环节都会醒目提示。";
+      detailEl.append(main, sub);
+      modal.hidden = false;
+      modal.style.display = "grid";
+      return new Promise((resolve) => {
+        const finish = (value) => {
+          modal.hidden = true;
+          modal.style.display = "";
+          assetBtn.onclick = null;
+          expenseBtn.onclick = null;
+          cancelBtn.onclick = null;
+          modal.onclick = null;
+          document.removeEventListener("keydown", onKey);
+          resolve(value);
+        };
+        const onKey = (event) => {
+          if (event.key === "Escape") finish(null);
+        };
+        assetBtn.onclick = () => finish("asset");
+        expenseBtn.onclick = () => finish("expense");
+        cancelBtn.onclick = () => finish(null);
+        modal.onclick = (event) => {
+          if (event.target === modal) finish(null);
+        };
+        document.addEventListener("keydown", onKey);
+      });
+    }
+
+    /** 提交遇到 CAPEX_CONFLICT 时弹醒目确认窗，选定后带着 capexChoice 自动重发一次。 */
+    async function apiWithCapex(path, options) {
+      try {
+        return await api(path, options);
+      } catch (error) {
+        if (error.code === "CAPEX_CONFLICT" && error.details) {
+          const choice = await askCapexChoice(error.details);
+          if (!choice) {
+            const cancelled = new Error("已取消，未确认品类与限额的处理方式");
+            cancelled.cancelled = true;
+            throw cancelled;
+          }
+          let payload = {};
+          if (options && options.body) {
+            try { payload = JSON.parse(options.body); } catch (parseError) { payload = {}; }
+          }
+          return api(path, { ...(options || {}), body: JSON.stringify({ ...payload, capexChoice: choice }) });
+        }
+        throw error;
+      }
     }
 
     function hasRole(role) {
@@ -1561,6 +1701,52 @@
       return lines;
     }
 
+    /** 品类与限额不一致的说明（醒目提示与确认窗共用）。 */
+    function capexExplain(conflict) {
+      const cats = (conflict.categories || []).join(" / ");
+      const amountText = moneyText(conflict.amount, conflict.currency);
+      const thresholdText = moneyText(conflict.threshold, conflict.currency);
+      return conflict.categoryAsset
+        ? "所选品类（" + cats + "）含固资，但金额 " + amountText + " 未达资本化档 " + thresholdText
+        : "所选品类（" + cats + "）不是固资，但金额 " + amountText + " 已达资本化档 " + thresholdText;
+    }
+
+    function capexChoiceLabel(choice) {
+      return choice === "asset" ? "按固资建卡" : "按费用化 / 低值入库";
+    }
+
+    function capexAlertNode(conflict, sourceLabel) {
+      if (!conflict) return null;
+      const el = document.createElement("div");
+      el.className = "capex-alert";
+      el.dataset.capexAlert = "1";
+      el.setAttribute("role", "status");
+      const head = document.createElement("strong");
+      head.textContent = "⚠ 品类与限额不一致" + (sourceLabel ? "（" + sourceLabel + "）" : "");
+      const body = document.createElement("div");
+      body.textContent = capexExplain(conflict);
+      const confirmed = document.createElement("div");
+      confirmed.className = "capex-confirmed";
+      confirmed.textContent = "申请人已确认：" + capexChoiceLabel(conflict.choice)
+        + "（" + userName(conflict.confirmedById) + " 确认）；后续审批与办理环节以这个意见为准。";
+      el.append(head, body, confirmed);
+      return el;
+    }
+
+    /** 后续环节醒目提示：单据自身有冲突用自身的；报销没有时回落到来源事前申请的确认。 */
+    function appendCapexAlert(block, doc) {
+      if (!doc) return;
+      let node = capexAlertNode(doc.capexConflict);
+      if (!node && doc.preApprovalId) {
+        const sourcePre = (workspace && Array.isArray(workspace.pres) ? workspace.pres : [])
+          .find((row) => row.id === doc.preApprovalId);
+        if (sourcePre && sourcePre.capexConflict) {
+          node = capexAlertNode(sourcePre.capexConflict, "来源事前申请 " + sourcePre.docNo);
+        }
+      }
+      if (node) block.insertBefore(node, block.firstChild);
+    }
+
     /** 单据实体 → 卡片渲染函数。待办里办理类直接用它，和单据区是同一份代码。 */
     const DOC_RENDERERS = {
       PR: renderPrDoc,
@@ -1613,6 +1799,7 @@
         + " · " + (row.step || queueText[row.queue] || "待处理")
         + (row.queue === "applicant" ? " · 待你处理" : "");
       block.append(title, meta);
+      appendCapexAlert(block, doc);
       appendRejectReason(block, row);
       // 财务审票这一步只核对，不给上传入口：发票与证明材料都由申请人上传。
       if (row.entity === "EXP" && row.action === "exp-ticket") {
@@ -1751,6 +1938,7 @@
     function renderPrDoc(pr) {
       const block = document.createElement("div");
       block.className = "doc";
+      appendCapexAlert(block, pr);
       const title = document.createElement("strong");
       title.textContent = pr.docNo + " · " + pr.purpose + " · " + moneyText(pr.amount, pr.currency);
       const meta = document.createElement("div");
@@ -2168,6 +2356,7 @@
     function renderPoDoc(po) {
       const block = document.createElement("div");
       block.className = "doc";
+      appendCapexAlert(block, po);
       const title = document.createElement("strong");
       title.textContent = po.docNo + " · " + statusLabel(po.paymentTerms) + " · " + moneyText(po.amount, po.currency);
       const meta = document.createElement("div");
@@ -3105,6 +3294,7 @@
     function renderPreDoc(pre) {
       const block = document.createElement("div");
       block.className = "doc";
+      appendCapexAlert(block, pre);
       const title = document.createElement("strong");
       title.textContent = pre.docNo + " · 事前 " + moneyText(pre.amount, pre.currency) + " · " + pre.purpose;
       const meta = document.createElement("div");
@@ -3204,6 +3394,8 @@
       meta.className = "meta";
       meta.textContent = "事前已批准 · 在这里上传发票（号码 / 金额 / 附件）和其它凭据，提交后这张事前单转为已用";
       block.append(stepLine, title, meta);
+      const capexNode = capexAlertNode(pre.capexConflict);
+      if (capexNode) block.append(capexNode);
       // 收起时也能点「详情」看概要：金额、审批人和明细，不用展开整张报销表。
       const facts = ["金额 " + moneyText(pre.amount, pre.currency)];
       if (pre.deptApproverId) facts.push("部门审批 " + userName(pre.deptApproverId));
@@ -3377,6 +3569,7 @@
     function renderExpenseDoc(expense) {
       const block = document.createElement("div");
       block.className = "doc";
+      appendCapexAlert(block, expense);
       const title = document.createElement("strong");
       title.textContent = expense.docNo + " · 报销 " + moneyText(expense.amount, expense.currency);
       const meta = document.createElement("div");
@@ -5114,7 +5307,7 @@
       }
       const form = new FormData(event.target);
       try {
-        const created = await api("/api/pr", {
+        const created = await apiWithCapex("/api/pr", {
           method: "POST",
           body: JSON.stringify({
             currency: "CNY",
@@ -5137,7 +5330,7 @@
         notice("ok", "已创建 " + created.docNo + "，表单已收起，可在下方单据里继续提交");
         await refresh();
       } catch (error) {
-        notice("error", error.message);
+        if (!error.cancelled) notice("error", error.message);
       }
     });
 
@@ -6417,7 +6610,7 @@
       try {
         if (entity === "PR") {
           syncPrLinesFromDom();
-          await api("/api/pr/" + id + "/update", {
+          await apiWithCapex("/api/pr/" + id + "/update", {
             method: "POST",
             body: JSON.stringify({
               deptId: editValue("deptId"),
@@ -6439,7 +6632,7 @@
           });
         } else if (entity === "PRE") {
           syncPrLinesFromDom();
-          await api("/api/pre/" + id + "/update", {
+          await apiWithCapex("/api/pre/" + id + "/update", {
             method: "POST",
             body: JSON.stringify({
               deptId: editValue("deptId"),
@@ -6457,7 +6650,7 @@
           });
         } else if (entity === "EXP") {
           syncExpLinesFromDom();
-          await api("/api/exp/" + id + "/update", {
+          await apiWithCapex("/api/exp/" + id + "/update", {
             method: "POST",
             body: JSON.stringify({
               purpose: editValue("purpose"),
@@ -6502,7 +6695,7 @@
         notice("ok", "已保存。提交或重新提交后，审批人看到的是修改后的内容");
         await refresh();
       } catch (error) {
-        notice("error", error.message);
+        if (!error.cancelled) notice("error", error.message);
       }
     }
 
@@ -6609,7 +6802,7 @@
         return;
       }
       try {
-        if (act === "submit") await api("/api/pr/" + id + "/submit", { method: "POST", body: "{}" });
+        if (act === "submit") await apiWithCapex("/api/pr/" + id + "/submit", { method: "POST", body: "{}" });
         if (act === "dept-approve") await api("/api/pr/" + id + "/dept-approve", { method: "POST", body: "{}" });
         if (act === "finance-approve") await api("/api/pr/" + id + "/finance-approve", { method: "POST", body: "{}" });
         if (act === "ceo-approve") await api("/api/pr/" + id + "/ceo-approve", { method: "POST", body: "{}" });
@@ -6993,7 +7186,7 @@
             body: JSON.stringify({ outcome: "disputed", disputeReason: fieldValue("reclaim-reason", id) }),
           });
         }
-        if (act === "pre-submit") await api("/api/pre/" + id + "/submit", { method: "POST", body: "{}" });
+        if (act === "pre-submit") await apiWithCapex("/api/pre/" + id + "/submit", { method: "POST", body: "{}" });
         if (act === "pre-dept") await api("/api/pre/" + id + "/dept-approve", { method: "POST", body: "{}" });
         if (act === "pre-cosign") await api("/api/pre/" + id + "/finance-cosign", { method: "POST", body: "{}" });
         if (act === "pre-cancel") await api("/api/pre/" + id + "/cancel", { method: "POST", body: "{}" });
@@ -7044,7 +7237,7 @@
             return;
           }
           const pre = (workspace.pres || []).find((row) => row.id === id);
-          await api("/api/exp", {
+          await apiWithCapex("/api/exp", {
             method: "POST",
             body: JSON.stringify({
               preApprovalId: id,
@@ -7067,7 +7260,7 @@
           clearExpCreate(id);
           seedAttach("exp-proof:" + id, []);
         }
-        if (act === "exp-submit") await api("/api/exp/" + id + "/submit", { method: "POST", body: "{}" });
+        if (act === "exp-submit") await apiWithCapex("/api/exp/" + id + "/submit", { method: "POST", body: "{}" });
         if (act === "exp-cancel") await api("/api/exp/" + id + "/cancel", { method: "POST", body: "{}" });
         if (act === "exp-dept") await api("/api/exp/" + id + "/dept-approve", { method: "POST", body: "{}" });
         if (act === "pre-rfq") {
@@ -7137,7 +7330,7 @@
         await refresh();
       } catch (error) {
         // 失败时只提示，不刷新：刷新会把正在填的表单和已上传的附件一起清掉，人就没法接着改。
-        notice("error", error.message);
+        if (!error.cancelled) notice("error", error.message);
       }
     });
 
@@ -7161,7 +7354,7 @@
       syncPreLinesFromDom();
       const form = new FormData(event.target);
       try {
-        const created = await api("/api/pre", {
+        const created = await apiWithCapex("/api/pre", {
           method: "POST",
           body: JSON.stringify({
             currency: "CNY",
@@ -7184,7 +7377,7 @@
         notice("ok", "已创建 " + created.docNo + "，表单已收起，可在下方单据里继续提交");
         await refresh();
       } catch (error) {
-        notice("error", error.message);
+        if (!error.cancelled) notice("error", error.message);
       }
     });
 

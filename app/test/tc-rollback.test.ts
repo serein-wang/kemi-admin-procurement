@@ -234,7 +234,7 @@ test("①-8 建卡后未登记发票可以撤销去向，资产卡停用留档",
   const { app, handle } = await boot();
   try {
     const people = await loginActors(app);
-    const po = await issueTermsPo(app, people, { unitPrice: "40000.00", paymentTerms: "after_delivery" });
+    const po = await issueTermsPo(app, people, { unitPrice: "40000.00", paymentTerms: "after_delivery", capexChoice: "asset" });
     assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" })).status, 200);
 
     const card = await call(app, people.admin, "POST", `/api/po/${po.id}/asset-card`, {

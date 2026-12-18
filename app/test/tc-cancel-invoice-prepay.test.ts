@@ -286,7 +286,7 @@ test("中额预付财务驳回、高额预付总经理驳回后可以修改再�
   try {
     const people = await loginActors(app);
 
-    const midPo = await issueTermsPo(app, people, { unitPrice: "10000.00", paymentTerms: "prepay", purpose: "中额驳回" });
+    const midPo = await issueTermsPo(app, people, { unitPrice: "10000.00", paymentTerms: "prepay", purpose: "中额驳回", capexChoice: "expense" });
     const mid = await call(app, people.admin, "POST", "/api/prepay", {
       poId: midPo.id,
       amount: "4000.00",
@@ -351,7 +351,7 @@ test("中额预付财务驳回、高额预付总经理驳回后可以修改再�
     assert.equal(lowReject.body.error, "INVALID_STATE");
     assert.equal(lowReject.body.message.includes("不需要财务加签"), true);
 
-    const highPo = await issueTermsPo(app, people, { unitPrice: "30000.00", paymentTerms: "prepay", purpose: "高额驳回" });
+    const highPo = await issueTermsPo(app, people, { unitPrice: "30000.00", paymentTerms: "prepay", purpose: "高额驳回", capexChoice: "expense" });
     const high = await call(app, people.admin, "POST", "/api/prepay", {
       poId: highPo.id,
       amount: "20000.00",

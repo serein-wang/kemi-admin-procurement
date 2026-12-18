@@ -138,6 +138,8 @@ export async function createSubmitted(
     companyCode?: string;
     purpose?: string;
     budgetId?: string;
+    /** 品类/限额冲突时申请人的确认去向：asset / expense。 */
+    capexChoice?: string;
   },
 ) {
   const currency = input?.currency ?? "CNY";
@@ -155,9 +157,12 @@ export async function createSubmitted(
         category: input?.category ?? "consumable",
       },
     ],
+    ...(input?.capexChoice ? { capexChoice: input.capexChoice } : {}),
   });
   assert.equal(created.status, 200, JSON.stringify(created.body));
-  const submitted = await call(app, applicant, "POST", `/api/pr/${created.body.id}/submit`);
+  const submitted = await call(app, applicant, "POST", `/api/pr/${created.body.id}/submit`, {
+    capexChoice: input?.capexChoice,
+  });
   assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
   return submitted.body as { id: string; amount: string; status: string };
 }
@@ -239,12 +244,19 @@ export async function approvePreFully(
 export async function issueTermsPo(
   app: FastifyInstance,
   people: Awaited<ReturnType<typeof loginActors>>,
-  input: { unitPrice: string; qty?: number; paymentTerms: "after_delivery" | "monthly" | "prepay"; purpose?: string },
+  input: {
+    unitPrice: string;
+    qty?: number;
+    paymentTerms: "after_delivery" | "monthly" | "prepay";
+    purpose?: string;
+    capexChoice?: string;
+  },
 ) {
   const pr = await createSubmitted(app, people.applicant, {
     qty: input.qty ?? 1,
     estUnitPrice: input.unitPrice,
     purpose: input.purpose ?? "预付夹具",
+    capexChoice: input.capexChoice,
   });
   let current = await call(app, people.dept, "POST", `/api/pr/${pr.id}/dept-approve`);
   assert.equal(current.status, 200, JSON.stringify(current.body));

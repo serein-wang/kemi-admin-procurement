@@ -13,6 +13,7 @@ test("TC-Q7 低值仍走路径①：免比价、简化低额矩阵、可批量�
       deptId: "D-HK",
       purpose: "低值文具",
       lines: [{ itemName: "回形针", qty: 10, estUnitPrice: "6000.00", category: "low_value" }],
+      capexChoice: "asset",
     });
     assert.equal(created.status, 200, JSON.stringify(created.body));
     assert.equal(created.body.docType, "low_value");
@@ -38,6 +39,7 @@ test("TC-Q7 低值仍走路径①：免比价、简化低额矩阵、可批量�
         { itemName: "回形针", qty: 1, estUnitPrice: "100.00", category: "low_value" },
         { itemName: "维修", qty: 1, estUnitPrice: "59900.00", category: "service" },
       ],
+      capexChoice: "asset",
     });
     assert.equal(standard.body.docType, "standard");
     assert.equal((await call(app, people.applicant, "POST", `/api/pr/${standard.body.id}/submit`)).status, 200);

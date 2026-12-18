@@ -10,7 +10,7 @@ test("中额跳过总经理，高额两关都必审", async () => {
     const finance = await login(app, "uc-finance");
     const ceo = await login(app, "uc-ceo");
 
-    const mid = await createSubmitted(app, applicant, { qty: 1, estUnitPrice: "10000.00", purpose: "中额" });
+    const mid = await createSubmitted(app, applicant, { qty: 1, estUnitPrice: "10000.00", purpose: "中额", capexChoice: "expense" });
     const midApproved = await call(app, dept, "POST", `/api/pr/${mid.id}/dept-approve`);
     assert.equal(midApproved.body.status, "dept_approved");
     assert.equal(midApproved.body.financeGate, "required");
@@ -23,7 +23,7 @@ test("中额跳过总经理，高额两关都必审", async () => {
     const ceoSkip = auditsOf(handle, "PR", mid.id).find((row) => row.skipped && row.comment.includes("总经理"));
     assert.equal(ceoSkip?.skippedReason, "below_threshold");
 
-    const high = await createSubmitted(app, applicant, { qty: 1, estUnitPrice: "50000.00", purpose: "高额" });
+    const high = await createSubmitted(app, applicant, { qty: 1, estUnitPrice: "50000.00", purpose: "高额", capexChoice: "expense" });
     const highDept = await call(app, dept, "POST", `/api/pr/${high.id}/dept-approve`);
     assert.equal(highDept.body.financeGate, "required");
     assert.equal(highDept.body.ceoGate, "required");

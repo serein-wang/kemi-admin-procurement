@@ -9,7 +9,7 @@ type People = Awaited<ReturnType<typeof loginActors>>;
 async function approvedPre(
   app: App,
   people: People,
-  input: { purpose: string; amount: string; category?: string; itemName?: string; spec?: string },
+  input: { purpose: string; amount: string; category?: string; itemName?: string; spec?: string; capexChoice?: string },
 ) {
   const created = await call(app, people.applicant, "POST", "/api/pre", {
     companyCode: "SZ",
@@ -24,6 +24,7 @@ async function approvedPre(
       estUnitPrice: input.amount,
       category: input.category ?? "consumable",
     }],
+    ...(input.capexChoice ? { capexChoice: input.capexChoice } : {}),
   });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
@@ -45,6 +46,7 @@ async function paidExpense(
     itemName?: string;
     spec?: string;
     invoiceNo: string;
+    capexChoice?: string;
   },
 ) {
   const pre = await approvedPre(app, people, { ...input, amount: input.preAmount });
@@ -60,6 +62,7 @@ async function paidExpense(
       estUnitPrice: input.expAmount,
       category: input.category ?? "consumable",
     }],
+    ...(input.capexChoice ? { capexChoice: input.capexChoice } : {}),
   });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   const expenseId = created.body.id as string;
@@ -180,6 +183,7 @@ test("TC-②-8 固资品类与达资本化档都建卡，S4 拒绝建卡人兼�
       itemName: "笔记本",
       spec: "14 寸",
       invoiceNo: "EXP-DISP-ASSET-1",
+      capexChoice: "asset",
     });
     assert.equal(byCategory.expense.disposition, "asset");
     assert.equal(
@@ -235,6 +239,7 @@ test("TC-②-8 固资品类与达资本化档都建卡，S4 拒绝建卡人兼�
       category: "consumable",
       itemName: "机房设备",
       invoiceNo: "EXP-DISP-ASSET-2",
+      capexChoice: "asset",
     });
     assert.equal(byCapex.expense.disposition, "asset");
     const capexCard = await call(app, people.admin, "POST", `/api/exp/${byCapex.expense.id}/asset-card`, {

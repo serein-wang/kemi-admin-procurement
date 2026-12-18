@@ -152,6 +152,26 @@ export interface PrLine {
   images: PrLineImage[];
 }
 
+/** 申请品类与资本化档不一致时，申请人确认的处理方式（以申请人的意见为准）。 */
+export type CapexChoice = "asset" | "expense";
+
+export interface CapexConflict {
+  /** 所选品类清单（用于醒目提示里显示品类）。 */
+  categories: string[];
+  /** 品类判定：任一行为固定资产品类。 */
+  categoryAsset: boolean;
+  /** 金额判定：金额达到 THR_*_CAPEX。 */
+  amountAsset: boolean;
+  /** 申请时的资本化档（快照，审批与办理环节据此醒目提示）。 */
+  threshold: string;
+  amount: string;
+  currency: CurrencyCode;
+  /** 申请人确认：asset 按固资建卡；expense 按费用化 / 低值入库。 */
+  choice: CapexChoice;
+  confirmedById: string;
+  confirmedAt: string;
+}
+
 export interface PurchaseRequisition {
   id: string;
   docNo: string;
@@ -164,6 +184,8 @@ export interface PurchaseRequisition {
   purpose: string;
   /** 申请人勾选。D4 仍以品类与 THR_*_CAPEX 为准，不单独放行。 */
   capexHint: boolean;
+  /** 品类与限额不一致时申请人的确认；无冲突或未确认为 null。 */
+  capexConflict: CapexConflict | null;
   budgetId: string | null;
   reserveStatus: ReserveStatus;
   deptApproverId: string | null;
@@ -237,6 +259,8 @@ export interface PurchaseOrder {
   paymentTerms: PaymentTerms;
   paymentTermsDays: number | null;
   lines: PrLine[];
+  /** 请购申请时品类与限额不一致及申请人的确认，下单时带入。 */
+  capexConflict: CapexConflict | null;
   /** D4。unset 表示尚未收齐。 */
   disposition: "unset" | "asset" | "expense";
   /** ①-8 实际选定：①-8a 建卡、①-8b 费用化或低值入库。未办为 null。 */
@@ -590,6 +614,8 @@ export interface PreApproval {
   deptId: string;
   purpose: string;
   deptApproverId: string | null;
+  /** 品类与限额不一致时申请人的确认；后续审批与报销办理据此醒目提示。 */
+  capexConflict: CapexConflict | null;
   /** 部门批后是否需财务加签：金额达报销限额 required，否则 skipped 直接 approved。 */
   financeGate: Gate;
   financeCosignerId: string | null;
@@ -688,6 +714,8 @@ export interface ExpenseClaim {
   advanceAmount: string;
   /** 打款时算出的差额（员工预付 − 报销），带负号表示公司补付。 */
   advanceDiff: string;
+  /** 申请（事前或报销）时品类与限额不一致及申请人的确认。 */
+  capexConflict: CapexConflict | null;
   /** 收货后处理与公司采购一致：unset 未判定；asset 需建卡；expense 费用化或低值入库二选一。 */
   disposition: "unset" | "asset" | "expense";
   dispositionMode: "asset" | "expense" | "inventory" | null;
@@ -763,6 +791,8 @@ export interface CreatePrInput {
   deptId: string;
   purpose: string;
   capexHint?: boolean;
+  /** 品类与资本化档不一致时申请人的确认：asset 按固资建卡 / expense 按费用化与低值入库。 */
+  capexChoice?: unknown;
   budgetId?: string | null;
   lines: Array<{
     itemName: string;

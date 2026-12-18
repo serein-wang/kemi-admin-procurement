@@ -121,6 +121,7 @@ test("固资品类强制建卡，费用化接口拒绝", async () => {
       estUnitPrice: "100.00",
       category: "fixed_asset",
       purpose: "办公电脑",
+      capexChoice: "asset",
     });
     assert.equal((await call(app, dept, "POST", `/api/pr/${pr.id}/dept-approve`)).status, 200);
     assert.equal((await call(app, admin, "POST", `/api/pr/${pr.id}/rfq-waive`, { reasonCode: "LOW_AMOUNT" })).status, 200);

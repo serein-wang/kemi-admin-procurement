@@ -182,7 +182,7 @@ test("财务驳回和总经理驳回同样要求理由并回到申请人待办",
   const { app } = await boot();
   try {
     const people = await loginActors(app);
-    const mid = await createSubmitted(app, people.applicant, { qty: 1, estUnitPrice: "10000.00", purpose: "财务驳回" });
+    const mid = await createSubmitted(app, people.applicant, { qty: 1, estUnitPrice: "10000.00", purpose: "财务驳回", capexChoice: "expense" });
     assert.equal((await call(app, people.dept, "POST", `/api/pr/${mid.id}/dept-approve`)).status, 200);
     assert.equal(findTodo(await todosOf(app, people.finance), mid.id)?.queue, "finance");
     const finMissing = await call(app, people.finance, "POST", `/api/pr/${mid.id}/finance-reject`, { reason: " " });
@@ -196,7 +196,7 @@ test("财务驳回和总经理驳回同样要求理由并回到申请人待办",
     assert.equal(findTodo(await todosOf(app, people.finance), mid.id), undefined);
     assert.equal((await call(app, people.applicant, "GET", `/api/pr/${mid.id}`)).body.rejectReason, finReason);
 
-    const high = await createSubmitted(app, people.applicant, { qty: 1, estUnitPrice: "50000.00", purpose: "总经理驳回" });
+    const high = await createSubmitted(app, people.applicant, { qty: 1, estUnitPrice: "50000.00", purpose: "总经理驳回", capexChoice: "expense" });
     assert.equal((await call(app, people.dept, "POST", `/api/pr/${high.id}/dept-approve`)).status, 200);
     assert.equal((await call(app, people.finance, "POST", `/api/pr/${high.id}/finance-approve`)).status, 200);
     assert.equal(findTodo(await todosOf(app, people.ceo), high.id)?.queue, "ceo");

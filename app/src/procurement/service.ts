@@ -59,6 +59,8 @@ import type {
   AuditLog,
   BudgetHold,
   BudgetReleaseReason,
+  CapexChoice,
+  CapexConflict,
   ChaseOutcome,
   CompanyCode,
   CreatePrInput,
@@ -420,6 +422,14 @@ export class ProcurementService {
     let amount = "0.00";
     for (const line of lines) amount = addAmount(amount, line.estAmount);
     const docType = lines.every((line) => line.category === "low_value") ? "low_value" : "standard";
+    const capexConflict = this.resolveCapexConflict({
+      actor,
+      currency,
+      categories: lines.map((line) => line.category),
+      amount,
+      rawChoice: input.capexChoice,
+      previous: null,
+    });
     const now = this.now();
     const id = this.store.nextId("PR");
     const pr: PurchaseRequisition = {
@@ -433,6 +443,7 @@ export class ProcurementService {
       deptId,
       purpose,
       capexHint: Boolean(input.capexHint),
+      capexConflict,
       budgetId,
       reserveStatus: "none",
       deptApproverId: null,
@@ -478,6 +489,7 @@ export class ProcurementService {
       deptId: string;
       purpose: string;
       capexHint?: boolean;
+      capexChoice?: unknown;
       budgetId?: string | null;
       lines: CreatePrInput["lines"];
     },
@@ -495,10 +507,19 @@ export class ProcurementService {
     const lines = this.buildPrLines(input.lines, retainable);
     let amount = "0.00";
     for (const line of lines) amount = addAmount(amount, line.estAmount);
+    const capexConflict = this.resolveCapexConflict({
+      actor,
+      currency: pr.currency,
+      categories: lines.map((line) => line.category),
+      amount,
+      rawChoice: input.capexChoice,
+      previous: pr.capexConflict,
+    });
     pr.deptId = deptId;
     pr.purpose = purpose;
     pr.capexHint = input.capexHint === undefined ? pr.capexHint : Boolean(input.capexHint);
     pr.budgetId = budgetId;
+    pr.capexConflict = capexConflict;
     pr.lines = lines;
     pr.amount = amount;
     pr.docType = lines.every((line) => line.category === "low_value") ? "low_value" : "standard";
@@ -517,12 +538,20 @@ export class ProcurementService {
     return clone(pr);
   }
 
-  submitPr(actorId: string, prId: string): PurchaseRequisition {
+  submitPr(actorId: string, prId: string, input: { capexChoice?: unknown } = {}): PurchaseRequisition {
     const actor = this.requireUser(actorId);
     const pr = this.pr(prId);
     this.assertApplicant(actor, pr);
     const from = pr.status;
     this.assertDraftOrRejected(from, "请购");
+    const capexConflict = this.resolveCapexConflict({
+      actor,
+      currency: pr.currency,
+      categories: pr.lines.map((line) => line.category),
+      amount: pr.amount,
+      rawChoice: input.capexChoice,
+      previous: pr.capexConflict,
+    });
     this.openHold(actor, {
       budgetId: pr.budgetId,
       companyCode: pr.companyCode,
@@ -534,6 +563,7 @@ export class ProcurementService {
       linkedPrId: pr.id,
     });
     if (from === "rejected") this.clearPrApproval(pr);
+    pr.capexConflict = capexConflict;
     pr.rejectReason = null;
     pr.status = "submitted";
     pr.reserveStatus = "soft";
@@ -1118,6 +1148,7 @@ export class ProcurementService {
       paymentTerms: terms,
       paymentTermsDays: days,
       lines: poLines,
+      capexConflict: pr.capexConflict ? { ...pr.capexConflict } : null,
       disposition: "unset",
       dispositionMode: null,
       dispositionDone: false,
@@ -3761,6 +3792,7 @@ export class ProcurementService {
       deptId: string;
       purpose: string;
       amount?: string;
+      capexChoice?: unknown;
       /** 有则按栏计算金额。无则沿用抬头 amount。 */
       lines?: unknown;
     },
@@ -3777,6 +3809,14 @@ export class ProcurementService {
     const amount = lined
       ? this.sumLineAmounts(lines)
       : this.positiveAmount(input.amount, "事前金额必须大于 0");
+    const capexConflict = this.resolveCapexConflict({
+      actor,
+      currency,
+      categories: lines.map((line) => line.category),
+      amount,
+      rawChoice: input.capexChoice,
+      previous: null,
+    });
     const now = this.now();
     const id = this.store.nextId("PRE");
     const pre: PreApproval = {
@@ -3790,6 +3830,7 @@ export class ProcurementService {
       deptId,
       purpose,
       deptApproverId: null,
+      capexConflict,
       financeGate: "pending",
       financeCosignerId: null,
       rfqRequired: null,
@@ -3831,6 +3872,7 @@ export class ProcurementService {
       deptId: string;
       purpose: string;
       amount?: string;
+      capexChoice?: unknown;
       lines?: unknown;
     },
   ): PreApproval {
@@ -3842,18 +3884,24 @@ export class ProcurementService {
     this.assertSameCompanyCurrency(pre.companyCode, pre.currency, input.companyCode, input.currency);
     const deptId = this.requiredText(input.deptId, "部门");
     const purpose = this.requiredText(input.purpose, "事由");
+    const retainable = input.lines !== undefined ? this.imageIndex(pre.lines) : null;
+    const previousIds = retainable ? [...retainable.keys()] : [];
+    const nextLines = input.lines !== undefined ? this.buildPreLines(input.lines, retainable!) : pre.lines;
+    const nextAmount = input.lines !== undefined ? this.sumLineAmounts(nextLines) : this.positiveAmount(input.amount, "事前金额必须大于 0");
+    const capexConflict = this.resolveCapexConflict({
+      actor,
+      currency: pre.currency,
+      categories: nextLines.map((line) => line.category),
+      amount: nextAmount,
+      rawChoice: input.capexChoice,
+      previous: pre.capexConflict,
+    });
     pre.deptId = deptId;
     pre.purpose = purpose;
-    if (input.lines !== undefined) {
-      const retainable = this.imageIndex(pre.lines);
-      const previousIds = [...retainable.keys()];
-      const lines = this.buildPreLines(input.lines, retainable);
-      pre.lines = lines;
-      pre.amount = this.sumLineAmounts(lines);
-      this.forgetImages(previousIds);
-    } else {
-      pre.amount = this.positiveAmount(input.amount, "事前金额必须大于 0");
-    }
+    pre.capexConflict = capexConflict;
+    pre.lines = nextLines;
+    pre.amount = nextAmount;
+    if (retainable) this.forgetImages(previousIds);
     pre.updatedAt = this.now();
     this.audit({
       entity: "PRE",
@@ -3867,18 +3915,27 @@ export class ProcurementService {
     return clone(pre);
   }
 
-  submitPreApproval(actorId: string, preId: string): PreApproval {
+  submitPreApproval(actorId: string, preId: string, input: { capexChoice?: unknown } = {}): PreApproval {
     const actor = this.requireUser(actorId);
     const pre = this.preApproval(preId);
     if (actor.id !== pre.applicantId) this.fail("FORBIDDEN_ROLE", "只有事前申请人可以提交", 403);
     const from = pre.status;
     this.assertDraftOrRejected(from, "事前申请");
+    const capexConflict = this.resolveCapexConflict({
+      actor,
+      currency: pre.currency,
+      categories: pre.lines.map((line) => line.category),
+      amount: pre.amount,
+      rawChoice: input.capexChoice,
+      previous: pre.capexConflict,
+    });
     if (from === "rejected") {
       pre.deptApproverId = null;
       pre.financeGate = "pending";
       pre.financeCosignerId = null;
       this.resetPreRfq(pre);
     }
+    pre.capexConflict = capexConflict;
     pre.rejectReason = null;
     pre.status = "submitted";
     pre.updatedAt = this.now();
@@ -4204,6 +4261,7 @@ export class ProcurementService {
       /** 有则按栏保存发票号码、发票附件和品项。无则沿用 invoiceNos。 */
       lines?: unknown;
       employeeAccount: string;
+      capexChoice?: unknown;
       /** 证明材料：付款记录、订单截图、聊天记录等。 */
       proofFiles?: unknown;
     },
@@ -4227,6 +4285,14 @@ export class ProcurementService {
     const amount = parsed.itemized
       ? this.sumLineAmounts(lines)
       : this.positiveAmount(input.amount, "报销金额必须大于 0");
+    const capexConflict = this.resolveCapexConflict({
+      actor,
+      currency: pre.currency,
+      categories: (lines.length ? lines : pre.lines).map((line) => line.category),
+      amount,
+      rawChoice: input.capexChoice,
+      previous: pre.capexConflict,
+    });
     const proofFiles = this.resolveDocFiles(input.proofFiles, new Map(), new Set(), "proof");
     const now = this.now();
     const id = this.store.nextId("EXP");
@@ -4259,6 +4325,7 @@ export class ProcurementService {
       proofFiles,
       advanceAmount: pre.amount,
       advanceDiff: "",
+      capexConflict,
       disposition: "unset",
       dispositionMode: null,
       dispositionDone: false,
@@ -4293,6 +4360,7 @@ export class ProcurementService {
       invoiceNos: unknown;
       lines?: unknown;
       employeeAccount: string;
+      capexChoice?: unknown;
       proofFiles?: unknown;
     },
   ): ExpenseClaim {
@@ -4312,6 +4380,15 @@ export class ProcurementService {
     const amount = parsed.itemized
       ? this.sumLineAmounts(lines)
       : this.positiveAmount(input.amount, "报销金额必须大于 0");
+    const preOfExpense = expense.preApprovalId ? this.store.pres.get(expense.preApprovalId) : undefined;
+    const capexConflict = this.resolveCapexConflict({
+      actor,
+      currency: expense.currency,
+      categories: (lines.length ? lines : expense.lines.length ? expense.lines : preOfExpense?.lines ?? []).map((line) => line.category),
+      amount,
+      rawChoice: input.capexChoice,
+      previous: expense.capexConflict ?? preOfExpense?.capexConflict ?? null,
+    });
     const previousProof = expense.proofFiles || [];
     const retainProof = new Map(previousProof.map((file) => [file.id, file]));
     const proofFiles = this.resolveDocFiles(input.proofFiles, retainProof, new Set(), "proof");
@@ -4320,6 +4397,7 @@ export class ProcurementService {
     expense.amount = amount;
     expense.invoiceNos = parsed.invoiceNos;
     expense.lines = lines;
+    expense.capexConflict = capexConflict;
     expense.employeeAccount = employeeAccount;
     expense.proofFiles = proofFiles;
     expense.deptApproverId = null;
@@ -4342,7 +4420,7 @@ export class ProcurementService {
     return clone(expense);
   }
 
-  submitExpense(actorId: string, expenseId: string): ExpenseClaim {
+  submitExpense(actorId: string, expenseId: string, input: { capexChoice?: unknown } = {}): ExpenseClaim {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
     if (actor.id !== expense.applicantId) this.fail("FORBIDDEN_ROLE", "只有报销申请人可以提交", 403);
@@ -4358,12 +4436,21 @@ export class ProcurementService {
     }
     this.assertExpenseInvoicesFree(expense.invoiceNos, expense.id);
     this.assertPreOpenForExpense(pre);
+    const capexConflict = this.resolveCapexConflict({
+      actor,
+      currency: expense.currency,
+      categories: (expense.lines.length ? expense.lines : pre.lines).map((line) => line.category),
+      amount: expense.amount,
+      rawChoice: input.capexChoice,
+      previous: expense.capexConflict ?? pre.capexConflict,
+    });
     this.consumePre(pre, expense.id, actor);
     if (from === "rejected") {
       expense.deptApproverId = null;
       expense.ceoApproverId = null;
       expense.ceoGate = "pending";
     }
+    expense.capexConflict = capexConflict;
     expense.rejectReason = null;
     expense.status = "submitted";    expense.updatedAt = this.now();
     this.audit({
@@ -4649,9 +4736,12 @@ export class ProcurementService {
     return (delta < 0n ? "-" : "") + formatAmount(abs);
   }
 
-  /** 报销收货后处理与采购单同一套判定：固资品类或达资本化档建卡，否则费用化/低值入库二选一。 */
+  /** 报销收货后处理与采购单同一套判定：有申请人确认按确认，否则固资品类或达资本化档建卡。 */
   private decideExpenseDisposition(expense: ExpenseClaim): "asset" | "expense" {
     const pre = this.store.pres.get(expense.preApprovalId);
+    // 报销自己的确认优先；报销没冲突的继承事前申请已经确认过的意见。
+    if (expense.capexConflict) return expense.capexConflict.choice;
+    if (pre?.capexConflict) return pre.capexConflict.choice;
     const lines = expense.lines.length ? expense.lines : pre?.lines ?? [];
     if (lines.some((line) => line.category === "fixed_asset")) return "asset";
     const capex = this.readThreshold(expense.currency, "capex");
@@ -5931,7 +6021,72 @@ export class ProcurementService {
     this.releaseOverdueOnArrival(po, actor);
   }
 
+  /**
+   * 申请时核对所选品类与资本化档（D4）：
+   * 品类判定（行里有固资）与金额判定（金额 ≥ THR_*_CAPEX）不一致时必须由申请人确认；
+   * 确认后以申请人的意见为准，后续审批和办理环节都会醒目提示这次冲突。
+   * 返回 null 表示没有冲突（或资本化档未配置，办理时照旧 422）。
+   */
+  private resolveCapexConflict(input: {
+    actor: User;
+    currency: CurrencyCode;
+    categories: string[];
+    amount: string;
+    rawChoice: unknown;
+    previous: CapexConflict | null;
+  }): CapexConflict | null {
+    const threshold = this.thresholds[thresholdKey(input.currency, "capex")];
+    // 没选品类（旧接口只传金额）就无从比较品类与限额，不弹确认。
+    if (threshold == null || input.categories.length === 0) return null;
+    const categoryAsset = input.categories.includes("fixed_asset");
+    const amountAsset = compareAmount(input.amount, threshold) >= 0;
+    if (categoryAsset === amountAsset) return null;
+    let choice: CapexChoice | undefined;
+    if (input.rawChoice === "asset" || input.rawChoice === "expense") {
+      choice = input.rawChoice;
+    } else if (input.rawChoice !== undefined && input.rawChoice !== null && input.rawChoice !== "") {
+      this.fail("INVALID_INPUT", "capexChoice 只能是 asset 或 expense", 400);
+    }
+    const previous = input.previous;
+    const samePolarity = Boolean(previous
+      && previous.categoryAsset === categoryAsset
+      && previous.amountAsset === amountAsset);
+    if (!choice && !samePolarity) {
+      const categories = [...new Set(input.categories)];
+      const head = categoryAsset
+        ? `所选品类（${categories.join(" / ")}）含固资，但金额 ${input.amount} ${input.currency} 未达资本化档 ${threshold} ${input.currency}`
+        : `所选品类（${categories.join(" / ")}）不是固资，但金额 ${input.amount} ${input.currency} 已达资本化档 ${threshold} ${input.currency}`;
+      this.fail(
+        "CAPEX_CONFLICT",
+        `品类与限额不一致：${head}。请确认按固资建卡，还是按费用化 / 低值入库`,
+        422,
+        {
+          currency: input.currency,
+          threshold,
+          amount: input.amount,
+          categoryAsset,
+          amountAsset,
+          categories,
+        },
+      );
+    }
+    const kept = choice ? null : previous;
+    return {
+      categories: [...new Set(input.categories)],
+      categoryAsset,
+      amountAsset,
+      threshold,
+      amount: input.amount,
+      currency: input.currency,
+      choice: choice ?? kept!.choice,
+      confirmedById: choice ? input.actor.id : kept!.confirmedById,
+      confirmedAt: choice ? this.now() : kept!.confirmedAt,
+    };
+  }
+
   private decideDisposition(po: PurchaseOrder): "asset" | "expense" {
+    // 品类与限额不一致时以申请人确认的意见为准。
+    if (po.capexConflict) return po.capexConflict.choice;
     if (po.lines.some((line) => line.category === "fixed_asset")) return "asset";
     const capex = this.readThreshold(po.currency, "capex");
     if (compareAmount(po.amount, capex) >= 0) return "asset";
@@ -6719,8 +6874,8 @@ export class ProcurementService {
     return this.clock().toISOString();
   }
 
-  private fail(code: string, message: string, status = 400): never {
-    throw new DomainError(code, message, status);
+  private fail(code: string, message: string, status = 400, details?: Record<string, unknown>): never {
+    throw new DomainError(code, message, status, undefined, details);
   }
 }
 

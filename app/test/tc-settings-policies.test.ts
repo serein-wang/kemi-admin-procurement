@@ -51,6 +51,7 @@ async function readyPayment(app: FastifyInstance, people: People, unitPrice: str
     unitPrice,
     paymentTerms: "after_delivery",
     purpose: "审批开关付款夹具",
+    capexChoice: "expense",
   });
   assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.id}/receive`, { result: "accepted" })).status, 200);
   assert.equal((await call(app, people.admin, "POST", `/api/po/${po.id}/expense`, { recipientId: people.admin.user.id })).status, 200);
@@ -234,6 +235,7 @@ test("事前加签开关一律跳过时，超额事前直接批准、报销只�
       amount: "12000.00",
       invoiceNos: ["EXP-GATE-1"],
       employeeAccount: "62220002",
+      capexChoice: "expense",
     });
     assert.equal(expense.status, 200, JSON.stringify(expense.body));
     assert.equal((await call(app, people.applicant, "POST", `/api/exp/${expense.body.id}/submit`)).status, 200);

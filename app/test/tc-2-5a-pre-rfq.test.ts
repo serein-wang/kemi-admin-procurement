@@ -183,6 +183,7 @@ test("TC-②-5a 达比价门槛：先行政比价，比价完才轮到财务加�
       amount: "15000.00",
       invoiceNos: ["EXP-PRE-RFQ-HIGH"],
       employeeAccount: "62220001",
+      capexChoice: "expense",
     });
     assert.equal(expense.status, 200, JSON.stringify(expense.body));
   } finally {

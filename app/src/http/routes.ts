@@ -38,6 +38,7 @@ export async function registerRoutes(
         error: error.code,
         message: error.message,
         sodViolationCode: error.sodViolationCode ?? null,
+        ...(error.details ? { details: error.details } : {}),
       });
     }
     const statusCode = typeof (error as { statusCode?: unknown }).statusCode === "number"
@@ -267,6 +268,7 @@ export async function registerRoutes(
       deptId: text(input.deptId),
       purpose: text(input.purpose),
       capexHint: Boolean(input.capexHint),
+      capexChoice: input.capexChoice,
       budgetId: typeof input.budgetId === "string" ? input.budgetId : null,
       lines: Array.isArray(input.lines) ? input.lines as never : [],
     });
@@ -296,6 +298,7 @@ export async function registerRoutes(
       deptId: text(input.deptId),
       purpose: text(input.purpose),
       capexHint: input.capexHint === undefined ? undefined : Boolean(input.capexHint),
+      capexChoice: input.capexChoice,
       budgetId: input.budgetId === undefined ? undefined : typeof input.budgetId === "string" ? input.budgetId : null,
       lines: Array.isArray(input.lines) ? input.lines as never : [],
     });
@@ -303,7 +306,9 @@ export async function registerRoutes(
 
   app.post("/api/pr/:id/submit", async (request) => {
     const session = requireSession(request);
-    return handle.service.submitPr(session.userId, (request.params as { id: string }).id);
+    return handle.service.submitPr(session.userId, (request.params as { id: string }).id, {
+      capexChoice: body(request).capexChoice,
+    });
   });
 
   app.post("/api/pr/:id/dept-approve", async (request) => {
@@ -906,6 +911,7 @@ export async function registerRoutes(
       deptId: text(input.deptId),
       purpose: text(input.purpose),
       amount: text(input.amount),
+      capexChoice: input.capexChoice,
       lines: Object.hasOwn(input, "lines") ? input.lines : undefined,
     });
   });
@@ -924,13 +930,16 @@ export async function registerRoutes(
       deptId: text(input.deptId),
       purpose: text(input.purpose),
       amount: text(input.amount),
+      capexChoice: input.capexChoice,
       lines: Object.hasOwn(input, "lines") ? input.lines : undefined,
     });
   });
 
   app.post("/api/pre/:id/submit", async (request) => {
     const session = requireSession(request);
-    return handle.service.submitPreApproval(session.userId, (request.params as { id: string }).id);
+    return handle.service.submitPreApproval(session.userId, (request.params as { id: string }).id, {
+      capexChoice: body(request).capexChoice,
+    });
   });
 
   app.post("/api/pre/:id/dept-approve", async (request) => {
@@ -1020,6 +1029,7 @@ export async function registerRoutes(
       invoiceNos: input.invoiceNos,
       lines: Object.hasOwn(input, "lines") ? input.lines : undefined,
       employeeAccount: text(input.employeeAccount),
+      capexChoice: input.capexChoice,
       proofFiles: input.proofFiles,
     });
   });
@@ -1038,13 +1048,16 @@ export async function registerRoutes(
       invoiceNos: input.invoiceNos,
       lines: Object.hasOwn(input, "lines") ? input.lines : undefined,
       employeeAccount: text(input.employeeAccount),
+      capexChoice: input.capexChoice,
       proofFiles: input.proofFiles,
     });
   });
 
   app.post("/api/exp/:id/submit", async (request) => {
     const session = requireSession(request);
-    return handle.service.submitExpense(session.userId, (request.params as { id: string }).id);
+    return handle.service.submitExpense(session.userId, (request.params as { id: string }).id, {
+      capexChoice: body(request).capexChoice,
+    });
   });
 
   app.post("/api/exp/:id/dept-approve", async (request) => {

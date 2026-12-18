@@ -36,6 +36,7 @@ async function checkedExpense(
     amount,
     invoiceNos: [invoiceNo],
     employeeAccount: "62220001",
+    capexChoice: "expense",
   });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   assert.equal((await call(app, people.applicant, "POST", `/api/exp/${created.body.id}/submit`)).status, 200);
@@ -284,6 +285,7 @@ test("TC-②-7 报销总经理档未配置时审票不改状态", async () => {
       amount: "12000.00",
       invoiceNos: ["EXP-CEO-NOTH"],
       employeeAccount: "62220001",
+      capexChoice: "expense",
     });
     assert.equal((await call(app, people.applicant, "POST", `/api/exp/${created.body.id}/submit`)).status, 200);
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${created.body.id}/dept-approve`)).status, 200);

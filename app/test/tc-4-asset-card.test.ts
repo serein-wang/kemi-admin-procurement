@@ -12,6 +12,7 @@ test("TC-①-8a 资产卡全字段，S4 拒绝建卡人兼任保管人，调拨�
       deptId: "D-ADMIN",
       purpose: "办公电脑",
       lines: [{ itemName: "笔记本", spec: "14 寸", qty: 1, estUnitPrice: "100.00", category: "fixed_asset" }],
+      capexChoice: "asset",
     });
     assert.equal(created.status, 200, JSON.stringify(created.body));
     assert.equal((await call(app, people.applicant, "POST", `/api/pr/${created.body.id}/submit`)).status, 200);
@@ -130,6 +131,7 @@ test("TC-①-8a 建卡收全字段：资产编号、名称、规格、保管部�
       deptId: "D-ADMIN",
       purpose: "全字段建卡",
       lines: [{ itemName: "笔记本", spec: "ThinkPad T14 / 14 寸 16G", qty: 1, estUnitPrice: "100.00", category: "fixed_asset" }],
+      capexChoice: "asset",
     });
     assert.equal((await call(app, people.applicant, "POST", `/api/pr/${created.body.id}/submit`)).status, 200);
     assert.equal((await call(app, people.dept, "POST", `/api/pr/${created.body.id}/dept-approve`)).status, 200);
@@ -160,6 +162,7 @@ test("TC-①-8a 建卡收全字段：资产编号、名称、规格、保管部�
       deptId: "D-ADMIN",
       purpose: "手填建卡",
       lines: [{ itemName: "投影仪", spec: "4K", qty: 1, estUnitPrice: "100.00", category: "fixed_asset" }],
+      capexChoice: "asset",
     });
     await call(app, people.applicant, "POST", `/api/pr/${second.body.id}/submit`);
     await call(app, people.dept, "POST", `/api/pr/${second.body.id}/dept-approve`);
@@ -204,6 +207,7 @@ test("TC-①-8a 建卡收全字段：资产编号、名称、规格、保管部�
       deptId: "D-ADMIN",
       purpose: "编号重复",
       lines: [{ itemName: "打印机", qty: 1, estUnitPrice: "100.00", category: "fixed_asset" }],
+      capexChoice: "asset",
     });
     await call(app, people.applicant, "POST", `/api/pr/${third.body.id}/submit`);
     await call(app, people.dept, "POST", `/api/pr/${third.body.id}/dept-approve`);

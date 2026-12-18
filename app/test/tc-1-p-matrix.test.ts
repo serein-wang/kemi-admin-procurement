@@ -6,7 +6,7 @@ test("TC-①-P-matrix 中额跳过总经理，全额预付与比例、合同按�
   const { app, handle } = await boot();
   try {
     const people = await loginActors(app);
-    const midPo = await issueTermsPo(app, people, { unitPrice: "10000.00", paymentTerms: "prepay", purpose: "中额预付" });
+    const midPo = await issueTermsPo(app, people, { unitPrice: "10000.00", paymentTerms: "prepay", purpose: "中额预付", capexChoice: "expense" });
     const mid = await call(app, people.admin, "POST", "/api/prepay", {
       poId: midPo.id,
       amount: "4000.00",
@@ -47,7 +47,7 @@ test("TC-①-P-matrix 中额跳过总经理，全额预付与比例、合同按�
     const ratioDenied = await call(app, people.admin, "POST", `/api/prepay/${ratio.body.id}/submit`);
     assert.equal(ratioDenied.body.error, "PREPAY_RATIO_EXCEEDED");
 
-    const contractPo = await issueTermsPo(app, people, { unitPrice: "20000.00", paymentTerms: "prepay", purpose: "强制合同" });
+    const contractPo = await issueTermsPo(app, people, { unitPrice: "20000.00", paymentTerms: "prepay", purpose: "强制合同", capexChoice: "expense" });
     const noContract = await call(app, people.admin, "POST", "/api/prepay", {
       poId: contractPo.id,
       amount: "8000.00",
@@ -65,7 +65,7 @@ test("达合同阈值且已附合同时可以提交", async () => {
   const { app } = await boot();
   try {
     const people = await loginActors(app);
-    const po = await issueTermsPo(app, people, { unitPrice: "20000.00", paymentTerms: "prepay", purpose: "有合同" });
+    const po = await issueTermsPo(app, people, { unitPrice: "20000.00", paymentTerms: "prepay", purpose: "有合同", capexChoice: "expense" });
     const created = await call(app, people.admin, "POST", "/api/prepay", {
       poId: po.id,
       amount: "8000.00",
