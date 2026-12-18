@@ -377,6 +377,7 @@ export async function registerRoutes(
       (request.params as { id: string }).id,
       quotes as never,
       text(body(request).shortQuoteReason),
+      text(body(request).nonLowestReason),
     );
   });
 
@@ -993,6 +994,7 @@ export async function registerRoutes(
       (request.params as { id: string }).id,
       quoteId,
       comment || undefined,
+      typeof input.nonLowestReason === "string" ? input.nonLowestReason : undefined,
     );
   });
 

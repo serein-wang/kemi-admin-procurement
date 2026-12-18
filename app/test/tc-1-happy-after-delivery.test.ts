@@ -32,6 +32,7 @@ test("TC-① happy after_delivery 请购到付款", async () => {
         { vendorName: "供应商乙", leadTimeDays: 5, selected: true, lines: [{ qty: 2, unitPrice: "1500.00" }] },
         { vendorName: "供应商丙", leadTimeDays: 9, selected: false, lines: [{ qty: 2, unitPrice: "1550.00" }] },
       ],
+      nonLowestReason: "供应商乙交期 5 天最短，售后更稳",
     });
     assert.equal(quoted.body.status, "ready_for_po");
 
@@ -42,6 +43,7 @@ test("TC-① happy after_delivery 请购到付款", async () => {
     assert.equal(listedQuote.quotes.filter((row: { selected: boolean }) => row.selected).length, 1);
     const picked = workspace.body.vendors.find((row: { id: string }) => row.id === listedQuote.selectedVendorId);
     assert.equal(picked.name, "供应商乙");
+    assert.equal(listedQuote.nonLowestReason, "供应商乙交期 5 天最短，售后更稳");
 
     const po = await call(app, admin, "POST", `/api/pr/${pr.id}/issue-po`, { paymentTerms: "after_delivery" });
     assert.equal(po.body.status, "awaiting_receipt");

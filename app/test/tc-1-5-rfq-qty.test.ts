@@ -48,6 +48,7 @@ test("①-5 选定家数量必须等于申请数量，数量不符不许登记�
         quote("供应商乙", "1500.00", 2, true),
         quote("供应商丙", "1550.00", 2, false, 9),
       ],
+      nonLowestReason: "供应商甲报价数量只有 1 件，不满足申请 2 件",
     });
     assert.equal(mixed.status, 200, JSON.stringify(mixed.body));
     const saved = [...handle.store.quotes.values()][0];
@@ -140,6 +141,7 @@ test("①-5 已登记的比价若数量被改成不符，下推时仍然拦住",
         quote("乙", "1500.00", 2, true),
         quote("丙", "1550.00", 2, false),
       ],
+      nonLowestReason: "乙交期更短，售后在本地",
     });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
 

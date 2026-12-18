@@ -161,16 +161,38 @@ test("TC-②-5a 达比价门槛：先行政比价，比价完才轮到财务加�
     assert.equal(wrongQuote.status, 422);
     assert.equal(wrongQuote.body.error, "RFQ_QUOTE_NOT_FOUND");
 
+    // 选的不是最低价（最低 14000）→ 没写原因拒绝，单据还停在待选定。
+    const confirmNoReason = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
+      quoteId: quoted.body.rfqQuotes[1].id,
+    });
+    assert.equal(confirmNoReason.status, 422, JSON.stringify(confirmNoReason.body));
+    assert.equal(confirmNoReason.body.error, "RFQ_NON_LOWEST_REASON_REQUIRED");
+    assert.match(confirmNoReason.body.message, /不是最低价（最低 14000\.00）/);
+    const stillDone = await call(app, people.applicant, "GET", `/api/pre/${pre.id}`);
+    assert.equal(stillDone.body.status, "rfq_done");
+    assert.equal(stillDone.body.rfqSelectedQuoteId, null);
+
+    // 空白原因同样不算写了。
+    const blankReason = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
+      quoteId: quoted.body.rfqQuotes[1].id,
+      nonLowestReason: "   ",
+    });
+    assert.equal(blankReason.status, 422);
+    assert.equal(blankReason.body.error, "RFQ_NON_LOWEST_REASON_REQUIRED");
+
     const confirmed = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
       quoteId: quoted.body.rfqQuotes[1].id,
+      nonLowestReason: "供应商乙交期更短，含安装调试",
     });
     assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
     assert.equal(confirmed.body.status, "dept_approved", "选定后等财务加签");
     assert.equal(confirmed.body.rfqSelectedQuoteId, quoted.body.rfqQuotes[1].id);
     assert.equal(confirmed.body.rfqSelectedById, people.applicant.user.id);
+    assert.equal(confirmed.body.rfqNonLowestReason, "供应商乙交期更短，含安装调试");
     const confirmAudit = auditsOf(handle, "PRE", pre.id).at(-1);
     assert.match(String(confirmAudit?.comment), /选定 供应商乙 14500\.00/);
     assert.match(String(confirmAudit?.comment), /差额 500\.00/);
+    assert.match(String(confirmAudit?.comment), /非最低价 14000\.00，原因：供应商乙交期更短/);
 
     // 加签通过才算已批准。
     const cosigned = await call(app, people.finance, "POST", `/api/pre/${pre.id}/finance-cosign`);

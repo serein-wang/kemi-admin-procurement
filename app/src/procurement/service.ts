@@ -897,6 +897,7 @@ export class ProcurementService {
     prId: string,
     quotes: QuoteInput[],
     shortQuoteReason?: string,
+    nonLowestReason?: string,
   ): PurchaseRequisition {
     const actor = this.requireUser(actorId);
     const pr = this.pr(prId);
@@ -987,6 +988,11 @@ export class ProcurementService {
     if (selected !== 1) this.fail("RFQ_QUOTES", "必须且只能选定 1 家供应商", 422);
     // 选定的报价必须逐行对上申请数量，数量不符不许选定、更不许下推。
     const pickedQuote = selectedQuote as VendorQuote | null;
+    const lowestAmount = normalized.reduce(
+      (min, quote) => (parseAmount(quote.amount) < parseAmount(min) ? quote.amount : min),
+      normalized[0]!.amount,
+    );
+    let keptNonLowestReason: string | null = null;
     if (pickedQuote) {
       for (const [index, line] of pr.lines.entries()) {
         const quoted = pickedQuote.lines[index];
@@ -1005,6 +1011,21 @@ export class ProcurementService {
           422,
         );
       }
+      // 不是选的最低价：必须写清为什么（如交期、指定品牌、售后、质量），否则不许登记。
+      if (parseAmount(pickedQuote.amount) > parseAmount(lowestAmount)) {
+        const text = typeof nonLowestReason === "string" ? nonLowestReason.trim() : "";
+        if (!text) {
+          this.fail(
+            "RFQ_NON_LOWEST_REASON_REQUIRED",
+            `选定的「${pickedQuote.vendorName}」报价 ${pickedQuote.amount} 不是最低价（最低 ${lowestAmount}），必须填写未选最低价的原因`,
+            422,
+          );
+        }
+        if (text.length > 200) {
+          this.fail("RFQ_NON_LOWEST_REASON_REQUIRED", "未选最低价的原因不要超过 200 字", 422);
+        }
+        keptNonLowestReason = text;
+      }
     }
     const vendor = this.store.upsertVendor(selectedName);
     const id = this.store.nextId("RFQ");
@@ -1016,6 +1037,7 @@ export class ProcurementService {
       comparerId: actor.id,
       createdAt: this.now(),
       shortQuoteReason: quotes.length < 3 ? shortReason : null,
+      nonLowestReason: keptNonLowestReason,
     });
     const from = pr.status;
     pr.status = "ready_for_po";
@@ -1029,6 +1051,9 @@ export class ProcurementService {
       comment: (quotes.length < 3
         ? `${quotes.length} 家比价（不足 3 家：${shortReason}），选定 ${selectedName}`
         : `${quotes.length} 家比价，选定 ${selectedName}`)
+        + (keptNonLowestReason
+          ? `（非最低价 ${lowestAmount}，原因：${keptNonLowestReason}）`
+          : "")
         + (fileCount ? `；附报价单附件 ${fileCount} 个` : ""),
       skipped: false,
     });
@@ -3842,6 +3867,7 @@ export class ProcurementService {
       rfqSelectedQuoteId: null,
       rfqSelectedById: null,
       rfqSelectedAt: null,
+      rfqNonLowestReason: null,
       consumedByExpenseId: null,
       rejectReason: null,
       lines,
@@ -4069,7 +4095,13 @@ export class ProcurementService {
    * 申请人看完行政登记的报价，选定按哪家买。
    * 选完才继续：达报销限额转财务加签，未达直接批准；之后才能垫付、报销。
    */
-  confirmPreRfq(actorId: string, preId: string, quoteId: string, comment?: string): PreApproval {
+  confirmPreRfq(
+    actorId: string,
+    preId: string,
+    quoteId: string,
+    comment?: string,
+    nonLowestReason?: string,
+  ): PreApproval {
     const actor = this.requireUser(actorId);
     const pre = this.preApproval(preId);
     this.requireRole(actor, "applicant");
@@ -4081,12 +4113,33 @@ export class ProcurementService {
     if (!selected) {
       this.fail("RFQ_QUOTE_NOT_FOUND", "选定的报价不属于这张事前申请，请刷新后重选", 422);
     }
+    // 不是选的最低价：必须写清为什么，否则不许选定继续。
+    const lowest = (pre.rfqQuotes || []).reduce(
+      (min, quote) => (compareAmount(quote.amount, min) < 0 ? quote.amount : min),
+      selected.amount,
+    );
+    let keptNonLowestReason: string | null = null;
+    if (compareAmount(selected.amount, lowest) > 0) {
+      const text = typeof nonLowestReason === "string" ? nonLowestReason.trim() : "";
+      if (!text) {
+        this.fail(
+          "RFQ_NON_LOWEST_REASON_REQUIRED",
+          `选定的「${selected.vendorName}」报价 ${selected.amount} 不是最低价（最低 ${lowest}），必须填写未选最低价的原因`,
+          422,
+        );
+      }
+      if (text.length > 200) {
+        this.fail("RFQ_NON_LOWEST_REASON_REQUIRED", "未选最低价的原因不要超过 200 字", 422);
+      }
+      keptNonLowestReason = text;
+    }
     const needFinance = pre.financeGate === "required";
     const from = pre.status;
     const now = this.now();
     pre.rfqSelectedQuoteId = selected.id;
     pre.rfqSelectedById = actor.id;
     pre.rfqSelectedAt = now;
+    pre.rfqNonLowestReason = keptNonLowestReason;
     pre.status = needFinance ? "dept_approved" : "approved";
     pre.updatedAt = now;
     const diff = formatAmount(parseAmount(pre.amount) - parseAmount(selected.amount));
@@ -4097,7 +4150,8 @@ export class ProcurementService {
       toStatus: pre.status,
       actorId: actor.id,
       comment: this.note(
-        `申请人确认比价：选定 ${selected.vendorName} ${selected.amount}；申请 ${pre.amount}，差额 ${diff}`,
+        `申请人确认比价：选定 ${selected.vendorName} ${selected.amount}；申请 ${pre.amount}，差额 ${diff}`
+          + (keptNonLowestReason ? `；非最低价 ${lowest}，原因：${keptNonLowestReason}` : ""),
         comment,
       ),
       skipped: false,
@@ -5734,6 +5788,7 @@ export class ProcurementService {
     pre.rfqSelectedQuoteId = null;
     pre.rfqSelectedById = null;
     pre.rfqSelectedAt = null;
+    pre.rfqNonLowestReason = null;
   }
 
   private reimburseCeoRequired(amount: string, currency: CurrencyCode): boolean {

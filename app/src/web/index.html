@@ -1994,7 +1994,7 @@
             price: pr.lines.map((line) => priced(line.estUnitPrice, factor)),
           };
         };
-        const draft = { vendors: [0, 1, 2].map((index) => makeVendor(index)), picked: 1, reason: "" };
+        const draft = { vendors: [0, 1, 2].map((index) => makeVendor(index)), picked: 1, reason: "", nonLowestReason: "" };
         rfqDrafts.set(pr.id, draft);
 
         const zone = document.createElement("div");
@@ -2231,6 +2231,39 @@
           pickBar.append(pickHead, picks, store);
           zone.append(pickBar);
 
+          // 选定的不是最低价时必须填写原因（与后端 RFQ_NON_LOWEST_REASON_REQUIRED 同口径）。
+          const nonLowestBox = document.createElement("div");
+          nonLowestBox.className = "rfq-reason";
+          nonLowestBox.hidden = true;
+          const nonLowestLabel = document.createElement("label");
+          nonLowestBox.append(nonLowestLabel);
+          const nonLowestInput = fieldInput("rfq-non-lowest-reason", pr.id, "如：交期更短 / 指定品牌 / 售后更稳 / 含安装", draft.nonLowestReason || "");
+          nonLowestInput.maxLength = 200;
+          nonLowestInput.addEventListener("input", () => { draft.nonLowestReason = nonLowestInput.value; });
+          nonLowestBox.append(nonLowestInput);
+          zone.append(nonLowestBox);
+
+          function refreshNonLowest() {
+            const totals = vendors.map((vendor, index) => {
+              let sum = 0;
+              for (const row of cells[index]) {
+                const q = Number(row.qty.value);
+                const price = Number(plainMoney(row.price.value));
+                if (!Number.isFinite(q) || q <= 0 || !Number.isFinite(price) || price <= 0) return null;
+                sum += q * price;
+              }
+              return sum;
+            });
+            const pickedTotal = totals[draft.picked];
+            const valid = totals.filter((value) => value !== null);
+            const lowestTotal = valid.length ? Math.min.apply(null, valid) : null;
+            const notLowest = pickedTotal !== null && pickedTotal !== undefined && lowestTotal !== null && pickedTotal > lowestTotal + 1e-9;
+            nonLowestBox.hidden = !notLowest;
+            if (notLowest) {
+              nonLowestLabel.textContent = "选定的不是最低价（最低 " + money(lowestTotal) + "），请填写原因（必填，会写进比价结果）";
+            }
+          }
+
           colHeads.forEach((cell, index) => {
             cell.classList.toggle("picked", index === draft.picked);
           });
@@ -2257,6 +2290,7 @@
               totalCells[index].classList.toggle("empty", !hasValue);
             }
             pickRows[index].amount.textContent = hasValue ? moneyText(sum.toFixed(2), pr.currency) : "待填";
+            refreshNonLowest();
           }
 
           vendors.forEach((vendor, index) => {
@@ -2319,6 +2353,12 @@
           short.className = "meta";
           short.textContent = "不足 3 家原因：" + quote.shortQuoteReason;
           box.append(short);
+        }
+        if (quote.nonLowestReason) {
+          const nonLowest = document.createElement("div");
+          nonLowest.className = "meta";
+          nonLowest.textContent = "未选最低价原因：" + quote.nonLowestReason;
+          box.append(nonLowest);
         }
         for (const item of quoteDetailLines(quote, pr.currency, pr)) {
           const row = document.createElement("div");
@@ -2699,6 +2739,8 @@
     const rfqDrafts = new Map();
     /** 事前申请的行政比价草稿：preId → draft。 */
     const preRfqDrafts = new Map();
+    /** 申请人选定事前报价的草稿：preId → { quoteId, reason }。 */
+    const preRfqPickDrafts = new Map();
     let rfqUidSeed = 1;
     function nextRfqUid() {
       rfqUidSeed += 1;
@@ -3312,6 +3354,7 @@
         preMeta.push("比价 " + preQuotes.length + " 家 · 最低 " + money(lowest) + " " + (pre.currency || "")
           + "（申请 " + money(pre.amount) + "）");
         if (picked) preMeta.push("选定 " + picked.vendorName + " " + money(picked.amount) + " " + (pre.currency || ""));
+        if (pre.rfqNonLowestReason) preMeta.push("未选最低价原因：" + pre.rfqNonLowestReason);
         if (pre.rfqShortReason) preMeta.push("不足 3 家：" + pre.rfqShortReason);
       } else if (pre.rfqRequired === false && pre.status !== "draft" && pre.status !== "submitted") {
         preMeta.push("比价 未达门槛，已跳过");
@@ -3499,6 +3542,12 @@
         (best, quote) => (Number(quote.amount) < Number(best.amount) ? quote : best),
         quotes[0],
       );
+      const savedPick = preRfqPickDrafts.get(pre.id);
+      const fallbackId = quotes.some((quote) => quote.id === pre.rfqSelectedQuoteId) ? pre.rfqSelectedQuoteId : lowest.id;
+      const pickDraft = savedPick && quotes.some((quote) => quote.id === savedPick.quoteId)
+        ? savedPick
+        : { quoteId: fallbackId, reason: savedPick && savedPick.reason ? savedPick.reason : "" };
+      preRfqPickDrafts.set(pre.id, pickDraft);
       const zone = document.createElement("div");
       zone.className = "rfq-zone";
       const head = document.createElement("div");
@@ -3508,7 +3557,6 @@
         + "。选定后转成垫付、报销，报销按实际发票金额结算。";
       const list = document.createElement("div");
       list.className = "rfq-pick";
-      const selectedId = pre.rfqSelectedQuoteId || lowest.id;
       for (const quote of quotes) {
         const row = document.createElement("label");
         row.className = "rfq-pick-row";
@@ -3518,7 +3566,12 @@
         radio.value = quote.id;
         radio.dataset.field = "pre-rfq-pick";
         radio.dataset.id = pre.id;
-        radio.checked = quote.id === selectedId;
+        radio.checked = quote.id === pickDraft.quoteId;
+        radio.addEventListener("change", () => {
+          if (!radio.checked) return;
+          pickDraft.quoteId = quote.id;
+          syncPickReason();
+        });
         const name = document.createElement("strong");
         name.textContent = quote.vendorName;
         const amount = document.createElement("span");
@@ -3553,6 +3606,26 @@
         }
         list.append(row);
       }
+      // 选定的不是最低价时必须填写原因（与后端 RFQ_NON_LOWEST_REASON_REQUIRED 同口径）。
+      const reasonBox = document.createElement("div");
+      reasonBox.className = "rfq-reason";
+      reasonBox.hidden = true;
+      const reasonLabel = document.createElement("label");
+      reasonBox.append(reasonLabel);
+      const reasonInput = fieldInput("pre-rfq-non-lowest-reason", pre.id, "如：交期更短 / 指定品牌 / 售后更稳 / 已有合作", pickDraft.reason || "");
+      reasonInput.maxLength = 200;
+      reasonInput.addEventListener("input", () => { pickDraft.reason = reasonInput.value; });
+      reasonBox.append(reasonInput);
+      function syncPickReason() {
+        const chosen = quotes.find((quote) => quote.id === pickDraft.quoteId) || lowest;
+        const notLowest = Number(chosen.amount) > Number(lowest.amount);
+        reasonBox.hidden = !notLowest;
+        if (notLowest) {
+          reasonLabel.textContent = "选定的不是最低价（最低 " + money(lowest.amount) + " " + (pre.currency || "")
+            + "），请填写原因（必填，会写进比价结果）";
+        }
+      }
+      syncPickReason();
       const shortHint = document.createElement("div");
       shortHint.className = "hint";
       shortHint.textContent = pre.rfqShortReason
@@ -3560,7 +3633,7 @@
         : "选定哪家就按那家去买；申请金额与选定报价的差额只记审计，不拦流程。";
       const wrap = document.createElement("div");
       wrap.className = "pre-rfq";
-      zone.append(head, list);
+      zone.append(head, list, reasonBox);
       wrap.append(zone, shortHint, button("选定并继续", "pre-rfq-confirm", pre.id));
       return wrap;
     }
@@ -6868,9 +6941,30 @@
             notice("error", "比价必须且只能选定 1 家");
             return;
           }
+          // 选定的不是最低价：必须填写原因，否则不让登记。
+          let lowestTotal = null;
+          let pickedTotal = null;
+          for (const quote of quotes) {
+            let sum = 0;
+            let ok = true;
+            for (const line of quote.lines) {
+              const q = Number(line.qty);
+              const price = Number(plainMoney(line.unitPrice));
+              if (!Number.isFinite(q) || q <= 0 || !Number.isFinite(price) || price <= 0) { ok = false; break; }
+              sum += q * price;
+            }
+            if (!ok) continue;
+            if (lowestTotal === null || sum < lowestTotal) lowestTotal = sum;
+            if (quote.selected) pickedTotal = sum;
+          }
+          const nonLowestReason = fieldValue("rfq-non-lowest-reason", id).trim();
+          if (pickedTotal !== null && lowestTotal !== null && pickedTotal > lowestTotal + 1e-9 && !nonLowestReason) {
+            notice("error", "选定的供应商不是最低价，要填写未选最低价的原因");
+            return;
+          }
           await api("/api/pr/" + id + "/rfq", {
             method: "POST",
-            body: JSON.stringify({ quotes, shortQuoteReason: shortReason }),
+            body: JSON.stringify({ quotes, shortQuoteReason: shortReason, nonLowestReason }),
           });
         }
         if (act === "waive") {
@@ -7309,10 +7403,22 @@
             notice("error", "先选一家报价，再点「选定并继续」");
             return;
           }
+          const nonLowestReason = fieldValue("pre-rfq-non-lowest-reason", id).trim();
+          const preDoc = (workspace.pres || []).find((row) => row.id === id);
+          const preQuotes = preDoc && Array.isArray(preDoc.rfqQuotes) ? preDoc.rfqQuotes : [];
+          const chosen = preQuotes.find((quote) => quote.id === picked.value);
+          if (chosen && preQuotes.length) {
+            const minAmount = Math.min.apply(null, preQuotes.map((quote) => Number(quote.amount)));
+            if (Number(chosen.amount) > minAmount && !nonLowestReason) {
+              notice("error", "选定的不是最低价，要填写未选最低价的原因");
+              return;
+            }
+          }
           await api("/api/pre/" + id + "/rfq-confirm", {
             method: "POST",
-            body: JSON.stringify({ quoteId: picked.value }),
+            body: JSON.stringify({ quoteId: picked.value, nonLowestReason }),
           });
+          preRfqPickDrafts.delete(id);
         }
         if (act === "exp-ticket") await api("/api/exp/" + id + "/ticket-check", { method: "POST", body: "{}" });
         if (act === "exp-ceo") await api("/api/exp/" + id + "/ceo-approve", { method: "POST", body: "{}" });

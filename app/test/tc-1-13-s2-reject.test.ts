@@ -17,6 +17,7 @@ async function untilFinanceApproved(app: FastifyInstance, sessions: {
       { vendorName: "供应商乙", leadTimeDays: 5, selected: true, lines: [{ qty: 2, unitPrice: "1500.00" }] },
       { vendorName: "供应商丙", leadTimeDays: 9, selected: false, lines: [{ qty: 2, unitPrice: "1550.00" }] },
     ],
+    nonLowestReason: "供应商乙交期 5 天最短，含上门安装",
   });
   assert.equal(quoted.status, 200, JSON.stringify(quoted.body));
   const po = await call(app, sessions.admin, "POST", `/api/pr/${pr.id}/issue-po`, { paymentTerms: "after_delivery" });

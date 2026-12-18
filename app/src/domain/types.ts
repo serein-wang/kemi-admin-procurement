@@ -242,6 +242,8 @@ export interface QuoteCompare {
   createdAt: string;
   /** 少于 3 家比价时必填的原因；满 3 家为 null。 */
   shortQuoteReason: string | null;
+  /** 选定的不是最低价时必填的原因；选中最低价为 null。 */
+  nonLowestReason: string | null;
 }
 
 export interface PurchaseOrder {
@@ -634,6 +636,8 @@ export interface PreApproval {
   rfqSelectedQuoteId: string | null;
   rfqSelectedById: string | null;
   rfqSelectedAt: string | null;
+  /** 申请人选定的不是最低价时必填的原因；选中最低价为 null。 */
+  rfqNonLowestReason: string | null;
   consumedByExpenseId: string | null;
   /** 最近一次驳回理由。重新提交或取消后清空；已取消及其他终态不再展示。 */
   rejectReason: string | null;

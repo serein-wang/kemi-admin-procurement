@@ -56,16 +56,19 @@ test("①-5 只登记 1–2 家必须写原因，写清原因可以正常比价�
         quote("供应商乙", "1500.00", 2, true),
       ],
       shortQuoteReason: "该型号只有这两家代理，其余需海外订货",
+      nonLowestReason: "供应商乙交期更短，售后在本地",
     });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     assert.equal(ok.body.status, "ready_for_po");
     const saved = [...handle.store.quotes.values()][0];
     assert.equal(saved.quotes.length, 2);
     assert.equal(saved.shortQuoteReason, "该型号只有这两家代理，其余需海外订货");
+    assert.equal(saved.nonLowestReason, "供应商乙交期更短，售后在本地");
     const audit = auditsOf(handle, "PR", pr.id).at(-1);
     assert.match(audit?.comment ?? "", /2 家比价/);
     assert.match(audit?.comment ?? "", /不足 3 家/);
     assert.match(audit?.comment ?? "", /只有这两家代理/);
+    assert.match(audit?.comment ?? "", /非最低价 2900\.00，原因：供应商乙交期更短/);
 
     // 照样能按选定报价下单
     const po = await call(app, people.admin, "POST", `/api/pr/${pr.id}/issue-po`, { paymentTerms: "after_delivery" });
