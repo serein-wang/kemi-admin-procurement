@@ -1018,7 +1018,7 @@
   <div id="capex-modal" class="modal-backdrop" hidden>
     <div class="modal capex-modal" role="dialog" aria-modal="true" aria-labelledby="capex-title">
       <h3 id="capex-title">请确认：品类与资本化限额不一致</h3>
-      <p class="hint">所选品类的属性与申请金额对应的资本化档不一致。请选择这张单按哪种方式处理——以你的选择为准，后续审批与办理环节都会按此醒目提示。</p>
+      <p class="hint">所选品类的属性与申请金额对应的资本化档不一致。以你的选择为准：选按固资建卡，品类会一并改成固资，之后不再提示；选按费用化 / 低值入库，后续审批与办理环节会按此醒目提示。</p>
       <div id="capex-detail" class="capex-detail"></div>
       <div class="capex-choices" role="group" aria-label="品类与限额处理方式">
         <button type="button" id="capex-asset">按固资建卡</button>
@@ -1178,7 +1178,7 @@
         : "所选品类（" + cats + "）不是固资，但金额 " + amountText + " 已达资本化档 " + thresholdText;
       const sub = document.createElement("span");
       sub.className = "capex-detail-sub";
-      sub.textContent = "请二选一：按固资建卡，还是按费用化 / 低值入库。选定后按你的意见走，后续审批与办理环节都会醒目提示。";
+      sub.textContent = "请二选一：按固资建卡，还是按费用化 / 低值入库。「返回修改」可先改品类或金额。";
       detailEl.append(main, sub);
       modal.hidden = false;
       modal.style.display = "grid";
@@ -1717,6 +1717,8 @@
 
     function capexAlertNode(conflict, sourceLabel) {
       if (!conflict) return null;
+      // 已确认按固资建卡：品类已按固资处理，后续环节不再显示冲突提示。
+      if (conflict.choice === "asset") return null;
       const el = document.createElement("div");
       el.className = "capex-alert";
       el.dataset.capexAlert = "1";
@@ -5821,7 +5823,9 @@
             spec: stored.length === 1 ? stored[0].spec : "",
             qty: "1",
             estUnitPrice: pre.amount || "",
-            category: stored.length === 1 ? stored[0].category : "consumable",
+            category: stored.length && stored.every((line) => line.category === "fixed_asset")
+              ? "fixed_asset"
+              : (stored.length === 1 ? stored[0].category : "consumable"),
           })],
           reads: 0,
         };
@@ -5973,7 +5977,11 @@
         return;
       }
       const pre = (workspace && workspace.pres || []).find((row) => row.id === preId) || {};
-      state.lines.push(blankExpenseLine({ itemName: pre.purpose || "", qty: "1" }));
+      const preLines = Array.isArray(pre.lines) ? pre.lines.filter((line) => line && line.itemName) : [];
+      const inheritedCategory = preLines.length && preLines.every((line) => line.category === "fixed_asset")
+        ? "fixed_asset"
+        : "consumable";
+      state.lines.push(blankExpenseLine({ itemName: pre.purpose || "", qty: "1", category: inheritedCategory }));
       renderExpCreateLines(preId);
     }
 

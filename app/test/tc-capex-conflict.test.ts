@@ -85,7 +85,7 @@ test("请购品类与限额不一致：无确认 422 带 details，确认后落�
   }
 });
 
-test("请购提交遇冲突要求确认，确认固资后 PO 继承并按确认意见建卡", async () => {
+test("请购提交遇冲突要求确认，确认固资后品类改为固资、不再带冲突，PO 按固资建卡", async () => {
   const { app, handle } = await boot();
   try {
     const people = await loginActors(app);
@@ -106,7 +106,10 @@ test("请购提交遇冲突要求确认，确认固资后 PO 继承并按确认�
       capexChoice: "asset",
     });
     assert.equal(updated.status, 200, JSON.stringify(updated.body));
-    assert.equal(updated.body.capexConflict.choice, "asset");
+    // 确认按固资建卡：品类同步改成固资，品类与限额不再不一致，也不再有冲突快照。
+    assert.equal(updated.body.capexConflict, null);
+    assert.equal(updated.body.lines[0].category, "fixed_asset");
+    assert.match(String(auditsOf(handle, "PR", id).at(-1)?.comment), /申请人确认按固资建卡，品类改为固资/);
     assert.equal((await call(app, people.applicant, "POST", `/api/pr/${id}/submit`)).status, 200);
     const dept = await call(app, people.dept, "POST", `/api/pr/${id}/dept-approve`);
     assert.equal(dept.status, 200, JSON.stringify(dept.body));
@@ -127,12 +130,12 @@ test("请购提交遇冲突要求确认，确认固资后 PO 继承并按确认�
       vendorName: "供应商甲",
     });
     assert.equal(po.status, 200, JSON.stringify(po.body));
-    assert.equal(po.body.capexConflict.choice, "asset");
-    assert.equal(po.body.capexConflict.confirmedById, people.applicant.user.id);
+    assert.equal(po.body.capexConflict, null);
+    assert.equal(po.body.lines[0].category, "fixed_asset");
     assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.body.id}/receive`, { result: "accepted" })).status, 200);
     const reloaded = await call(app, people.admin, "GET", `/api/po/${po.body.id}`);
     assert.equal(reloaded.body.disposition, "asset");
-    assert.equal(handle.store.pos.get(po.body.id)?.capexConflict?.choice, "asset");
+    assert.equal(handle.store.pos.get(po.body.id)?.capexConflict, null);
   } finally {
     await app.close();
   }
@@ -200,12 +203,14 @@ test("事前品类与限额冲突：无确认 422，确认后报销继承，去�
       capexChoice: "asset",
     });
     assert.equal(created.status, 200, JSON.stringify(created.body));
-    assert.equal(created.body.capexConflict.choice, "asset");
+    // 确认按固资建卡：品类同步改成固资，冲突消失，后续环节不再提示。
+    assert.equal(created.body.capexConflict, null);
+    assert.equal(created.body.lines[0].category, "fixed_asset");
     assert.equal((await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/submit`)).status, 200);
     const approved = await approvePreFully(app, people, created.body.id as string);
     assert.equal(approved.status, "approved");
 
-    // 报销：金额 9000 也会冲突，但事前已确认，同极性直接继承，不再要求重复确认。
+    // 报销：事前已确认按固资建卡并把品类改成固资，报销沿用事前品类，不再要求确认、不再弹提示。
     const expense = await call(app, people.applicant, "POST", "/api/exp", {
       preApprovalId: created.body.id,
       purpose: "报销超档耗材",
@@ -214,7 +219,7 @@ test("事前品类与限额冲突：无确认 422，确认后报销继承，去�
       employeeAccount: "62220001",
     });
     assert.equal(expense.status, 200, JSON.stringify(expense.body));
-    assert.equal(expense.body.capexConflict.choice, "asset");
+    assert.equal(expense.body.capexConflict, null);
     const expId = expense.body.id as string;
     assert.equal((await call(app, people.applicant, "POST", `/api/exp/${expId}/submit`)).status, 200);
     assert.equal((await call(app, people.dept, "POST", `/api/exp/${expId}/dept-approve`)).status, 200);
@@ -278,6 +283,46 @@ test("报销自身没确认且来源事前也没确认时：金额达档要求�
   }
 });
 
+test("固资品类低于资本化档确认按固资建卡：保留确认、不重复弹窗，流程按固资继续", async () => {
+  const { app, handle } = await boot();
+  try {
+    const people = await loginActors(app);
+    const created = await call(app, people.applicant, "POST", "/api/pr", {
+      companyCode: "SZ",
+      currency: "CNY",
+      deptId: "D-ADMIN",
+      purpose: "低价固资按固资",
+      lines: [{ itemName: "鼠标", qty: 1, estUnitPrice: "100.00", category: "fixed_asset" }],
+      capexChoice: "asset",
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    assert.equal(created.body.lines[0].category, "fixed_asset");
+    // 品类本来就是固资、金额仍低于档：保留确认记录，后续提交/修改不再要求确认。
+    assert.equal(created.body.capexConflict.choice, "asset");
+    const id = created.body.id as string;
+    const updated = await call(app, people.applicant, "POST", `/api/pr/${id}/update`, {
+      deptId: "D-ADMIN",
+      purpose: "低价固资按固资（改事由）",
+      lines: [{ itemName: "鼠标", qty: 1, estUnitPrice: "120.00", category: "fixed_asset" }],
+    });
+    assert.equal(updated.status, 200, JSON.stringify(updated.body));
+    assert.equal(updated.body.capexConflict.choice, "asset");
+    assert.equal((await call(app, people.applicant, "POST", `/api/pr/${id}/submit`)).status, 200);
+    assert.equal((await call(app, people.dept, "POST", `/api/pr/${id}/dept-approve`)).status, 200);
+    assert.equal((await call(app, people.admin, "POST", `/api/pr/${id}/rfq-waive`, { reasonCode: "LOW_AMOUNT" })).status, 200);
+    const po = await call(app, people.admin, "POST", `/api/pr/${id}/issue-po`, {
+      paymentTerms: "after_delivery",
+      vendorName: "电脑商",
+    });
+    assert.equal(po.status, 200, JSON.stringify(po.body));
+    assert.equal(po.body.capexConflict.choice, "asset");
+    assert.equal((await call(app, people.applicant, "POST", `/api/po/${po.body.id}/receive`, { result: "accepted" })).status, 200);
+    assert.equal(handle.store.pos.get(po.body.id)?.disposition, "asset");
+  } finally {
+    await app.close();
+  }
+});
+
 test("页面有品类与限额醒目标识与确认窗，后续环节渲染醒目提示", async () => {
   const { app } = await boot();
   try {
@@ -301,6 +346,8 @@ test("页面有品类与限额醒目标识与确认窗，后续环节渲染醒�
     assert.match(html, /申请人已确认：/);
     assert.match(html, /来源事前申请 /);
     assert.match(html, /后续审批与办理环节以这个意见为准/);
+    // 已确认按固资建卡的，不再显示冲突横幅。
+    assert.match(html, /if \(conflict\.choice === "asset"\) return null;/);
   } finally {
     await app.close();
   }

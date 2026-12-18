@@ -13,7 +13,7 @@ test("TC-Q7 低值仍走路径①：免比价、简化低额矩阵、可批量�
       deptId: "D-HK",
       purpose: "低值文具",
       lines: [{ itemName: "回形针", qty: 10, estUnitPrice: "6000.00", category: "low_value" }],
-      capexChoice: "asset",
+      capexChoice: "expense",
     });
     assert.equal(created.status, 200, JSON.stringify(created.body));
     assert.equal(created.body.docType, "low_value");
@@ -59,10 +59,10 @@ test("TC-Q7 低值仍走路径①：免比价、简化低额矩阵、可批量�
     const batch = await call(app, people.applicant, "POST", `/api/po/${po.body.id}/receive-batch`, { result: "accepted" });
     assert.equal(batch.status, 200, JSON.stringify(batch.body));
     assert.equal(batch.body.qtyReceived, 10);
-    assert.equal(handle.store.pos.get(po.body.id)?.disposition, "asset");
+    assert.equal(handle.store.pos.get(po.body.id)?.disposition, "expense");
     const expense = await call(app, people.admin, "POST", `/api/po/${po.body.id}/expense`, { recipientId: people.admin.user.id });
-    assert.equal(expense.status, 409);
-    assert.equal(expense.body.error, "NEED_ASSET_CARD");
+    assert.equal(expense.status, 200, JSON.stringify(expense.body));
+    assert.equal(expense.body.dispositionMode, "expense");
     assert.equal(erp.calls.length, 0);
   } finally {
     await app.close();

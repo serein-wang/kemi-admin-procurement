@@ -1,4 +1,4 @@
-import { parseCategory } from "../domain/categories.js";
+import { parseCategory, type AdminCategory } from "../domain/categories.js";
 import {
   decodeDocFiles,
   docFileExtension,
@@ -421,15 +421,17 @@ export class ProcurementService {
     const lines = this.buildPrLines(input.lines, new Map());
     let amount = "0.00";
     for (const line of lines) amount = addAmount(amount, line.estAmount);
-    const docType = lines.every((line) => line.category === "low_value") ? "low_value" : "standard";
-    const capexConflict = this.resolveCapexConflict({
+    // 申请人确认按固资建卡：品类同步改成固资，之后按固资规则走，不再重复提示。
+    const capex = this.resolveCapexForLines({
       actor,
       currency,
-      categories: lines.map((line) => line.category),
       amount,
       rawChoice: input.capexChoice,
       previous: null,
+      lines,
     });
+    const capexConflict = capex.conflict;
+    const docType = lines.every((line) => line.category === "low_value") ? "low_value" : "standard";
     const now = this.now();
     const id = this.store.nextId("PR");
     const pr: PurchaseRequisition = {
@@ -470,7 +472,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "draft",
       actorId: actor.id,
-      comment: "创建请购草稿",
+      comment: "创建请购草稿" + capex.note,
       skipped: false,
     });
     return clone(pr);
@@ -507,14 +509,15 @@ export class ProcurementService {
     const lines = this.buildPrLines(input.lines, retainable);
     let amount = "0.00";
     for (const line of lines) amount = addAmount(amount, line.estAmount);
-    const capexConflict = this.resolveCapexConflict({
+    const capex = this.resolveCapexForLines({
       actor,
       currency: pr.currency,
-      categories: lines.map((line) => line.category),
       amount,
       rawChoice: input.capexChoice,
       previous: pr.capexConflict,
+      lines,
     });
+    const capexConflict = capex.conflict;
     pr.deptId = deptId;
     pr.purpose = purpose;
     pr.capexHint = input.capexHint === undefined ? pr.capexHint : Boolean(input.capexHint);
@@ -532,7 +535,7 @@ export class ProcurementService {
       fromStatus: pr.status,
       toStatus: pr.status,
       actorId: actor.id,
-      comment: pr.status === "rejected" ? "按驳回意见修改请购，尚未重新提交" : "修改请购草稿",
+      comment: (pr.status === "rejected" ? "按驳回意见修改请购，尚未重新提交" : "修改请购草稿") + capex.note,
       skipped: false,
     });
     return clone(pr);
@@ -544,14 +547,17 @@ export class ProcurementService {
     this.assertApplicant(actor, pr);
     const from = pr.status;
     this.assertDraftOrRejected(from, "请购");
-    const capexConflict = this.resolveCapexConflict({
+    const capex = this.resolveCapexForLines({
       actor,
       currency: pr.currency,
-      categories: pr.lines.map((line) => line.category),
       amount: pr.amount,
       rawChoice: input.capexChoice,
       previous: pr.capexConflict,
+      lines: pr.lines,
     });
+    const capexConflict = capex.conflict;
+    // 按固资建卡确认后品类已改成固资，低值单据随之变成标准单据。
+    pr.docType = pr.lines.every((line) => line.category === "low_value") ? "low_value" : "standard";
     this.openHold(actor, {
       budgetId: pr.budgetId,
       companyCode: pr.companyCode,
@@ -574,7 +580,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "submitted",
       actorId: actor.id,
-      comment: from === "rejected" ? "驳回后重新提交；Q8 软占用" : "提交请购；Q8 软占用",
+      comment: (from === "rejected" ? "驳回后重新提交；Q8 软占用" : "提交请购；Q8 软占用") + capex.note,
       skipped: false,
     });
     return clone(pr);
@@ -3834,14 +3840,15 @@ export class ProcurementService {
     const amount = lined
       ? this.sumLineAmounts(lines)
       : this.positiveAmount(input.amount, "事前金额必须大于 0");
-    const capexConflict = this.resolveCapexConflict({
+    const capex = this.resolveCapexForLines({
       actor,
       currency,
-      categories: lines.map((line) => line.category),
       amount,
       rawChoice: input.capexChoice,
       previous: null,
+      lines,
     });
+    const capexConflict = capex.conflict;
     const now = this.now();
     const id = this.store.nextId("PRE");
     const pre: PreApproval = {
@@ -3882,7 +3889,7 @@ export class ProcurementService {
       fromStatus: null,
       toStatus: "draft",
       actorId: actor.id,
-      comment: "创建事前申请草稿",
+      comment: "创建事前申请草稿" + capex.note,
       skipped: false,
     });
     return clone(pre);
@@ -3914,14 +3921,15 @@ export class ProcurementService {
     const previousIds = retainable ? [...retainable.keys()] : [];
     const nextLines = input.lines !== undefined ? this.buildPreLines(input.lines, retainable!) : pre.lines;
     const nextAmount = input.lines !== undefined ? this.sumLineAmounts(nextLines) : this.positiveAmount(input.amount, "事前金额必须大于 0");
-    const capexConflict = this.resolveCapexConflict({
+    const capex = this.resolveCapexForLines({
       actor,
       currency: pre.currency,
-      categories: nextLines.map((line) => line.category),
       amount: nextAmount,
       rawChoice: input.capexChoice,
       previous: pre.capexConflict,
+      lines: nextLines,
     });
+    const capexConflict = capex.conflict;
     pre.deptId = deptId;
     pre.purpose = purpose;
     pre.capexConflict = capexConflict;
@@ -3935,7 +3943,7 @@ export class ProcurementService {
       fromStatus: pre.status,
       toStatus: pre.status,
       actorId: actor.id,
-      comment: pre.status === "rejected" ? "按驳回意见修改事前申请，尚未重新提交" : "修改事前草稿",
+      comment: (pre.status === "rejected" ? "按驳回意见修改事前申请，尚未重新提交" : "修改事前草稿") + capex.note,
       skipped: false,
     });
     return clone(pre);
@@ -3947,14 +3955,15 @@ export class ProcurementService {
     if (actor.id !== pre.applicantId) this.fail("FORBIDDEN_ROLE", "只有事前申请人可以提交", 403);
     const from = pre.status;
     this.assertDraftOrRejected(from, "事前申请");
-    const capexConflict = this.resolveCapexConflict({
+    const capex = this.resolveCapexForLines({
       actor,
       currency: pre.currency,
-      categories: pre.lines.map((line) => line.category),
       amount: pre.amount,
       rawChoice: input.capexChoice,
       previous: pre.capexConflict,
+      lines: pre.lines,
     });
+    const capexConflict = capex.conflict;
     if (from === "rejected") {
       pre.deptApproverId = null;
       pre.financeGate = "pending";
@@ -3971,7 +3980,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "submitted",
       actorId: actor.id,
-      comment: from === "rejected" ? "驳回后重新提交" : "提交事前申请",
+      comment: (from === "rejected" ? "驳回后重新提交" : "提交事前申请") + capex.note,
       skipped: false,
     });
     return clone(pre);
@@ -4339,14 +4348,16 @@ export class ProcurementService {
     const amount = parsed.itemized
       ? this.sumLineAmounts(lines)
       : this.positiveAmount(input.amount, "报销金额必须大于 0");
-    const capexConflict = this.resolveCapexConflict({
+    const capex = this.resolveCapexForLines({
       actor,
       currency: pre.currency,
-      categories: (lines.length ? lines : pre.lines).map((line) => line.category),
       amount,
       rawChoice: input.capexChoice,
       previous: pre.capexConflict,
+      lines,
+      categories: this.expenseCapexCategories(lines, [], pre),
     });
+    const capexConflict = capex.conflict;
     const proofFiles = this.resolveDocFiles(input.proofFiles, new Map(), new Set(), "proof");
     const now = this.now();
     const id = this.store.nextId("EXP");
@@ -4394,7 +4405,8 @@ export class ProcurementService {
       toStatus: "draft",
       actorId: actor.id,
       comment: `创建报销草稿，关联 ${pre.docNo}`
-        + (proofFiles.length ? `；附证明材料 ${proofFiles.length} 个` : ""),
+        + (proofFiles.length ? `；附证明材料 ${proofFiles.length} 个` : "")
+        + capex.note,
       skipped: false,
     });
     return clone(expense);
@@ -4435,14 +4447,16 @@ export class ProcurementService {
       ? this.sumLineAmounts(lines)
       : this.positiveAmount(input.amount, "报销金额必须大于 0");
     const preOfExpense = expense.preApprovalId ? this.store.pres.get(expense.preApprovalId) : undefined;
-    const capexConflict = this.resolveCapexConflict({
+    const capex = this.resolveCapexForLines({
       actor,
       currency: expense.currency,
-      categories: (lines.length ? lines : expense.lines.length ? expense.lines : preOfExpense?.lines ?? []).map((line) => line.category),
       amount,
       rawChoice: input.capexChoice,
       previous: expense.capexConflict ?? preOfExpense?.capexConflict ?? null,
+      lines,
+      categories: this.expenseCapexCategories(lines, expense.lines, preOfExpense),
     });
+    const capexConflict = capex.conflict;
     const previousProof = expense.proofFiles || [];
     const retainProof = new Map(previousProof.map((file) => [file.id, file]));
     const proofFiles = this.resolveDocFiles(input.proofFiles, retainProof, new Set(), "proof");
@@ -4468,7 +4482,8 @@ export class ProcurementService {
       toStatus: expense.status,
       actorId: actor.id,
       comment: (expense.status === "rejected" ? "按驳回意见修改报销，尚未重新提交" : "修改报销草稿")
-        + (proofFiles.length ? `；附证明材料 ${proofFiles.length} 个` : ""),
+        + (proofFiles.length ? `；附证明材料 ${proofFiles.length} 个` : "")
+        + capex.note,
       skipped: false,
     });
     return clone(expense);
@@ -4490,14 +4505,16 @@ export class ProcurementService {
     }
     this.assertExpenseInvoicesFree(expense.invoiceNos, expense.id);
     this.assertPreOpenForExpense(pre);
-    const capexConflict = this.resolveCapexConflict({
+    const capex = this.resolveCapexForLines({
       actor,
       currency: expense.currency,
-      categories: (expense.lines.length ? expense.lines : pre.lines).map((line) => line.category),
       amount: expense.amount,
       rawChoice: input.capexChoice,
       previous: expense.capexConflict ?? pre.capexConflict,
+      lines: expense.lines,
+      categories: this.expenseCapexCategories(expense.lines, expense.lines, pre),
     });
+    const capexConflict = capex.conflict;
     this.consumePre(pre, expense.id, actor);
     if (from === "rejected") {
       expense.deptApproverId = null;
@@ -4513,7 +4530,7 @@ export class ProcurementService {
       fromStatus: from,
       toStatus: "submitted",
       actorId: actor.id,
-      comment: from === "rejected" ? "驳回后重新提交，已占用事前申请" : "提交报销，已占用事前申请",
+      comment: (from === "rejected" ? "驳回后重新提交，已占用事前申请" : "提交报销，已占用事前申请") + capex.note,
       skipped: false,
     });
     return clone(expense);
@@ -6090,12 +6107,9 @@ export class ProcurementService {
     rawChoice: unknown;
     previous: CapexConflict | null;
   }): CapexConflict | null {
-    const threshold = this.thresholds[thresholdKey(input.currency, "capex")];
-    // 没选品类（旧接口只传金额）就无从比较品类与限额，不弹确认。
-    if (threshold == null || input.categories.length === 0) return null;
-    const categoryAsset = input.categories.includes("fixed_asset");
-    const amountAsset = compareAmount(input.amount, threshold) >= 0;
-    if (categoryAsset === amountAsset) return null;
+    const mismatch = this.capexMismatch(input.currency, input.categories, input.amount);
+    if (!mismatch) return null;
+    const { categoryAsset, amountAsset, threshold } = mismatch;
     let choice: CapexChoice | undefined;
     if (input.rawChoice === "asset" || input.rawChoice === "expense") {
       choice = input.rawChoice;
@@ -6136,6 +6150,82 @@ export class ProcurementService {
       choice: choice ?? kept!.choice,
       confirmedById: choice ? input.actor.id : kept!.confirmedById,
       confirmedAt: choice ? this.now() : kept!.confirmedAt,
+    };
+  }
+
+  /**
+   * 品类与限额是否不一致。资本化档未配置、或没选品类（旧接口只传金额）时无从比较，不算冲突。
+   */
+  private capexMismatch(
+    currency: CurrencyCode,
+    categories: string[],
+    amount: string,
+  ): { categoryAsset: boolean; amountAsset: boolean; threshold: string } | null {
+    const threshold = this.thresholds[thresholdKey(currency, "capex")];
+    if (threshold == null || categories.length === 0) return null;
+    const categoryAsset = categories.includes("fixed_asset");
+    const amountAsset = compareAmount(amount, threshold) >= 0;
+    if (categoryAsset === amountAsset) return null;
+    return { categoryAsset, amountAsset, threshold };
+  }
+
+  /**
+   * 报销的品类口径：有逐项品名的报销行按报销行；只填票号的旧式报销行（品名为空）
+   * 沿用来源事前申请的品类，避免事前已按固资处理、报销又按默认耗材重新弹冲突。
+   */
+  private expenseCapexCategories(
+    lines: ExpenseLine[],
+    previousLines: ExpenseLine[],
+    pre: PreApproval | undefined,
+  ): string[] {
+    const source = lines.some((line) => line.itemName)
+      ? lines
+      : pre?.lines.length
+        ? pre.lines
+        : previousLines.length
+          ? previousLines
+          : lines;
+    return source.map((line) => line.category);
+  }
+
+  /**
+   * 申请里确认按固资建卡：把品类一并改成固资，之后按固资规则走，不再重复提示。
+   * 品类本来就是固资、只是金额未达档的，保留这次确认（后续不再弹窗，页面上也不显示冲突横幅）。
+   */
+  private resolveCapexForLines(input: {
+    actor: User;
+    currency: CurrencyCode;
+    amount: string;
+    rawChoice: unknown;
+    previous: CapexConflict | null;
+    lines: Array<{ category: AdminCategory }>;
+    categories?: string[];
+  }): { conflict: CapexConflict | null; note: string } {
+    const categories = input.categories ?? input.lines.map((line) => line.category);
+    if (input.rawChoice !== "asset" || !this.capexMismatch(input.currency, categories, input.amount)) {
+      return {
+        conflict: this.resolveCapexConflict({
+          actor: input.actor,
+          currency: input.currency,
+          categories,
+          amount: input.amount,
+          rawChoice: input.rawChoice,
+          previous: input.previous,
+        }),
+        note: "",
+      };
+    }
+    for (const line of input.lines) line.category = "fixed_asset";
+    return {
+      conflict: this.resolveCapexConflict({
+        actor: input.actor,
+        currency: input.currency,
+        categories: categories.map(() => "fixed_asset"),
+        amount: input.amount,
+        rawChoice: input.rawChoice,
+        previous: input.previous,
+      }),
+      note: "；申请人确认按固资建卡，品类改为固资",
     };
   }
 
