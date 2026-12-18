@@ -961,6 +961,12 @@ export async function registerRoutes(
     );
   });
 
+  app.post("/api/pre/:id/arrange-purchase", async (request) => {
+    const session = requireSession(request);
+    const params = request.params as { id: string };
+    return handle.service.arrangePrePurchase(session.userId, params.id);
+  });
+
   app.post("/api/pre/:id/finance-cosign", async (request) => {
     const session = requireSession(request);
     return handle.service.cosignPreApproval(

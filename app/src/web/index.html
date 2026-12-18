@@ -3347,6 +3347,7 @@
       if (pre.status === "rfq_pending") preMeta.push("部门已批，达比价门槛，等行政专员比价");
       if (pre.status === "rfq_done") preMeta.push("行政已登记报价，等申请人选定按哪家买");
       if (pre.status === "dept_approved") preMeta.push("部门已批，达报销限额，等财务加签后才可提报销");
+      if (pre.status === "approved") preMeta.push(pre.purchaseArrangedAt ? "审批通过，已安排采购，可以提报销" : "审批通过，可以安排采购");
       const preQuotes = Array.isArray(pre.rfqQuotes) ? pre.rfqQuotes : [];
       if (pre.rfqDone && preQuotes.length) {
         const lowest = preQuotes.reduce((min, quote) => (Number(quote.amount) < Number(min) ? quote.amount : min), preQuotes[0].amount);
@@ -3390,17 +3391,28 @@
         actions.append(button("取消申请", "pre-cancel", pre.id, "danger"));
       }
       if (pre.status === "approved" && me && me.id === pre.applicantId) {
-        const account = document.createElement("input");
-        account.placeholder = "员工收款账户";
-        account.value = "62220001";
-        account.dataset.field = "exp-account";
-        account.dataset.id = pre.id;
-        actions.append(account, button("提报销草稿", "exp-create", pre.id));
+        if (!pre.purchaseArrangedAt) {
+          actions.append(button("已安排采购，去提报销", "pre-arrange-purchase", pre.id));
+        } else {
+          const account = document.createElement("input");
+          account.placeholder = "员工收款账户";
+          account.value = "62220001";
+          account.dataset.field = "exp-account";
+          account.dataset.id = pre.id;
+          actions.append(account, button("提报销草稿", "exp-create", pre.id));
+        }
       }
       block.append(title, meta);
       appendRejectReason(block, pre);
+      if (pre.status === "approved" && me && me.id === pre.applicantId && !pre.purchaseArrangedAt) {
+        const feedback = document.createElement("p");
+        feedback.className = "banner ok";
+        feedback.dataset.purchaseFeedback = pre.id;
+        feedback.textContent = "审批通过，可以安排采购。安排好后点「已安排采购，去提报销」，再上传发票提报销。";
+        block.append(feedback);
+      }
       appendPurchaseDetail(block, pre, pre.consumedByExpenseId && pre.status !== "cancelled" ? ["关联报销 " + pre.consumedByExpenseId] : []);
-      if (pre.status === "approved" && me && me.id === pre.applicantId) mountExpCreate(block, pre);
+      if (pre.status === "approved" && pre.purchaseArrangedAt && me && me.id === pre.applicantId) mountExpCreate(block, pre);
       block.append(actions);
     
       return block;
@@ -3429,22 +3441,40 @@
     function renderPreExpenseTodo(row, pre) {
       const block = document.createElement("div");
       block.className = "doc";
+      const arranged = Boolean(pre.purchaseArrangedAt);
       const stepLine = document.createElement("div");
       stepLine.className = "meta";
       stepLine.dataset.step = "label";
-      stepLine.textContent = "待办 · " + (row.step || "提报销（事前已批准）");
+      stepLine.textContent = "待办 · " + (row.step || (arranged ? "提报销（事前已批准）" : "审批通过，可以安排采购"));
       const title = document.createElement("strong");
       title.textContent = pre.docNo + " · 事前 " + moneyText(pre.amount, pre.currency) + " · " + pre.purpose;
       const meta = document.createElement("div");
       meta.className = "meta";
-      meta.textContent = "事前已批准 · 在这里上传发票（号码 / 金额 / 附件）和其它凭据，提交后这张事前单转为已用";
+      meta.textContent = arranged
+        ? "事前已批准 · 已安排采购 · 在这里上传发票（号码 / 金额 / 附件）和其它凭据，提交后这张事前单转为已用"
+        : "事前已批准 · 先按批准内容安排采购 / 垫付；安排好后点「已安排采购，去提报销」，然后提报销。";
       block.append(stepLine, title, meta);
+      if (!arranged) {
+        const feedback = document.createElement("p");
+        feedback.className = "banner ok";
+        feedback.dataset.purchaseFeedback = pre.id;
+        feedback.textContent = "审批通过，可以安排采购";
+        block.append(feedback);
+      }
       const capexNode = capexAlertNode(pre.capexConflict);
       if (capexNode) block.append(capexNode);
       // 收起时也能点「详情」看概要：金额、审批人和明细，不用展开整张报销表。
       const facts = ["金额 " + moneyText(pre.amount, pre.currency)];
       if (pre.deptApproverId) facts.push("部门审批 " + userName(pre.deptApproverId));
       appendPurchaseDetail(block, pre, facts);
+      if (!arranged) {
+        const actions = document.createElement("div");
+        actions.className = "row";
+        actions.append(button("已安排采购，去提报销", "pre-arrange-purchase", pre.id));
+        actions.append(button("取消申请", "pre-cancel", pre.id, "danger"));
+        block.append(actions);
+        return block;
+      }
       const form = document.createElement("div");
       form.dataset.expCreateHost = pre.id;
       form.hidden = true;
@@ -7287,6 +7317,12 @@
             method: "POST",
             body: JSON.stringify({ outcome: "disputed", disputeReason: fieldValue("reclaim-reason", id) }),
           });
+        }
+        if (act === "pre-arrange-purchase") {
+          await api("/api/pre/" + id + "/arrange-purchase", { method: "POST", body: "{}" });
+          notice("ok", "已确认安排采购，可以提报销了");
+          await refresh();
+          return;
         }
         if (act === "pre-submit") await apiWithCapex("/api/pre/" + id + "/submit", { method: "POST", body: "{}" });
         if (act === "pre-dept") await api("/api/pre/" + id + "/dept-approve", { method: "POST", body: "{}" });

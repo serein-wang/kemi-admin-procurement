@@ -3875,6 +3875,7 @@ export class ProcurementService {
       rfqSelectedById: null,
       rfqSelectedAt: null,
       rfqNonLowestReason: null,
+      purchaseArrangedAt: null,
       consumedByExpenseId: null,
       rejectReason: null,
       lines,
@@ -3968,6 +3969,7 @@ export class ProcurementService {
       pre.deptApproverId = null;
       pre.financeGate = "pending";
       pre.financeCosignerId = null;
+      pre.purchaseArrangedAt = null;
       this.resetPreRfq(pre);
     }
     pre.capexConflict = capexConflict;
@@ -4308,6 +4310,33 @@ export class ProcurementService {
       toStatus: "cancelled",
       actorId: actor.id,
       comment: "申请人取消事前申请",
+      skipped: false,
+    });
+    return clone(pre);
+  }
+
+  /**
+   * 审批通过后的反馈环节：申请人确认已经安排采购（垫付/下单），
+   * 之后才进入提报销。重复确认幂等，不改时间也不重复写审计。
+   */
+  arrangePrePurchase(actorId: string, preId: string): PreApproval {
+    const actor = this.requireUser(actorId);
+    const pre = this.preApproval(preId);
+    if (pre.applicantId !== actor.id) this.fail("FORBIDDEN_ROLE", "只有申请人本人可以确认安排采购", 403);
+    if (pre.status !== "approved") {
+      this.fail("INVALID_STATE", "只有审批通过的事前申请才能确认安排采购", 409);
+    }
+    if (pre.purchaseArrangedAt) return clone(pre);
+    const now = this.now();
+    pre.purchaseArrangedAt = now;
+    pre.updatedAt = now;
+    this.audit({
+      entity: "PRE",
+      entityId: pre.id,
+      fromStatus: pre.status,
+      toStatus: pre.status,
+      actorId: actor.id,
+      comment: "事前审批通过，可以安排采购；申请人确认已安排采购，接下来提报销",
       skipped: false,
     });
     return clone(pre);
@@ -5337,7 +5366,9 @@ export class ProcurementService {
         items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", "看报价，选定按哪家买"));
       } else if (roles.has("finance") && pre.status === "dept_approved" && pre.financeGate === "required") {
         items.push(this.todoItem("PRE", pre, pre.purpose, "finance", "财务加签", { action: "pre-cosign", actionLabel: "加签", rejectAction: "pre-cosign-reject" }));
-      } else if (isApplicant(pre) && pre.status === "approved" && !pre.consumedByExpenseId && !this.liveExpenseOfPre(pre.id)) {
+      } else if (isApplicant(pre) && pre.status === "approved" && !pre.purchaseArrangedAt && !pre.consumedByExpenseId && !this.liveExpenseOfPre(pre.id)) {
+        items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", "审批通过，可以安排采购"));
+      } else if (isApplicant(pre) && pre.status === "approved" && pre.purchaseArrangedAt && !pre.consumedByExpenseId && !this.liveExpenseOfPre(pre.id)) {
         items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", "提报销（事前已批准）"));
       }
     }

@@ -545,6 +545,7 @@ test("事前通过后申请人的待办只给摘要，点提报销才展开表�
         amount: "800.00",
         currency: "CNY",
         purpose: "垫付办公耗材",
+        purchaseArrangedAt: "2026-12-18T09:00:00.000Z",
         consumedByExpenseId: null,
         lines: [{ itemName: "打印纸", qty: 2, estUnitPrice: "50.00", category: "consumable" }],
       }],
@@ -578,6 +579,57 @@ test("事前通过后申请人的待办只给摘要，点提报销才展开表�
     const host = tagged(card, "div").find((el) => el.dataset.expCreateHost === "PRE-0100");
     assert.ok(host, "缺少提报销的可展开容器");
     assert.equal((host as unknown as { hidden?: boolean }).hidden, true);
+  } finally {
+    restore();
+    await app.close();
+  }
+});
+
+test("事前审批通过后先显示反馈卡片「审批通过，可以安排采购」，确认后才给提报销", async () => {
+  const { app } = await boot();
+  const restore = installDocument();
+  try {
+    const page = await app.inject({ method: "GET", url: "/" });
+    const view = loadView(page.body);
+    view.setMe({ id: "applicant-1" });
+    view.setWorkspace({
+      pres: [{
+        id: "PRE-0101",
+        docNo: "PRE-0101",
+        status: "approved",
+        applicantId: "applicant-1",
+        amount: "800.00",
+        currency: "CNY",
+        purpose: "垫付办公耗材",
+        purchaseArrangedAt: null,
+        consumedByExpenseId: null,
+        lines: [{ itemName: "打印纸", qty: 2, estUnitPrice: "50.00", category: "consumable" }],
+      }],
+    });
+    const card = view.renderTodoCard({
+      entity: "PRE",
+      id: "PRE-0101",
+      docNo: "PRE-0101",
+      title: "垫付办公耗材",
+      amount: "800.00",
+      currency: "CNY",
+      status: "approved",
+      applicantId: "applicant-1",
+      rejectReason: null,
+      queue: "applicant",
+      step: "审批通过，可以安排采购",
+    });
+    const text = texts(card);
+    assert.match(text, /待办 · 审批通过，可以安排采购/);
+    assert.match(text, /审批通过，可以安排采购/);
+    assert.match(text, /已安排采购，去提报销/);
+    assert.deepEqual(acts(card), ["pre-arrange-purchase", "pre-cancel"]);
+    assert.equal(text.includes("提报销"), true);
+    assert.equal(text.includes("发票号码"), false);
+    const feedback = tagged(card, "p").find((el) => el.dataset.purchaseFeedback === "PRE-0101");
+    assert.ok(feedback, "缺少审批通过的反馈提示");
+    const host = tagged(card, "div").find((el) => el.dataset.expCreateHost === "PRE-0101");
+    assert.equal(host, undefined, "确认安排采购之前不铺提报销表单");
   } finally {
     restore();
     await app.close();

@@ -104,7 +104,16 @@ test("TC-②-2 事前达报销限额：部门通过后等财务加签，加签�
       true,
     );
 
-    // 加签后回到申请人待办：提报销。
+    // 加签通过后先反馈申请人「审批通过，可以安排采购」，确认安排采购后才进入提报销。
+    const feedbackTodo = (await call(app, people.applicant, "GET", "/api/todos")).body.todos.find(
+      (row: { id: string }) => row.id === created.body.id,
+    );
+    assert.ok(feedbackTodo);
+    assert.equal(feedbackTodo.queue, "applicant");
+    assert.equal(feedbackTodo.step, "审批通过，可以安排采购");
+    const arranged = await call(app, people.applicant, "POST", `/api/pre/${created.body.id}/arrange-purchase`, {});
+    assert.equal(arranged.status, 200, JSON.stringify(arranged.body));
+    assert.ok(arranged.body.purchaseArrangedAt);
     const applicantTodo = (await call(app, people.applicant, "GET", "/api/todos")).body.todos.find(
       (row: { id: string }) => row.id === created.body.id,
     );

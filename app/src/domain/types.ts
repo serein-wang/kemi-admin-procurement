@@ -638,6 +638,8 @@ export interface PreApproval {
   rfqSelectedAt: string | null;
   /** 申请人选定的不是最低价时必填的原因；选中最低价为 null。 */
   rfqNonLowestReason: string | null;
+  /** 审批通过后申请人确认已安排采购的时间；未确认前不进入提报销。 */
+  purchaseArrangedAt: string | null;
   consumedByExpenseId: string | null;
   /** 最近一次驳回理由。重新提交或取消后清空；已取消及其他终态不再展示。 */
   rejectReason: string | null;

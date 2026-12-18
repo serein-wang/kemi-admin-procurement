@@ -190,8 +190,12 @@ test("报销②-8 与事前②-4：出纳打款和提报销都在待办里", asy
     await call(app, people.applicant, "POST", `/api/pre/${pre.body.id}/submit`);
     await call(app, people.dept, "POST", `/api/pre/${pre.body.id}/dept-approve`);
     const preTodo = find(await todosOf(app, people.applicant), pre.body.id);
-    assert.ok(preTodo, "事前批准后申请人要看到 ②-4 提报销");
-    assert.match(preTodo.step, /提报销/);
+    assert.ok(preTodo, "事前批准后申请人先看到「审批通过，可以安排采购」");
+    assert.equal(preTodo.step, "审批通过，可以安排采购");
+    await call(app, people.applicant, "POST", `/api/pre/${pre.body.id}/arrange-purchase`, {});
+    const reimburseTodo = find(await todosOf(app, people.applicant), pre.body.id);
+    assert.ok(reimburseTodo, "确认安排采购后申请人要看到 ②-4 提报销");
+    assert.match(reimburseTodo.step, /提报销/);
 
     // 报销：部门 → 审票 → 加签 → 出纳 ②-8
     const exp = await call(app, people.applicant, "POST", "/api/exp", {
