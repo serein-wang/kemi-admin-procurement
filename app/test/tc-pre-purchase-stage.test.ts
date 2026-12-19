@@ -83,6 +83,11 @@ test("页面在事前审批通过后先出「审批通过，可以安排采购�
     assert.match(html, /pre\.purchaseArrangedAt/);
     assert.match(html, /dataset\.purchaseFeedback = pre\.id/);
     assert.match(html, /pre\.purchaseArrangedAt \? "审批通过，已安排采购，可以提报销" : "审批通过，可以安排采购"/);
+    // 手快双击不会重复发请求；状态已被推进时自动刷新，不把人卡在旧卡片上。
+    assert.match(html, /const inFlightActs = new Set\(\)/);
+    assert.match(html, /if \(inFlightActs\.has\(actKey\)\) return;/);
+    assert.match(html, /error\.code === "INVALID_STATE"/);
+    assert.match(html, /await refresh\(\);/);
   } finally {
     await app.close();
   }

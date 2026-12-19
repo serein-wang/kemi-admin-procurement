@@ -1052,6 +1052,11 @@
     const warehouseFilter = { warehouseId: "", status: "", recipientId: "", keyword: "" };
     /** 库存台账里正在展开的领用/归还表单：{ id, mode: "issue" | "return" }，一次只开一行。 */
     let warehouseAction = null;
+    /**
+     * 正在请求中的按钮动作（act:id）。手快双击或点完没反应又点一次时，
+     * 第二次直接忽略，避免第一下已经把单据推到下一状态、第二下再撞 409。
+     */
+    const inFlightActs = new Set();
     let auditDocNo = "";
     const REJECT_URL = {
       "dept-reject": (id) => "/api/pr/" + id + "/dept-reject",
@@ -6912,6 +6917,10 @@
         }
         return;
       }
+      const actKey = act + ":" + id;
+      if (inFlightActs.has(actKey)) return;
+      inFlightActs.add(actKey);
+      if (target.tagName === "BUTTON") target.disabled = true;
       try {
         if (act === "submit") await apiWithCapex("/api/pr/" + id + "/submit", { method: "POST", body: "{}" });
         if (act === "dept-approve") await api("/api/pr/" + id + "/dept-approve", { method: "POST", body: "{}" });
@@ -7479,8 +7488,23 @@
         notice("ok", "已完成");
         await refresh();
       } catch (error) {
-        // 失败时只提示，不刷新：刷新会把正在填的表单和已上传的附件一起清掉，人就没法接着改。
-        if (!error.cancelled) notice("error", error.message);
+        if (error.cancelled) return;
+        // 单据状态已经变了（别人先批了、手快点了两次、页面停在旧卡片上）：
+        // 这时候表单也提交不了，刷新一次让卡片对齐真实状态，不然人会一直卡在旧卡片上。
+        if (error.code === "INVALID_STATE") {
+          try {
+            await refresh();
+            notice("error", error.message + "。页面已刷新到最新状态，请按当前状态继续");
+            return;
+          } catch (refreshError) {
+            // 刷新失败就退回普通提示，不覆盖真正的原因。
+          }
+        }
+        // 其它失败只提示，不刷新：刷新会把正在填的表单和已上传的附件一起清掉，人就没法接着改。
+        notice("error", error.message);
+      } finally {
+        inFlightActs.delete(actKey);
+        if (target.tagName === "BUTTON") target.disabled = false;
       }
     });
 

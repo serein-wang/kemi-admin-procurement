@@ -101,8 +101,10 @@ test("提报销校验失败只提示、不刷新：表单、发票号码、已�
     assert.equal(page.statusCode, 200);
     const html = page.body;
 
-    // 失败只弹右上角提示，不再整页 refresh 把正在填的表和附件清空
-    assert.match(html, /失败时只提示，不刷新/);
+    // 校验/参数失败只弹右上角提示，不再整页 refresh 把正在填的表和附件清空；
+    // 只有「状态已经变了」（INVALID_STATE）才刷新对齐，避免人卡在旧卡片上。
+    assert.match(html, /其它失败只提示，不刷新/);
+    assert.match(html, /if \(error\.code === "INVALID_STATE"\)/);
     // 缺发票附件时留在表单里说，不抛到外层
     assert.match(html, /refuse\("提报销要上传发票附件：每张发票的 PDF 或照片都要传上来"\);/);
     assert.match(html, /refuse\("每张发票都要填发票号码"\);/);

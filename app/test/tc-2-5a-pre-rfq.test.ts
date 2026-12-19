@@ -439,11 +439,19 @@ test("TC-②-5a 选定报价的状态与参数校验：没登记不能选、别�
     assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
     assert.equal(confirmed.body.status, "dept_approved");
 
-    // 选完不能再选一次。
+    // 选完不能再改选另一家。
     const twice = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
       quoteId: quoted.body.rfqQuotes[1].id,
     });
     assert.equal(twice.status, 409);
+
+    // 手快双击 / 网络重试：同一家报价再确认一次幂等，不报「状态是 dept_approved」。
+    const sameAgain = await call(app, people.applicant, "POST", `/api/pre/${pre.id}/rfq-confirm`, {
+      quoteId: quoted.body.rfqQuotes[0].id,
+    });
+    assert.equal(sameAgain.status, 200, JSON.stringify(sameAgain.body));
+    assert.equal(sameAgain.body.status, "dept_approved");
+    assert.equal(sameAgain.body.rfqSelectedQuoteId, quoted.body.rfqQuotes[0].id);
   } finally {
     await app.close();
   }

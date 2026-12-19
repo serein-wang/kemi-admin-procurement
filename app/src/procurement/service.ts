@@ -4119,6 +4119,13 @@ export class ProcurementService {
     if (pre.applicantId !== actor.id) {
       this.fail("FORBIDDEN_ROLE", "只有申请人本人可以选定报价", 403);
     }
+    // 手快双击 / 网络重试：同一家报价已经选定并推进过，直接回当前单据，不报 409。
+    if (
+      pre.rfqSelectedQuoteId === quoteId
+      && (pre.status === "dept_approved" || pre.status === "approved")
+    ) {
+      return clone(pre);
+    }
     this.assertStatus(pre.status, "rfq_done", "事前申请");
     const selected = (pre.rfqQuotes || []).find((quote) => quote.id === quoteId);
     if (!selected) {
