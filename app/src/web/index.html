@@ -6921,6 +6921,7 @@
       if (inFlightActs.has(actKey)) return;
       inFlightActs.add(actKey);
       if (target.tagName === "BUTTON") target.disabled = true;
+      let doneNotice = "已完成";
       try {
         if (act === "submit") await apiWithCapex("/api/pr/" + id + "/submit", { method: "POST", body: "{}" });
         if (act === "dept-approve") await api("/api/pr/" + id + "/dept-approve", { method: "POST", body: "{}" });
@@ -7467,11 +7468,17 @@
               return;
             }
           }
-          await api("/api/pre/" + id + "/rfq-confirm", {
+          const confirmedPre = await api("/api/pre/" + id + "/rfq-confirm", {
             method: "POST",
             body: JSON.stringify({ quoteId: picked.value, nonLowestReason }),
           });
           preRfqPickDrafts.delete(id);
+          if (confirmedPre && confirmedPre.status === "dept_approved") {
+            // 选定后还要财务加签：告诉申请人接下来等谁，别以为卡住了。
+            doneNotice = "已选定报价，已转财务加签；加签通过后会提示「审批通过，可以安排采购」";
+          } else if (confirmedPre && confirmedPre.status === "approved") {
+            doneNotice = "已选定报价，审批通过，可以安排采购了";
+          }
         }
         if (act === "exp-ticket") await api("/api/exp/" + id + "/ticket-check", { method: "POST", body: "{}" });
         if (act === "exp-ceo") await api("/api/exp/" + id + "/ceo-approve", { method: "POST", body: "{}" });
@@ -7485,7 +7492,7 @@
           });
           attachDrafts.delete("exp:" + id);
         }
-        notice("ok", "已完成");
+        notice("ok", doneNotice);
         await refresh();
       } catch (error) {
         if (error.cancelled) return;
