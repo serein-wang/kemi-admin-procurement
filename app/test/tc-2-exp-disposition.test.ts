@@ -229,6 +229,10 @@ test("TC-②-8 固资品类与达资本化档都建卡，S4 拒绝建卡人兼�
     assert.equal(card.body.purchaseDate, String(byCategory.expense.paidAt).slice(0, 10));
     assert.equal(card.body.amount, "100.00");
     assert.equal(card.body.capitalizedAmount, "100.00");
+    assert.equal(card.body.poId, null);
+    assert.equal(card.body.grnId, null);
+    // 员工垫付没有采购单 / 收货单 / 三单匹配：打款后直接按报销金额建卡。
+    assert.equal(handle.store.matches.size, 0);
     assert.equal(handle.store.expenses.get(byCategory.expense.id)?.dispositionDone, true);
 
     // 金额达到资本化档（8000）即使品类是耗材也建卡。
