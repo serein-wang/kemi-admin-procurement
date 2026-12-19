@@ -460,7 +460,7 @@ test("财务审票可以带理由退回给申请人，改完再提交", async ()
   }
 });
 
-test("走查页保留不缓存，并为取消、预付驳回和审票退回提供按钮", async () => {
+test("走查页保留不缓存，并为取消、财务驳回提供按钮", async () => {
   const { app } = await boot();
   try {
     const page = await app.inject({ method: "GET", url: "/" });
@@ -475,7 +475,7 @@ test("走查页保留不缓存，并为取消、预付驳回和审票退回提�
     assert.match(html, /button\("财务驳回", "prepay-finance-reject"/);
     assert.match(html, /button\("总经理驳回", "prepay-ceo-reject"/);
     assert.match(html, /button\("取消申请", "exp-cancel"/);
-    assert.match(html, /button\("审票退回", "exp-ticket-reject"/);
+    assert.match(html, /button\("财务驳回", "exp-ticket-reject"/);
     assert.match(html, /"prepay-finance-reject": \(id\) => "\/api\/prepay\/" \+ id \+ "\/finance-reject"/);
     assert.match(html, /"prepay-ceo-reject": \(id\) => "\/api\/prepay\/" \+ id \+ "\/ceo-reject"/);
     assert.match(html, /"exp-ticket-reject": \(id\) => "\/api\/exp\/" \+ id \+ "\/ticket-reject"/);

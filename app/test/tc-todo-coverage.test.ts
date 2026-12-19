@@ -220,7 +220,7 @@ test("报销②-8 与事前②-4：出纳打款和提报销都在待办里", asy
     assert.equal(finalState.body.status, "payment_approved", JSON.stringify(finalState.body));
     const cashierTodo = find(await todosOf(app, people.cashier), exp.body.id);
     assert.ok(cashierTodo, "报销批完必须进出纳 ②-8 待办");
-    assert.match(cashierTodo.step, /打款给员工/);
+    assert.match(cashierTodo.step, /出纳付款/);
   } finally {
     await app.close();
   }

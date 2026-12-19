@@ -1005,8 +1005,8 @@
         <button type="button" class="path-choice compact" data-create="reimburse">
           <span class="path-kicker">2</span>
           <span class="path-title">员工垫付</span>
-          <span class="path-desc">事前申请 → 部门审批 → [比价：行政登记 → 申请人选定] → [财务加签] → 审批通过，可安排采购 → 垫付 → 确认已安排采购 → 报销（必附发票）→ 部门审批 → 财务审票 → [总经理] → 出纳打款 → 固资建卡 / 费用化 / 低值入库</span>
-          <span class="path-note">比价与财务加签都在事前申请上，报销只审票；无采购单、收货单与三单匹配，出纳打款后直接按报销金额办去向。发票与证明材料由申请人本人上传。</span>
+          <span class="path-desc">事前申请 → 部门审批 → [比价：行政登记 → 申请人选定] → [财务加签] → 审批通过，可安排采购 → 垫付 → 确认已安排采购 → 报销（必附发票）→ 部门审批 → 财务审票 → [总经理] → 出纳付款 → 固资建卡 / 费用化 / 低值入库</span>
+          <span class="path-note">比价与财务加签都在事前申请上，报销只做财务审票；无采购单、收货单与三单匹配，出纳付款后直接按报销金额办去向。发票与证明材料由申请人本人上传。</span>
         </button>
       </div>
       <div class="row"><button type="button" id="create-cancel" class="ghost">取消</button></div>
@@ -1483,8 +1483,8 @@
         expired: "已过期",
         rfq_pending: "待行政比价",
         rfq_done: "待申请人确认比价",
-        ticket_checked: "已审票",
-        payment_approved: "待打款",
+        ticket_checked: "财务已审票",
+        payment_approved: "待出纳付款",
         active: "在用",
         transferred: "已调拨",
         retired: "已停用",
@@ -1822,7 +1822,7 @@
         const hint = document.createElement("p");
         hint.className = "hint";
         hint.dataset.role = "exp-ticket-hint";
-        hint.textContent = "审票只核对申请人上传的发票与证明材料；发票由申请人上传，财务不代传。";
+        hint.textContent = "财务审票只核对申请人上传的发票与证明材料；发票由申请人上传，财务不代传。";
         block.append(hint);
       }
       appendTodoDetail(block, row);
@@ -3183,7 +3183,7 @@
           "银行回单（可选）",
           "付款凭证 PDF 或截图，单个 5MB，最多 3 个。",
         );
-        actions.append(bank, receipt, button("付预付款", "prepay-pay", prepay.id));
+        actions.append(bank, receipt, button("出纳付预付款", "prepay-pay", prepay.id));
         actions.append(button("出纳退回", "prepay-pay-reject", prepay.id, "danger"));
       }
       if (prepay.status === "paid" && hasRole("finance")) {
@@ -3384,7 +3384,7 @@
         actions.append(button(pre.status === "rejected" ? "重新提交申请" : "提交申请", "pre-submit", pre.id));
       }
       if (pre.status === "submitted" && hasRole("dept")) {
-        actions.append(button("事前通过", "pre-dept", pre.id));
+        actions.append(button("部门通过", "pre-dept", pre.id));
         actions.append(button("驳回", "pre-dept-reject", pre.id, "danger"));
       }
       // 达比价门槛：部门批完先行政比价（申请环节核对市场价），比价完才轮到财务加签。
@@ -3399,7 +3399,7 @@
       // 财务加签是部门批后的下一关：超报销限额的事前要财务加签通过才可提报销。
       if (pre.status === "dept_approved" && hasRole("finance")) {
         actions.append(button("财务加签", "pre-cosign", pre.id));
-        actions.append(button("加签退回", "pre-cosign-reject", pre.id, "danger"));
+        actions.append(button("财务驳回", "pre-cosign-reject", pre.id, "danger"));
       }
       if ((pre.status === "draft" || pre.status === "submitted" || pre.status === "rfq_pending" || pre.status === "rfq_done" || pre.status === "dept_approved" || pre.status === "approved" || pre.status === "rejected") && me && me.id === pre.applicantId && !pre.consumedByExpenseId) {
         actions.append(button("取消申请", "pre-cancel", pre.id, "danger"));
@@ -3433,7 +3433,7 @@
     }
 
     /**
-     * 事前通过后的待办：默认只显示单号、金额、事由和两个按钮。
+     * 事前申请批准后的待办：默认只显示单号、金额、事由和两个按钮。
      * 点「提报销」才在卡片里展开填报销的表格，收起时不留一整张表。
      */
     /** 提报销的三个按钮：收起态「提报销 / 取消申请」，展开后落到表格最底下。 */
@@ -3739,13 +3739,13 @@
       }
       if (expense.status === "dept_approved" && hasRole("finance")) {
         // 审票只核对，没有上传入口：发票由申请人上传，财务不代传。
-        actions.append(button("审票", "exp-ticket", expense.id));
-        actions.append(button("审票退回", "exp-ticket-reject", expense.id, "danger"));
+        actions.append(button("财务审票", "exp-ticket", expense.id));
+        actions.append(button("财务驳回", "exp-ticket-reject", expense.id, "danger"));
       }
       // 报销没有财务加签：加签在事前单上。审票后只有达总经理档才再上总经理。
       if (expense.status === "ticket_checked" && expense.ceoGate === "required" && hasRole("ceo")) {
-        actions.append(button("总经理加签", "exp-ceo", expense.id));
-        actions.append(button("驳回", "exp-ceo-reject", expense.id, "danger"));
+        actions.append(button("总经理批准", "exp-ceo", expense.id));
+        actions.append(button("总经理驳回", "exp-ceo-reject", expense.id, "danger"));
       }
       if (expense.status === "payment_approved" && hasRole("cashier")) {
         const bank = document.createElement("input");
@@ -3761,7 +3761,7 @@
           "银行回单（可选）",
           "转账凭证 PDF 或截图，单个 5MB，最多 3 个。",
         );
-        actions.append(bank, receipt, button("打款给员工", "exp-pay", expense.id));
+        actions.append(bank, receipt, button("出纳付款", "exp-pay", expense.id));
         actions.append(button("出纳退回", "exp-pay-reject", expense.id, "danger"));
       }
       // 打款后的收货后处理与公司采购一致：固资建卡、费用化或低值入库。

@@ -4820,7 +4820,7 @@ export class ProcurementService {
       fromStatus: "payment_approved",
       toStatus: "paid",
       actorId: actor.id,
-      comment: `出纳打款至员工账户 ${expense.employeeAccount}；付款口径 员工预付 ${advance} − 报销 ${expense.amount} = 差额 ${expense.advanceDiff}`
+      comment: `出纳付款至员工账户 ${expense.employeeAccount}；付款口径 员工预付 ${advance} − 报销 ${expense.amount} = 差额 ${expense.advanceDiff}`
         + (compareAmount(advance, expense.amount) > 0
           ? "（员工退回差额）"
           : compareAmount(advance, expense.amount) < 0 ? "（公司补付差额）" : "（无差额）"),
@@ -4861,7 +4861,7 @@ export class ProcurementService {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
     this.requireWarehouseManager(actor);
-    if (expense.status !== "paid") this.fail("INVALID_STATE", "须出纳打款后才能费用化", 409);
+    if (expense.status !== "paid") this.fail("INVALID_STATE", "须出纳付款后才能费用化", 409);
     if (expense.disposition !== "expense") this.fail("NEED_ASSET_CARD", "去向为固定资产，请建卡", 409);
     if (expense.dispositionDone) this.fail("INVALID_STATE", "去向已办理", 409);
     const recipient = this.dispositionRecipient(input.recipientId);
@@ -4918,7 +4918,7 @@ export class ProcurementService {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
     this.requireWarehouseManager(actor);
-    if (expense.status !== "paid") this.fail("INVALID_STATE", "须出纳打款后才能入库", 409);
+    if (expense.status !== "paid") this.fail("INVALID_STATE", "须出纳付款后才能入库", 409);
     if (expense.disposition !== "expense") this.fail("NEED_ASSET_CARD", "去向为固定资产，请建卡", 409);
     if (expense.dispositionDone) this.fail("INVALID_STATE", "去向已办理", 409);
     const lines = this.expenseInboundLines(expense);
@@ -5010,7 +5010,7 @@ export class ProcurementService {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
     this.requireRole(actor, "admin");
-    if (expense.status !== "paid") this.fail("INVALID_STATE", "须出纳打款后才能建卡", 409);
+    if (expense.status !== "paid") this.fail("INVALID_STATE", "须出纳付款后才能建卡", 409);
     if (expense.disposition !== "asset") this.fail("NOT_CAPEX", "去向为费用化，不建资产卡", 409);
     if (expense.dispositionDone) this.fail("INVALID_STATE", "资产卡已建立", 409);
     const custodian = this.requireCustodian(input.custodianId);
@@ -5090,7 +5090,7 @@ export class ProcurementService {
     const actor = this.requireUser(actorId);
     const expense = this.expense(expenseId);
     this.requireWarehouseManager(actor);
-    if (expense.status !== "paid") this.fail("INVALID_STATE", "只有已打款的报销才能撤销去向", 409);
+    if (expense.status !== "paid") this.fail("INVALID_STATE", "只有已出纳付款的报销才能撤销去向", 409);
     if (!expense.dispositionDone) this.fail("INVALID_STATE", "还没有做去向，无需撤销", 409);
     const reason = this.rejectReasonText(comment);
     const inventory = [...this.store.inventory.values()].filter(
@@ -5244,11 +5244,11 @@ export class ProcurementService {
       if (isApplicant(pr) && (pr.status === "draft" || pr.status === "rejected")) {
         items.push(this.todoItem("PR", pr, pr.purpose, "applicant", pr.status === "rejected" ? "被驳回，改完重新提交" : "请购草稿待提交"));
       } else if (roles.has("dept") && pr.status === "submitted" && !isApplicant(pr)) {
-        items.push(this.todoItem("PR", pr, pr.purpose, "dept", "部门审批", { action: "dept-approve", actionLabel: "通过", rejectAction: "dept-reject" }));
+        items.push(this.todoItem("PR", pr, pr.purpose, "dept", "部门审批", { action: "dept-approve", actionLabel: "部门通过", rejectAction: "dept-reject" }));
       } else if (roles.has("finance") && pr.status === "dept_approved" && pr.financeGate === "required") {
-        items.push(this.todoItem("PR", pr, pr.purpose, "finance", "财务加签", { action: "finance-approve", actionLabel: "通过", rejectAction: "finance-reject" }));
+        items.push(this.todoItem("PR", pr, pr.purpose, "finance", "财务加签", { action: "finance-approve", actionLabel: "财务加签", rejectAction: "finance-reject" }));
       } else if (roles.has("ceo") && pr.status === "finance_approved" && pr.ceoGate === "required") {
-        items.push(this.todoItem("PR", pr, pr.purpose, "ceo", "总经理审批", { action: "ceo-approve", actionLabel: "通过", rejectAction: "ceo-reject" }));
+        items.push(this.todoItem("PR", pr, pr.purpose, "ceo", "总经理批准", { action: "ceo-approve", actionLabel: "总经理批准", rejectAction: "ceo-reject" }));
       } else if (roles.has("admin") && pr.status === "sourcing") {
         items.push(this.todoItem("PR", pr, pr.purpose, "admin", "询价比价 / 免比价"));
       } else if (roles.has("admin") && pr.status === "ready_for_po") {
@@ -5262,7 +5262,7 @@ export class ProcurementService {
       if (isApplicant(prepay) && (prepay.status === "draft" || prepay.status === "rejected")) {
         items.push(this.todoItem("PREPAY", prepay, "预付申请", "applicant", prepay.status === "rejected" ? "被驳回，改完重新提交" : "预付草稿待提交"));
       } else if (roles.has("dept") && prepay.status === "submitted" && !isApplicant(prepay)) {
-        items.push(this.todoItem("PREPAY", prepay, "预付申请", "dept", "部门审批", { action: "prepay-dept", actionLabel: "通过", rejectAction: "prepay-dept-reject" }));
+        items.push(this.todoItem("PREPAY", prepay, "预付申请", "dept", "部门审批", { action: "prepay-dept", actionLabel: "部门通过", rejectAction: "prepay-dept-reject" }));
       } else if (roles.has("finance") && prepay.status === "dept_approved" && prepay.financeGate === "required") {
         items.push(this.todoItem("PREPAY", prepay, "预付申请", "finance", "财务加签", { action: "prepay-fin", actionLabel: "财务加签", rejectAction: "prepay-finance-reject" }));
       } else if (roles.has("ceo") && prepay.status === "finance_cosigned" && prepay.ceoGate === "required") {
@@ -5364,7 +5364,7 @@ export class ProcurementService {
       if (isApplicant(pre) && (pre.status === "draft" || pre.status === "rejected")) {
         items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", pre.status === "rejected" ? "被驳回，改完重新提交" : "事前申请草稿待提交"));
       } else if (roles.has("dept") && pre.status === "submitted" && !isApplicant(pre)) {
-        items.push(this.todoItem("PRE", pre, pre.purpose, "dept", "部门审批", { action: "pre-dept", actionLabel: "通过", rejectAction: "pre-dept-reject" }));
+        items.push(this.todoItem("PRE", pre, pre.purpose, "dept", "部门审批", { action: "pre-dept", actionLabel: "部门通过", rejectAction: "pre-dept-reject" }));
       } else if (roles.has("admin") && pre.status === "rfq_pending") {
         // 比价要填表，不给一键动作：待办卡片直接换成事前申请卡片，报价表就在待办里。
         items.push(this.todoItem("PRE", pre, pre.purpose, "admin", "行政专员比价"));
@@ -5372,7 +5372,7 @@ export class ProcurementService {
         // 报价回给申请人选定：同样不给一键动作，选单就在待办卡片里。
         items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", "看报价，选定按哪家买"));
       } else if (roles.has("finance") && pre.status === "dept_approved" && pre.financeGate === "required") {
-        items.push(this.todoItem("PRE", pre, pre.purpose, "finance", "财务加签", { action: "pre-cosign", actionLabel: "加签", rejectAction: "pre-cosign-reject" }));
+        items.push(this.todoItem("PRE", pre, pre.purpose, "finance", "财务加签", { action: "pre-cosign", actionLabel: "财务加签", rejectAction: "pre-cosign-reject" }));
       } else if (isApplicant(pre) && pre.status === "approved" && !pre.purchaseArrangedAt && !pre.consumedByExpenseId && !this.liveExpenseOfPre(pre.id)) {
         items.push(this.todoItem("PRE", pre, pre.purpose, "applicant", "审批通过，可以安排采购"));
       } else if (isApplicant(pre) && pre.status === "approved" && pre.purchaseArrangedAt && !pre.consumedByExpenseId && !this.liveExpenseOfPre(pre.id)) {
@@ -5384,13 +5384,13 @@ export class ProcurementService {
       if (isApplicant(expense) && (expense.status === "draft" || expense.status === "rejected")) {
         items.push(this.todoItem("EXP", expense, expense.purpose, "applicant", expense.status === "rejected" ? "被驳回，改完重新提交" : "报销草稿待提交"));
       } else if (roles.has("dept") && expense.status === "submitted" && !isApplicant(expense)) {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "dept", "部门审批", { action: "exp-dept", actionLabel: "通过", rejectAction: "exp-dept-reject" }));
+        items.push(this.todoItem("EXP", expense, expense.purpose, "dept", "部门审批", { action: "exp-dept", actionLabel: "部门通过", rejectAction: "exp-dept-reject" }));
       } else if (roles.has("finance") && expense.status === "dept_approved") {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "finance", "财务审票", { action: "exp-ticket", actionLabel: "审票", rejectAction: "exp-ticket-reject" }));
+        items.push(this.todoItem("EXP", expense, expense.purpose, "finance", "财务审票", { action: "exp-ticket", actionLabel: "财务审票", rejectAction: "exp-ticket-reject" }));
       } else if (roles.has("ceo") && expense.status === "ticket_checked" && expense.ceoGate === "required") {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "ceo", "总经理加签", { action: "exp-ceo", actionLabel: "加签", rejectAction: "exp-ceo-reject" }));
+        items.push(this.todoItem("EXP", expense, expense.purpose, "ceo", "总经理批准", { action: "exp-ceo", actionLabel: "总经理批准", rejectAction: "exp-ceo-reject" }));
       } else if (roles.has("cashier") && expense.status === "payment_approved") {
-        items.push(this.todoItem("EXP", expense, expense.purpose, "cashier", "打款给员工"));
+        items.push(this.todoItem("EXP", expense, expense.purpose, "cashier", "出纳付款"));
       } else if (roles.has("admin") && expense.status === "paid" && !expense.dispositionDone) {
         items.push(this.todoItem("EXP", expense, expense.purpose, "admin", "建卡 / 费用化 / 低值入库"));
       }

@@ -93,7 +93,7 @@ test("页面在事前审批通过后先出「审批通过，可以安排采购�
   }
 });
 
-test("发起申请弹窗：员工垫付没有三单匹配环节，出纳打款后直接办固资建卡 / 费用化 / 低值入库", async () => {
+test("发起申请弹窗：员工垫付没有三单匹配环节，出纳付款后直接办固资建卡 / 费用化 / 低值入库", async () => {
   const { app } = await boot();
   try {
     const page = await app.inject({ method: "GET", url: "/" });
@@ -106,7 +106,7 @@ test("发起申请弹窗：员工垫付没有三单匹配环节，出纳打款�
     const reimburseDesc = reimburse.match(/class="path-desc">([\s\S]*?)<\/span>/)?.[1] ?? "";
     assert.equal(reimburseDesc.includes("三单匹配"), false, "员工垫付主流程不经过三单匹配");
     assert.match(reimburse, /无采购单、收货单与三单匹配/);
-    assert.match(reimburse, /出纳打款后直接按报销金额办去向/);
+    assert.match(reimburse, /出纳付款后直接按报销金额办去向/);
     assert.match(reimburse, /固资建卡 \/ 费用化 \/ 低值入库/);
   } finally {
     await app.close();

@@ -244,8 +244,8 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(html, /appendPayDetail\(block, pay, workspaceDoc\("PO", pay\.poId\)/);
     assert.match(html, /appendExpenseDetail\(compact, expense\)/);
     assert.match(html, /appendExpenseDetail\(block, expense, expenseDetail\)/);
-    assert.match(html, /button\("审票", "exp-ticket", expense\.id\)/);
-    assert.match(html, /button\("审票退回", "exp-ticket-reject", expense\.id, "danger"\)/);
+    assert.match(html, /button\("财务审票", "exp-ticket", expense\.id\)/);
+    assert.match(html, /button\("财务驳回", "exp-ticket-reject", expense\.id, "danger"\)/);
     assert.match(html, /button\(isTail \? "出纳付尾款" : "出纳付款", "pay", pay\.id\)/);
     assert.match(html, /button\("三单匹配", "match", po\.id\)/);
     assert.match(html, /button\("提交验收", "receive", po\.id\)/);
@@ -274,7 +274,7 @@ test("各路径的待办和后段办理都挂详情，动作按钮仍在", async
     assert.match(html, /button\("退回预付", "prepay-payment-reject", prepay\.id, "danger"\)/);
     assert.match(html, /button\("撤销记账", "prepay-accrue-undo", prepay\.id, "ghost"\)/);
     assert.match(html, /button\("撤销核销", "prepay-settle-undo", prepay\.id, "ghost"\)/);
-    assert.match(html, /button\("加签退回", "pre-cosign-reject", pre\.id, "danger"\)/);
+    assert.match(html, /button\("财务驳回", "pre-cosign-reject", pre\.id, "danger"\)/);
     assert.match(html, /button\("出纳退回", "exp-pay-reject", expense\.id, "danger"\)/);
     const compactSrc = extractFn(html, "renderCompactDoc");
     assert.match(compactSrc, /处理请用上方待办/);
